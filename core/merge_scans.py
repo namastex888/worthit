@@ -93,6 +93,18 @@ def merge(saved, fresh, prices, meter_prices=None):
     return result, kept
 
 
+def valid_run_scan(r):
+    if not isinstance(r, dict) or not isinstance(r.get('buckets'), list) or 'host' not in r:
+        return False
+    if isinstance(r.get('source_roots'), list) and r.get('since') is None:
+        return r['host'] is None or isinstance(r['host'], str)
+    if not isinstance(r.get('host'), str) or not r['host']:
+        return False
+    if 'since' in r and r['since'] is not None and (not isinstance(r['since'], str) or not r['since']):
+        return False
+    return True
+
+
 def main(run_dir, keep_dir, hosts_file=None, started_at=None, days=None, live_names=None):
     with open(os.path.join(os.path.dirname(__file__), 'prices.json')) as f:
         prices = json.load(f)
@@ -110,8 +122,10 @@ def main(run_dir, keep_dir, hosts_file=None, started_at=None, days=None, live_na
         current = os.path.join(run_dir, name)
         try:
             with open(current) as f: fresh = json.load(f)
-        except (OSError, ValueError):
-            continue                  # weekly.py reports the unreadable file, as before
+        except (OSError, ValueError) as e:
+            sys.exit('corrupt scan file %s: %s' % (current, e))
+        if not valid_run_scan(fresh):
+            sys.exit('invalid scan file %s: missing required scan fields' % current)
         scans[name] = (saved, fresh)
     # Fit once from this run's candidate rows across machines, with fresh rows winning ID ties.
     # A model with no reported price stays unpriced, exactly as in weekly.py (tokens break its tie).

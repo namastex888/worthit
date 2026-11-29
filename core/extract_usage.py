@@ -77,11 +77,13 @@ def codex_homes():
 def recent(paths):
     out = []
     for p in paths:
+        if not os.path.exists(p):
+            continue
         try:
             if os.path.getmtime(p) >= CUT_M:
                 out.append(p)
-        except OSError:
-            pass
+        except OSError as e:
+            errors.append('stat %s: %s' % (p, e))
     return out
 
 def zopen(f):
@@ -91,14 +93,41 @@ def zopen(f):
     import subprocess, io, shutil
     z = shutil.which('zstd') or shutil.which('unzstd')
     if z:
-        pr = subprocess.Popen([z, '-dc', f], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        return io.TextIOWrapper(pr.stdout, errors='replace')
+        class _ZstdProc:
+            def __init__(self):
+                self._pr = subprocess.Popen([z, '-dc', f], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                self._fh = io.TextIOWrapper(self._pr.stdout, errors='replace')
+            def __enter__(self):
+                return self._fh
+            def __exit__(self, exc_type, exc_val, exc_tb):
+                try:
+                    self._fh.close()
+                finally:
+                    err = self._pr.stderr.read().decode('utf-8', 'replace').strip()
+                    self._pr.stderr.close()
+                    rc = self._pr.wait()
+                if exc_type is None and rc != 0:
+                    raise RuntimeError('zstd exited %d%s' % (rc, ': ' + err if err else ''))
+                return False
+        return _ZstdProc()
     try:
         from compression import zstd as _z
         return _z.open(f, 'rt', errors='replace')
     except ImportError:
         import zstandard
-        return io.TextIOWrapper(zstandard.ZstdDecompressor().stream_reader(open(f, 'rb')), errors='replace')
+        class _ZstdStream:
+            def __init__(self):
+                self._raw = open(f, 'rb')
+                self._fh = io.TextIOWrapper(zstandard.ZstdDecompressor().stream_reader(self._raw), errors='replace')
+            def __enter__(self):
+                return self._fh
+            def __exit__(self, exc_type, exc_val, exc_tb):
+                try:
+                    self._fh.close()
+                finally:
+                    self._raw.close()
+                return False
+        return _ZstdStream()
 
 def walk(root, suffix):
     for d, _, fs in os.walk(root):
@@ -127,7 +156,7 @@ def cache_db():
         c.execute('DELETE FROM files WHERE ver != ?', (CACHE_VER,))
         _cdb = c
     except Exception as e:
-        errors.append('cache off: %s' % e)
+        stats['cache_error'] = 'cache off: %s' % e
     return _cdb or None
 
 def cache_put(f, tool, size, mtime, tail, objs):
@@ -139,7 +168,7 @@ def cache_put(f, tool, size, mtime, tail, objs):
         _cput += 1
         if _cput % 200 == 0: db.commit()
     except Exception as e:
-        errors.append('cache write %s: %s' % (f, e))
+        stats['cache_error'] = 'cache write %s: %s' % (f, e)
 
 def cache_close():
     db = cache_db()
@@ -342,9 +371,9 @@ def claude():
         for root in ('projects', 'session-archive'):
             for f in walk(os.path.join(home, root), '.jsonl'):
                 files.setdefault(os.path.realpath(f), acct_tag)   # ~/.claude-2/projects is often a symlink to ~/.claude/projects
-    stats['claude_files'] = len(recent(files))
-    seen, seen_ev = {}, set()
     _fl = list(recent(files))
+    stats['claude_files'] = len(_fl)
+    seen, seen_ev = {}, set()
     for _i, f in enumerate(_fl):
         acct = files[f]
         try:
@@ -402,6 +431,7 @@ def claude_account():
     try:
         return [m for _, _, m in claude_homes()]
     except Exception as e:
+        errors.append('claude account: %s' % e)
         return {'error': str(e)}
 
 # ---------------- Codex ----------------
@@ -518,11 +548,12 @@ AGY_RESET = re.compile(r'Resets in (?:(\d+)h)?(?:(\d+)m)?(?:([\d.]+)s)?')
 
 def agy_gen_rows(dbp):
     """Generation records of one conversation: (last_step_index, model enum, model names in the record). Read-only."""
-    import sqlite3
+    import contextlib, sqlite3
     try:
-        c = sqlite3.connect('file:%s?mode=ro' % dbp, uri=True)
-        rows = c.execute('select data from gen_metadata').fetchall(); c.close()
-    except Exception:
+        with contextlib.closing(sqlite3.connect('file:%s?mode=ro' % dbp, uri=True, timeout=10)) as c:
+            rows = c.execute('select data from gen_metadata').fetchall()
+    except Exception as e:
+        errors.append('agy db %s: %s' % (dbp, e))
         return []
     out = []
     for (d,) in rows:
@@ -563,8 +594,8 @@ def antigravity():
                         for mm in MRE.findall(l):
                             t = glog_utc(l, yr)
                             if t and len(model_tl) < 50000: model_tl.append((t, mm.strip(), os.path.basename(f)))
-            except OSError:
-                pass
+            except OSError as e:
+                errors.append('agy log %s: %s' % (f, e))
     logins.sort(); lt = [t for t, _ in logins]
     def login_at(ts):
         i = bisect.bisect_right(lt, ts[:19]) - 1
@@ -591,14 +622,16 @@ def antigravity():
             for lsi, en, names in gens.get(os.path.basename(conv), []):
                 step_model_of[lsi + 1] = enum_name.get(en) or (names[0] if names else '')
             tl_conv = conv_models[os.path.basename(conv)]
-            stats['agy_files'] += 1
             sid = os.path.basename(conv)
             try:
-                fh = open(f, errors='replace')
+                with open(f, errors='replace') as fh:
+                    lines = fh.readlines()
             except OSError as e:
                 errors.append('agy %s: %s' % (f, e)); continue
-            with fh:
-                for l in fh:
+            stats['agy_files'] += 1
+            prog('antigravity', 0, 0, f)
+            if lines:
+                for l in lines:
                     has_tok = '"input_tokens"' in l
                     if not has_tok and not ('"SYSTEM_MESSAGE"' in l[:200] or '"ERROR' in l[:200]):
                         continue
@@ -633,8 +666,10 @@ def antigravity():
         logs = recent(glob.glob(os.path.join(base, 'log', '*.log')) + glob.glob(os.path.join(base, '*.log')))
         for f in logs:
             try:
-                txt = open(f, errors='replace').read()
-            except OSError:
+                with open(f, errors='replace') as fh:
+                    txt = fh.read()
+            except OSError as e:
+                errors.append('agy log %s: %s' % (f, e))
                 continue
             for mm in MRE.findall(txt): stats_models[mm.strip()] += 1
             if 'RESOURCE_EXHAUSTED' not in txt: continue
@@ -662,8 +697,13 @@ def meter_log():
               os.path.join(os.environ.get('XDG_STATE_HOME', os.path.join(H, '.local/state')), 'automagik')):
         f = os.path.join(f, 'claude-limits.jsonl')
         if not f or not os.path.exists(f): continue
-        with open(f, errors='replace') as fh:
-            for l in fh:
+        try:
+            with open(f, errors='replace') as fh:
+                lines = fh.readlines()
+        except OSError as e:
+            errors.append('meter log %s: %s' % (f, e)); continue
+        if lines:
+            for l in lines:
                 try: r = json.loads(l)
                 except ValueError: continue
                 if (r.get('ts') or '') < CUT_TS: continue
@@ -683,12 +723,12 @@ def meter_usage():
         if not d or not os.path.exists(f): continue
         prog('meter', 0, 0, f)
         try:
-            import sqlite3
-            c = sqlite3.connect('file:' + f + '?mode=ro', uri=True, timeout=3)
-            for r in c.execute("SELECT id, hour_ms, harness, model, input_uncached, cache_read, cache_write_5m + cache_write_1h, output, reasoning, events, reported_usd "
-                               "FROM usage WHERE harness IN ('omp', 'dsh-tui') AND hour_ms >= ?", (int(CUT_M * 1000),)):
-                out.append(list(r))
-            c.close()
+            import contextlib, sqlite3
+            with contextlib.closing(sqlite3.connect('file:' + f + '?mode=ro', uri=True, timeout=10)) as c:
+                if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='usage'").fetchone():
+                    for r in c.execute("SELECT id, hour_ms, harness, model, input_uncached, cache_read, cache_write_5m + cache_write_1h, output, reasoning, events, reported_usd "
+                                       "FROM usage WHERE harness IN ('omp', 'dsh-tui') AND hour_ms >= ?", (int(CUT_M * 1000),)):
+                        out.append(list(r))
         except Exception as e:
             errors.append('meter store %s: %s' % (f, e))
     return out
@@ -722,4 +762,5 @@ res['meter_fields'] = ['ts', 'session', 'label', 'model', 'week_pct', 'week_rese
 cache_close()
 res['stats'] = dict(stats)
 res['errors'] = errors[:50]
+res['error_count'] = len(errors)
 json.dump(res, sys.stdout, separators=(',', ':'))

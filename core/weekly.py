@@ -30,21 +30,36 @@ def iso(e): return time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(e))
 def hr(e): return time.strftime('%Y-%m-%dT%H', time.gmtime(e))
 
 # ---------------------------------------------------------------- load, dedupe across hosts
-hosts, B, M, E, S, R, ACC, MU = {}, [], [], [], [], [], {}, {}
+def valid_run_scan(r):
+    if not isinstance(r, dict) or not isinstance(r.get('buckets'), list) or 'host' not in r:
+        return False
+    if isinstance(r.get('source_roots'), list) and r.get('since') is None:
+        return r['host'] is None or isinstance(r['host'], str)
+    return isinstance(r.get('host'), str) and bool(r['host']) and isinstance(r.get('since'), str) and bool(r['since'])
+
+hosts, B, M, E, S, R, ACC, MU, single_login = {}, [], [], [], [], [], {}, {}, {}
 for p in sorted(glob.glob(os.path.join(RUN, '*.json'))):
     try:
-        r = json.load(open(p))
-    except Exception as e:
-        hosts[os.path.basename(p)] = {'error': str(e)}; continue
-    h = r['host']
-    hosts[h] = {'ssh_alias': os.path.basename(p)[:-5], 'since': r['since'], 'errors': r['errors'][:5],
+        with open(p) as fh:
+            r = json.load(fh)
+    except (OSError, ValueError) as e:
+        sys.exit('corrupt scan file %s: %s' % (p, e))
+    if not valid_run_scan(r):
+        sys.exit('invalid scan file %s: missing required scan fields' % p)
+    h = r['host'] if r.get('host') is not None else os.path.basename(p)[:-5]
+    errs = r.get('errors') or []
+    hosts[h] = {'ssh_alias': os.path.basename(p)[:-5], 'since': r['since'], 'errors': errs,
+                'error_count': r.get('error_count', len(errs)),
                 'meter_log_readings': len(r.get('meter_readings') or []),
-                'claude_messages': r['stats'].get('claude_messages', 0), 'codex_files': r['stats'].get('codex_files', 0)}
+                'claude_messages': (r.get('stats') or {}).get('claude_messages', 0), 'codex_files': (r.get('stats') or {}).get('codex_files', 0),
+                'agy_files': (r.get('stats') or {}).get('agy_files', 0)}
     ACC[h] = r.get('accounts') or {}
+    homes = ACC[h].get('claude_current_login') or []
+    single_login[h] = isinstance(homes, list) and len([h_ for h_ in homes if h_.get('account') not in (None, 'unattributed')]) == 1
     for b in r['buckets']: b['host'] = h; B.append(b)
-    for m in r['meters']: m['host'] = h; M.append(m)
-    for e in r['events']: e['host'] = h; E.append(e)
-    for s in r['sessions']: s['host'] = h; S.append(s)
+    for m in r.get('meters') or []: m['host'] = h; M.append(m)
+    for e in r.get('events') or []: e['host'] = h; E.append(e)
+    for s in r.get('sessions') or []: s['host'] = h; S.append(s)
     for x in r.get('meter_usage') or []: MU.setdefault(x[0], x)      # the same row can come from two machines' stores: keep one
     for x in r.get('meter_readings') or []:
         R.append(dict(zip(r['meter_fields'], x), host=h))
@@ -61,9 +76,16 @@ R = sorted({(x['ts'], x['session']): x for x in R}.values(), key=lambda x: x['ts
 
 # ---------------------------------------------------------------- prices
 unpriced = Counter()
+unpriced_by_provider = Counter()
 for b in B:
     if b['provider'] == 'antigravity': b['model'] = agy_model(b['model'])
-    b['usd'] = price(b, PR, unpriced)
+    row_unpriced = Counter()
+    b['usd'] = price(b, PR, row_unpriced)
+    unpriced += row_unpriced
+    b['unpriced'] = bool(row_unpriced)
+    b['unpriced_output'] = sum(row_unpriced.values())
+    if b['unpriced_output']:
+        unpriced_by_provider[b['provider']] += b['unpriced_output']
 
 def summ(rows):
     t = defaultdict(int); mix = defaultdict(float); usd = sum(b['usd'] for b in rows)
@@ -76,6 +98,8 @@ def summ(rows):
             'cached_input_tokens': t['cache_read'], 'fresh_input_tokens': t['input_uncached'], 'cache_write_tokens': t['cache_write'],
             'long_context_input_tokens': t['lc'], 'requests': t['requests'], 'sessions': len({b['session'] for b in rows}),
             'hosts': sorted({b['host'] for b in rows}),
+            'unpriced_output_tokens': sum(b.get('unpriced_output', 0) for b in rows),
+            'has_unpriced': any(b.get('unpriced') for b in rows),
             'model_mix_by_usd': {k: round(v / usd, 3) for k, v in sorted(mix.items(), key=lambda kv: -kv[1])[:4]} if usd else {}}
 
 # ---------------------------------------------------------------- Codex: one window = one account-week
@@ -208,12 +232,6 @@ caps = [e for e in E if e['provider'] == 'claude' and (e.get('limit_type') or ''
 by_sess = defaultdict(list)
 for b in CL: by_sess[b['session']].append(b)
 joined = defaultdict(set)
-single_login = {}
-for p_ in glob.glob(os.path.join(RUN, '*.json')):
-    try:
-        r_ = json.load(open(p_)); homes = (r_.get('accounts') or {}).get('claude_current_login') or []
-        single_login[r_['host']] = isinstance(homes, list) and len([h_ for h_ in homes if h_.get('account') not in (None, 'unattributed')]) == 1
-    except Exception: pass
 for s in stints:
     if s['id'] not in valid or not s['cap_ts']: continue
     tc = ep(s['cap_ts'])
@@ -320,12 +338,14 @@ def pooled(cands):
     other = sum(w.get('unlogged_usage_same_period_usd') or 0 for w in xs)
     return {'stretches': len(xs), 'meter_points': round(pts), 'api_usd': round(usd, 2), 'usd_per_full_week': round(usd / (pts / 100.0)),
             'other_machines_usd': round(other, 2), 'usd_per_full_week_all_machines': round((usd + other) / (pts / 100.0)),
-            'output_tokens': sum(w['measured'].get('output_tokens', 0) for w in xs), 'cached_input_tokens': sum(w['measured'].get('cached_input_tokens', 0) for w in xs)}
+            'output_tokens': sum(w['measured'].get('output_tokens', 0) for w in xs), 'cached_input_tokens': sum(w['measured'].get('cached_input_tokens', 0) for w in xs),
+            'unpriced_output_tokens': sum(w['measured'].get('unpriced_output_tokens', 0) for w in xs),
+            'has_unpriced': any(w['measured'].get('has_unpriced') for w in xs)}
 
 stamp = time.strftime('%Y-%m-%d', time.gmtime(NOW))
 outdir = os.path.join(OUT, 'weeks', stamp); os.makedirs(outdir, exist_ok=True)
 report = {'generated_at': iso(NOW), 'run_dir': RUN, 'history_since': since, 'hosts': hosts, 'cross_host_duplicate_sessions': dup_sessions,
-          'prices': PR, 'unpriced_models_output_tokens': dict(unpriced),
+          'prices': PR, 'unpriced_models_output_tokens': dict(unpriced), 'unpriced_by_provider': dict(unpriced_by_provider),
           'conservation': {'claude_total_usd': round(tot_cl), 'claude_attributed_to_stints_usd': round(att_cl),
                            'codex_total_usd': round(tot_cx), 'codex_in_metered_windows_usd': round(att_cx)},
           'codex_account_overlaps': overlaps,
@@ -367,6 +387,7 @@ for r in MU.values():
         usd_ = 0.0; o_['unpriced_output_tokens'] += r[7]
     a_ = _act[(time.strftime('%Y-%m-%dT%H', time.gmtime(r[1] / 1000.0)), p_)]
     a_['output'] += r[7]; a_['input_uncached'] += r[4]; a_['cache_read'] += r[5]; a_['requests'] += r[9]; a_['usd'] += usd_
+    if r[10] is None and r[3] not in fitted: a_['unpriced_output'] += r[7]
     pa_ = _project_act[(time.strftime('%Y-%m-%dT%H', time.gmtime(r[1] / 1000.0)), p_, r[3] or '?', '', 'no_folder_read', '', bool(r[10] is not None or r[3] in fitted))]
     pa_['output'] += r[7]; pa_['requests'] += r[9]; pa_['usd'] += usd_
     _mm.append((time.strftime('%Y-%m-%d', time.gmtime(r[1] / 1000.0)), p_, r[3] or '?', r[7], usd_))
@@ -383,14 +404,16 @@ for b in B:
     a_ = _act[(b['hour'], b['provider'])]
     for f_ in ('output', 'input_uncached', 'cache_read', 'requests'): a_[f_] += b.get(f_, 0) + b.get('lc_' + f_, 0)
     a_['usd'] += b['usd']
-    pa_ = _project_act[(b['hour'], b['provider'], b['model'] or '?', b.get('project') or '', (b.get('project_why') or '') if 'project' in b else 'saved_before_projects', b.get('branch') or '', b['model'] not in unpriced)]
+    a_['unpriced_output'] += b.get('unpriced_output', 0)
+    pa_ = _project_act[(b['hour'], b['provider'], b['model'] or '?', b.get('project') or '', (b.get('project_why') or '') if 'project' in b else 'saved_before_projects', b.get('branch') or '', not b.get('unpriced'))]
     for f_ in ('output', 'requests'): pa_[f_] += b.get(f_, 0) + b.get('lc_' + f_, 0)
     pa_['usd'] += b['usd']
 report['project_activity'] = [dict(hour=k[0], provider=k[1], model=k[2], project=k[3] or None, project_why=k[4] or None, branch=k[5] or None, cost_complete=k[6], output=int(v['output']), requests=int(v['requests']), usd=v['usd']) for k, v in sorted(_project_act.items())]
-report['activity'] = [dict(hour=h_, provider=p_, **{k_: (round(v_, 2) if k_ == 'usd' else int(v_)) for k_, v_ in a_.items()}) for (h_, p_), a_ in sorted(_act.items())]
+report['activity'] = [{'hour': h_, 'provider': p_, 'unpriced_output': 0, **{k_: (round(v_, 2) if k_ == 'usd' else int(v_)) for k_, v_ in a_.items()}} for (h_, p_), a_ in sorted(_act.items())]
 report['sessions_by_provider'] = dict(Counter(s_['provider'] for s_ in best.values()))
 report['scan_stats'] = {h_: v_ for h_, v_ in hosts.items()}
-json.dump(report, open(os.path.join(outdir, 'report.json'), 'w'), indent=1)
+with open(os.path.join(outdir, 'report.json'), 'w') as fh:
+    json.dump(report, fh, indent=1)
 
 # ---------------------------------------------------------------- ledger (append-only; a published row is never rewritten)
 led = os.path.join(OUT, 'weeks', 'ledger.jsonl')

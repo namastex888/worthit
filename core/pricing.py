@@ -7,7 +7,7 @@ def price(b, PR, unpriced=None):
     if b['provider'] == 'claude':
         t = PR['claude'].get(b['model'])
         if not t:
-            unpriced[b['model']] += b.get('output', 0); t = PR['claude']['claude-opus-5-5']
+            unpriced[b['model']] += b.get('output', 0) + b.get('lc_output', 0); t = PR['claude']['claude-opus-5-5']
         v = 0.0
         for pre in ('', 'lc_'):
             g = lambda k: t.get(pre + k, t[k])
@@ -28,10 +28,12 @@ def price(b, PR, unpriced=None):
     if b['provider'] == 'antigravity':
         m = agy_model(b['model'])
         if m.startswith('claude-'):
-            t = PR['claude'].get(m, PR['claude']['claude-opus-5-5'])
+            t = PR['claude'].get(m)
+            if not t:
+                unpriced[m] += b.get('output', 0) + b.get('lc_output', 0); t = PR['claude']['claude-opus-5-5']
         else:
             t = PR['google'].get(m)
-            if not t: unpriced[m] += b.get('output', 0); t = PR['google']['gemini-4-carbon']
+            if not t: unpriced[m] += b.get('output', 0) + b.get('lc_output', 0); t = PR['google']['gemini-4-carbon']
         return (b.get('input_uncached', 0) * t['in'] + b.get('cache_read', 0) * t['cache_read'] + b.get('output', 0) * t['out']) / 1e6
     return 0.0
 def agy_model(m):
