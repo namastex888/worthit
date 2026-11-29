@@ -48,7 +48,11 @@ sourceCase(folder, ({ tmp, bin, env, root, trace }) => {
     const call = calls.at(-1); control(call, 'dashboard');
     assert.ok(call.args.includes('--force-device-scale-factor=2'));
     assert.match(call.args.find(a => a.startsWith('--window-size=')), /^--window-size=\d+,\d+$/);
-    assert.equal(call.args.find(a => a.startsWith('--screenshot=')), '--screenshot=' + path.join(output, '2026-11-14-worthit.png'));
+    assert.equal(call.args.find(a => a.startsWith('--screenshot=')), '--screenshot=' + path.join(path.dirname(call.profile), 'dashboard.png'));
+    if (mode === 'exit2') {
+      assert.equal(fs.existsSync(path.join(output, '2026-11-14-worthit.png')), false, 'exit2 must not write destination PNG');
+      assert.doesNotMatch(fs.readFileSync(path.join(output, '2026-11-14-worthit-audit.log'), 'utf8'), /write\s+\.\/2026-11-14-worthit\.png/);
+    }
     if (mode !== 'throw') assert.match(fs.readFileSync(path.join(output, '2026-11-14-worthit-audit.log'), 'utf8'),
       /headless Chrome screenshot of the dashboard \(local file, no network\)/);
     console.log(`dashboard/${mode}: actual argv pinned; private scratch removed`);
