@@ -13,7 +13,7 @@ export const barCells = (pct, w = 20) => Math.max(1, Math.round(Math.max(0, Math
 // Bound the output check to Chrome's card contract, without imposing a decoder
 // or color format. Walk chunk lengths so a truncated body cannot masquerade as
 // a complete PNG merely by containing the signature or the text "IEND".
-function validCardPng(bytes) {
+export function validPng(bytes, expectedWidth = null, expectedHeight = null) {
   if (bytes.length < 57 || !bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))) return false;
   let offset = 8, hasData = false;
   while (offset + 12 <= bytes.length) {
@@ -21,7 +21,11 @@ function validCardPng(bytes) {
     if (end > bytes.length) return false;
     const type = bytes.toString('ascii', offset + 4, offset + 8);
     if (offset === 8) {
-      if (type !== 'IHDR' || size !== 13 || bytes.readUInt32BE(offset + 8) !== 1600 || bytes.readUInt32BE(offset + 12) !== 900) return false;
+      if (type !== 'IHDR' || size !== 13) return false;
+      const w = bytes.readUInt32BE(offset + 8), h = bytes.readUInt32BE(offset + 12);
+      if (w <= 0 || h <= 0) return false;
+      if (expectedWidth != null && w !== expectedWidth) return false;
+      if (expectedHeight != null && h !== expectedHeight) return false;
     } else if (type === 'IHDR') return false;
     else if (type === 'IDAT' && size > 0) hasData = true;
     else if (type === 'IEND') return hasData && size === 0 && end === bytes.length;
@@ -29,6 +33,7 @@ function validCardPng(bytes) {
   }
   return false;
 }
+const validCardPng = bytes => validPng(bytes, 1600, 900);
 
 // A private headless profile never touches the person's browser session. Render
 // to scratch first: a stale destination image must not count as a successful run.

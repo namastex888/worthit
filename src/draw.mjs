@@ -61,6 +61,10 @@ export const machineNotes = D => { const out = [], few = a => a[0].slice(0, 16) 
   for (const p of D.plans || []) if (p.proof === 'measured' && p.retirement_note) out.push(`${p.plan}: ${p.retirement_note}`);
   for (const r of miss) if (r.saved_scan_at && Date.parse(D.generated_at) - Date.parse(r.saved_scan_at) >= 14 * 864e5)
     out.push(`${r.machine}: gone for good? worthit hosts retire ${r.machine}`);
+  for (const row of D.scan_errors || []) {
+    if (!miss.some(x => x.machine === row.machine || (row.machine === 'this machine' && x.machine === 'local')))
+      out.push(`${row.machine}: scan error (${row.error_count ?? row.errors?.length ?? 1})`);
+  }
   return out; };
 
 export const blocks = {

@@ -31,7 +31,8 @@ import { rootsCommand, sourceRootPolicy } from '../src/source-roots.mjs';
 import { query, runForAgent, QUERY_COMMANDS, normalizeDemoArgs } from '../src/query.mjs';
 import { projectsResult, projectsText } from '../src/projects.mjs';
 import { dataForAgent, redactProjects } from '../src/project-privacy.mjs';
-import { deliveryText, cardSpec, customSpec, renderCardImage, barCells } from '../src/card.mjs';
+import { deliveryText, cardSpec, customSpec, renderCardImage, barCells, validPng } from '../src/card.mjs';
+import { copyImageToClipboard } from '../src/clipboard.mjs';
 import { screenshotArgs } from '../src/screenshot.mjs';
 import { allowanceText, openWeekly, weeklyBaseline, prepareWeekly, saveWeekly } from '../src/weekly.mjs';
 import { startPet, petLines, petSummary, PET_W } from '../src/pet.mjs';
@@ -77,6 +78,11 @@ process.env.WORTHIT_RUNNING = '1';        // inherited by every program this run
 if (flag('--help') || flag('-h')) { console.log(fs.readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(1, 13).map(l => l.replace(/^\/\/ ?/, '')).join('\n')); await finish(); }
 const WEEKLY = argv[0] === 'weekly';
 const JSON_MODE = WEEKLY || flag('--json'), ASK = arg('--ask'), F_GIT = arg('--git'), F_AI = arg('--ai'), DAYS = +arg('--days', 21), F_HOSTS = arg('--hosts', WEEKLY ? 'all' : undefined), DEMO = flag('--demo'), NO_FILES = flag('--no-files') || DEMO, FRESH = flag('--fresh');
+const VALID_AI = ['claude', 'codex', 'omp', 'dsh', 'no'], VALID_GIT = ['yes', 'no'];
+if (argv.some(a => a.startsWith('--ai='))) { console.error('worthit: --ai requires a space-separated value: claude, codex, omp, dsh, or no.'); process.exit(2); }
+if (argv.some(a => a.startsWith('--git='))) { console.error('worthit: --git requires a space-separated value: yes or no.'); process.exit(2); }
+if (argv.includes('--ai') && !VALID_AI.includes(F_AI)) { console.error(`worthit: invalid --ai value "${F_AI ?? ''}". Use: ${VALID_AI.join(', ')}.`); process.exit(2); }
+if (argv.includes('--git') && !VALID_GIT.includes(F_GIT)) { console.error(`worthit: invalid --git value "${F_GIT ?? ''}". Use: ${VALID_GIT.join(', ')}.`); process.exit(2); }
 // the agent skill (skills/worthit/SKILL.md in this package and in the repo): installed into the person's coding agents with the skills CLI
 const SKILL_CMD = ['npx', '-y', 'skills', 'add', 'namastex888/worthit', '-s', 'worthit', '-g', '-y'], SETTINGS_FILE = path.join(HOME, 'settings.json');
 const settings = () => { try { return JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); } catch { return {}; } };
@@ -85,6 +91,7 @@ if (argv[0] === 'install-skill') { const r = spawnSync(SKILL_CMD[0], SKILL_CMD.s
 const TTY = !!process.stdin.isTTY && !JSON_MODE;
 const AGENTS = [{ id: 'claude', cli: 'claude', label: 'Claude Sonnet 5.5', model: 'claude-sonnet-5-5' }, { id: 'codex', cli: 'codex', label: 'GPT-6.1 Sol', model: 'gpt-6.1-sol' },
   { id: 'omp', cli: 'omp', label: 'omp', model: 'omp · your default model', via: 'omp -p, your default model' }, { id: 'dsh', cli: 'dsh', label: 'dsh', model: 'dsh headless', via: 'dsh headless, your DeepSeek profile' }].filter(a => has(a.cli));
+if (F_AI && F_AI !== 'no' && !AGENTS.some(a => a.id === F_AI)) { console.error(`worthit: requested AI agent "${F_AI}" is not installed on PATH.`); process.exit(2); }
 const STAMP = (() => { const t = new Date(); return t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0'); })();
 let DATA = null;
 const RETIRED = hostState.retired;
@@ -114,7 +121,8 @@ if (JSON_MODE && !SHARE && !WEEKLY) {
   const tick = (label, p) => { if (process.stderr.isTTY) process.stderr.write(`\r\x1b[K${label} ${p.pct == null ? '' : Math.round(p.pct * 100) + '%'} ${String(p.detail || '').slice(0, 90)}`); };
   try {
     cfg.rootPolicy = sourceRootPolicy(HOME, HOSTS);
-    const gP = cfg.git ? git(cfg, () => {}) : null, s = await scan(cfg, p => tick('scanning', p)), report = await analyse(s.runDir), g = gP ? await gP : null;
+    let meterDone; const waitForMeter = cfg.git ? new Promise(r => { meterDone = r; }) : null;
+    const gP = cfg.git ? git({ ...cfg, onMeterDone: meterDone }, () => {}) : null, s = await scan({ ...cfg, waitForMeter }, p => tick('scanning', p)), report = await analyse(s.runDir), g = gP ? await gP : null;
     if (process.stderr.isTTY) process.stderr.write('\r\x1b[K');
     const data = buildData(report, g, cfg, s);
     if (auditFile) writeAudit(auditFile, VERSION);
@@ -285,7 +293,7 @@ function writeFiles(spec) {
     '## Last 7 days', '', `- Output tokens: ${fmtTok(DATA.totals.output_tokens)}${DATA.totals.output_tokens_change_pct == null ? ' (not compared)' : ` (${DATA.totals.output_tokens_change_pct > 0 ? '+' : ''}${DATA.totals.output_tokens_change_pct}% vs the 7 days before)`}`, `- API value used: ${usd(DATA.totals.api_value_usd)}${DATA.totals.api_value_change_pct == null ? ' (not compared)' : ''}`,
     ...(DATA.git ? [`- Merged PRs: ${DATA.git.coverage?.prs ? '' : 'at least '}${DATA.git.merged_prs} · commits: ${DATA.git.coverage?.commits ? '' : 'at least '}${DATA.git.commits} · repos: ${DATA.git.repos}`, `- Cost per merged PR: ${DATA.git.usd_per_merged_pr == null ? 'n/a' : '$' + DATA.git.usd_per_merged_pr.toFixed(2)}${usageCostWithheld(DATA) ? ' (partial usage; not compared)' : DATA.git.coverage?.prs ? '' : ' (partial PR count; not compared)'}`] : []),
     `- Level ${DATA.game.level} (${DATA.game.title}), ${DATA.game.xp.toLocaleString('en-US')} XP, ${DATA.game.streak_days}-day streak`, '',
-    '## Month by month', '', '| Month | Plan | Days tracked | API value used | × monthly plan price | Measured weekly limit |', '|---|---|---|---|---|---|', ...(DATA.months || []).map(x => `| ${x.month} | ${x.plan} | ${x.days_tracked} | ${usd(x.api_usd_used)} | ${x.used_times_plan_price}× | ${x.weekly_limit_usd ? usd(x.weekly_limit_usd) : ''} |`), '',
+    '## Month by month', '', '| Month | Plan | Days tracked | API value used | × monthly plan price | Measured weekly limit |', '|---|---|---|---|---|---|', ...(DATA.months || []).map(x => `| ${x.month} | ${x.plan} | ${x.days_tracked} | ${usd(x.api_usd_used)} | ${x.used_times_plan_price}× | ${x.weekly_limit_usd != null && x.weekly_limit_proof !== 'floor' ? usd(x.weekly_limit_usd) : ''} |`), '',
     ...(DATA.model_mix ? ['## Model mix', '', `Share of output tokens per 7-day block (${DATA.model_mix.weeks.join(', ')}).`, '', '| Model | Weights | ' + DATA.model_mix.weeks.join(' | ') + ' | vs last week |', '|---|---|' + DATA.model_mix.weeks.map(() => '---|').join('') + '---|',
       ...[...DATA.model_mix.series, DATA.model_mix.open, DATA.model_mix.closed].map(s => `| ${s.model} | ${s.open == null ? '' : s.open ? 'open' : 'closed'} | ${s.share_pct.map(v => v + '%').join(' | ')} | ${s.change_pts == null ? '' : (s.change_pts > 0 ? '+' : '') + s.change_pts + ' pts'} |`), '', DATA.model_mix.open_rule + '.', ''] : []),
     '## Events this week', '', '| Date | Provider | Type | What happened | Source |', '|---|---|---|---|---|', ...(DATA.events || []).map(e => `| ${e.date} | ${e.provider} | ${e.type} | ${e.title} | ${e.source} |`), '',
@@ -294,13 +302,26 @@ function writeFiles(spec) {
     '```', ...dash.map(strip), '```', ''].join('\n');
   const f1 = `${STAMP}-worthit.md`; fs.writeFileSync(f1, md); audit('write', './' + f1); out.push(f1);
   const chrome = process.env.WORTHIT_TEST_CHROME || ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Chromium.app/Contents/MacOS/Chromium', '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'].find(c => fs.existsSync(c));
-  if (chrome) { const all = [...head, ...dash], scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'worthit-dashboard-')), hp = path.join(scratch, 'dashboard.html'), f2 = `${STAMP}-worthit.png`;
+  if (chrome) { const all = [...head, ...dash], scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'worthit-dashboard-')), hp = path.join(scratch, 'dashboard.html'), png = path.join(scratch, 'dashboard.png'), f2 = `${STAMP}-worthit.png`;
+    let written = false, why = '';
     try {
       fs.writeFileSync(hp, ansiHtml(all));
+      const started = fs.statSync(hp).mtimeMs;
       audit('run', 'headless Chrome screenshot of the dashboard (local file, no network)');
-      spawnSync(chrome, [...screenshotArgs(path.join(scratch, 'profile')), '--force-device-scale-factor=2', `--window-size=${Math.round(W * 9.05 + 64)},${Math.round(all.length * 18.6 + 60)}`, '--screenshot=' + path.resolve(f2), 'file://' + hp], { stdio: 'ignore', timeout: 60000 });
+      const res = spawnSync(chrome, [...screenshotArgs(path.join(scratch, 'profile')), '--force-device-scale-factor=2', `--window-size=${Math.round(W * 9.05 + 64)},${Math.round(all.length * 18.6 + 60)}`, '--screenshot=' + png, 'file://' + hp], { stdio: 'ignore', timeout: 60000 });
+      if (res.error) why = res.error.code === 'ENOENT' ? 'Chrome not found (ENOENT)' : `Chrome could not start (${res.error.code || res.error.message})`;
+      else if (res.signal) why = `Chrome terminated by ${res.signal}`;
+      else if (res.status !== 0) why = `Chrome exited ${res.status}`;
+      else if (!fs.existsSync(png)) why = 'no PNG was written';
+      else {
+        const stat = fs.lstatSync(png);
+        if (!stat.isFile() || stat.mtimeMs < started || stat.size > 32 * 1024 * 1024 || !validPng(fs.readFileSync(png)))
+          why = 'render did not produce a fresh valid PNG';
+        else { fs.copyFileSync(png, f2); written = true; }
+      }
     } finally { fs.rmSync(scratch, { recursive: true, force: true }); }
-    if (fs.existsSync(f2)) { audit('write', './' + f2); out.push(f2); } }
+    if (written) { audit('write', './' + f2); out.push(f2); }
+    else audit('note', 'dashboard PNG not written: ' + (why || 'render failed')); }
   const f3 = `${STAMP}-worthit-audit.log`; writeAudit('./' + f3, VERSION); out.push(f3);
   return out;
 }
@@ -387,7 +408,7 @@ const answerText = spec => { const out = []; for (const e of Object.values((spec
   return out.filter(x => !/^(Row|Column|Stack|Box)$/.test(x)).join(' | ').slice(0, 900) || '(no answer)'; };
 
 function Main({ cfg }) {
-  const { exit } = useApp(); const [f, setF] = useState(0); const agent = cfg.ai ? (cfg.agent || AGENTS[0]) : null, [whoNow, setWho] = useState(null), who = whoNow || (agent ? agent.model : 'built-in, no AI');
+  const { exit } = useApp(); const [f, setF] = useState(0); const agent = cfg.ai ? (cfg.agent || null) : null, [whoNow, setWho] = useState(null), who = whoNow || (agent ? agent.model : 'built-in, no AI');
   const [steps, setSteps] = useState(() => [{ title: 'Scanning your logs' }, { title: 'Pricing every request, reading the weekly meters' }, ...(cfg.git ? [{ title: 'Git activity' }] : [])].map(s => ({ ...s, state: 'wait', pct: 0, detail: '', lines: [] })));
   const [dash, setDash] = useState(null), [cur, setCur] = useState(null), [past, setPast] = useState([]), [fail, setFail] = useState(null), [saved, setSaved] = useState(null); const last = useRef(0);
   // the hardware pet: lives in the right corner while the run works, then reports what the run cost this machine
@@ -423,8 +444,10 @@ function Main({ cfg }) {
     const fin = (i, t0, lines) => S(i, { state: 'done', secs: ((Date.now() - t0) / 1000).toFixed(0), lines });
     (async () => { try {
       const scanCfg = { days: DAYS, hosts: HOSTS, ...(!DEMO ? { rootPolicy: sourceRootPolicy(HOME, HOSTS) } : {}) };
-      const gT = Date.now(); let gSecs = '0'; const gP = cfg.git ? (DEMO ? demoGit(live(2)) : git({ ...cfg, ...scanCfg }, live(2))).then(x => { gSecs = ((Date.now() - gT) / 1000).toFixed(0); return x; }) : null; if (gP) S(2, { state: 'run', t0: gT });   // git runs while the logs are scanned
-      let t0 = Date.now(); S(0, { state: 'run', t0 }); const info = DEMO ? await demoScan(HOSTS, live(0)) : await scan(scanCfg, live(0));
+      const gT = Date.now(); let gSecs = '0';
+      let meterDone; const waitForMeter = cfg.git && !DEMO ? new Promise(r => { meterDone = r; }) : null;
+      const gP = cfg.git ? (DEMO ? demoGit(live(2)) : git({ ...cfg, ...scanCfg, onMeterDone: meterDone }, live(2))).then(x => { gSecs = ((Date.now() - gT) / 1000).toFixed(0); return x; }) : null; if (gP) S(2, { state: 'run', t0: gT });   // git runs while the logs are scanned
+      let t0 = Date.now(); S(0, { state: 'run', t0 }); const info = DEMO ? await demoScan(HOSTS, live(0)) : await scan({ ...scanCfg, waitForMeter }, live(0));
       const scanned = `${Object.values(info.counts).reduce((a, b) => a + b, 0).toLocaleString('en-US')} files on this machine` + (info.cached ? ` (${info.cached.toLocaleString('en-US')} unchanged, from cache)` : '') + (info.hosts.length ? ` · ${info.hosts.filter(x => x.ok).length} other machine${info.hosts.filter(x => x.ok).length === 1 ? '' : 's'} read in parallel` : '') + ` · last ${DAYS} days`;
       const hl = info.hosts.map(x => x.saved_at ? fg(C.gold, '~ ') + w(x.alias) + d(' no answer · saved scan used') : x.ok ? fg(C.cx, '✓ ') + w(x.alias) + d(' ' + x.files.toLocaleString('en-US') + ' files' + (x.cached ? ', ' + x.cached.toLocaleString('en-US') + ' cached' : '')) : x.same_as ? d('= ' + x.alias + ' same as ' + x.same_as) : fg(C.bad || C.go, '✗ ') + m(x.alias) + d(' no answer')), hrows = []; for (let k = 0; k < hl.length; k += 4) hrows.push('  ' + hl.slice(k, k + 4).join(d('  ·  ')));
       const scanSecs = ((Date.now() - t0) / 1000).toFixed(0); fin(0, t0, [m(scanned), ...hrows]);
@@ -451,15 +474,16 @@ function Main({ cfg }) {
       else if (!agent) setTimeout(() => { setDash(finish({ ...blank(), spec: builtin() }, { secs: null })); setTimeout(exit, 300); }, 120);
       else { const key = reportKey(agent), rc = FRESH ? null : readReport();
         if (rc && sameReport(rc.key, key) && ready(rc.spec)) {        // nothing material changed since the saved report: show it, do not call the model
-          audit('agent', `no headline number moved more than 2% since ${rc.at}: the saved report is shown, ${agent.cli} is not called (--fresh forces a new one)`);
-          setTimeout(() => { setDash(finish({ ...blank(), spec: rc.spec, n: rc.n }, { secs: null, cached: rc.at.slice(0, 16).replace('T', ' ') })); if (ASK) ask(ASK); else if (!TTY) setTimeout(exit, 300); }, 120); }   // let the step lines paint first
+          const cachedWho = rc.agent || agent.model;
+          setWho(cachedWho);
+          audit('agent', `no headline number moved more than 2% since ${rc.at}: the saved report is shown (${cachedWho}), ${agent.cli} is not called (--fresh forces a new one)`);
+          setTimeout(() => { setDash(finish({ ...blank(), spec: rc.spec, n: rc.n, who: cachedWho }, { secs: null, cached: rc.at.slice(0, 16).replace('T', ' ') })); if (ASK) ask(ASK); else if (!TTY) setTimeout(exit, 300); }, 120); }   // let the step lines paint first
         else { tablesNow(); setDash(writing());
-          // the chosen agent writes the report; if it cannot (not logged in, no credit, model missing), the next installed one tries, and the built-in tables are the last resort
-          const order = [agent, ...AGENTS.filter(a => a.id !== agent.id)];
-          const compose = k => feed({ system: SYSTEM, user: 'Here is this week\'s data as JSON. Compose the dashboard now.\n\n' + forModel(), agent: order[k] }, (spec, n) => setDash(x => ({ ...x, spec, n })), st(setDash),
-            done => { if (done.err && order[k + 1]) { audit('note', `${order[k].cli} could not write the report (${done.err}): trying ${order[k + 1].cli}`); setWho(order[k + 1].model); setDash({ ...writing(), status: `${order[k].cli} failed, trying ${order[k + 1].cli}`, trace: String(done.err).slice(0, 80) }); return compose(k + 1); }
-              setDash(x => { const ok = !(done.err || !ready(x.spec)); if (ok) saveReport(key, order[k], x.spec, x.n); return finish(ok ? { ...x, show: textOnly(x.spec) } : { ...x, spec: builtin(), show: false }, done); }); if (ASK) ask(ASK); else if (!TTY) setTimeout(exit, 300); });
-          compose(0); } }
+          // the chosen agent writes the report; if it cannot, fall back to built-in tables (never silently cross vendors)
+          feed({ system: SYSTEM, user: 'Here is this week\'s data as JSON. Compose the dashboard now.\n\n' + forModel(), agent }, (spec, n) => setDash(x => ({ ...x, spec, n })), st(setDash),
+            done => { if (done.err) audit('note', `${agent.cli} could not write the report (${done.err}): falling back to built-in tables`);
+              setDash(x => { const ok = !(done.err || !ready(x.spec)); if (ok) saveReport(key, agent, x.spec, x.n); else setWho('built-in, no AI'); return finish(ok ? { ...x, show: textOnly(x.spec) } : { ...x, spec: builtin(), show: false, who: 'built-in, no AI' }, ok ? done : { ...done, err: done.err || 'no valid layout' }); }); if (ASK) ask(ASK); else if (!TTY) setTimeout(exit, 300); });
+        } }
     } catch (e) { endPet(); setFail(e.message); setTimeout(exit, 200); } })();
     return () => clearInterval(t); }, []);
   const collected = past.some(p => p.kind === 'steps');
@@ -489,17 +513,17 @@ function SkillQ({ onDone }) {      // "Install skill?": runs the skills CLI, whi
     options: [{ label: 'Yes', key: 'y', v: true, hint: 'recommended · they can then answer usage questions with worthit' }, { label: 'No', key: 'n', v: false, hint: 'later: npx worthit install-skill' }] });
 }
 function App() {
-  const preset = () => { const ai = F_AI ? F_AI !== 'no' : AGENTS.length > 0; return { git: F_GIT ? F_GIT !== 'no' : true, ai: ai && AGENTS.length > 0, agent: AGENTS.find(a => a.id === F_AI) || AGENTS[0] }; };
+  const preset = () => { const ai = F_AI ? F_AI !== 'no' : AGENTS.length > 0; return { git: F_GIT ? F_GIT !== 'no' : true, ai: ai && AGENTS.length > 0, agent: !ai ? null : (F_AI ? AGENTS.find(a => a.id === F_AI) : AGENTS[0] || null) }; };
   const [cfg, setCfg] = useState((!TTY && !TEST_INPUT) || (F_GIT && F_AI) ? preset() : null);
   // asked once: the answer is remembered in ~/.worthit/settings.json
   const [skillAsked, setSkillAsked] = useState(!(TTY || TEST_INPUT) || !!(F_GIT && F_AI) || (!DEMO && (!!settings().skill || !has('npx'))));
   // after one finished run: offer the same answers again; No starts the questions over
   const last = settings().last, [reuse, setReuse] = useState(!cfg && !DEMO && F_GIT == null && F_AI == null && F_HOSTS == null && last ? 'ask' : 'no');
-  if (reuse === 'ask') { const hosts = (last.hosts || []).filter(a => DETECTED.some(x => x.alias === a)), agent = AGENTS.find(a => a.id === last.agent) || AGENTS[0], ai = !!last.ai && !!agent;
+  if (reuse === 'ask') { const hosts = (last.hosts || []).filter(a => DETECTED.some(x => x.alias === a)), agent = last.agent ? (AGENTS.find(a => a.id === last.agent) || null) : (AGENTS[0] || null), ai = !!last.ai && !!agent;
     const sum = 'this machine' + (hosts.length ? ' + ' + hosts.join(', ') : ' only') + ' · git ' + (last.git ? 'yes' : 'no') + ' · AI ' + (ai ? agent.label : 'no');
     return h(Choice, { q: 'Same settings as last time?', onPick: o => { if (o.v) { HOSTS = hosts; setCfg({ git: !!last.git, ai, agent }); } setReuse('no'); },
       options: [{ label: 'Yes', key: 'y', v: true, hint: sum }, { label: 'No', key: 'n', v: false, hint: 'answer the questions again' }] }); }
-  if (!cfg) return h(Setup, { onDone: c => setCfg({ agent: AGENTS[0], ...c }) });
+  if (!cfg) return h(Setup, { onDone: c => setCfg({ agent: c.ai ? (c.agent || AGENTS[0] || null) : null, ...c }) });
   return skillAsked ? h(Main, { cfg }) : h(SkillQ, { onDone: () => setSkillAsked(true) });
 }
 // ---------------------------------------------------------------- worthit share: one stat as an X-ready post
@@ -566,10 +590,7 @@ async function makeShare(D, ask, { agent = null, clipOk = false, files = true, s
     const rendered = await renderCardImage(spec, `${STAMP}-worthit-share-${slug}.png`);
     image = rendered.image; imageError = rendered.error; imageNote = rendered.note;
     if (imageError || imageNote) warnings.push(imageError || imageNote); }
-  if (image && clipOk) {     // best effort: put the image on the clipboard so it can be pasted into the post
-    if (process.platform === 'darwin') clip = spawnSync('osascript', ['-e', `set the clipboard to (read (POSIX file "${image}") as «class PNGf»)`], { stdio: 'ignore' }).status === 0;
-    else if (has('wl-copy')) clip = spawnSync('sh', ['-c', `wl-copy --type image/png < "${image}"`], { stdio: 'ignore' }).status === 0;
-    else if (has('xclip')) clip = spawnSync('xclip', ['-selection', 'clipboard', '-t', 'image/png', '-i', image], { stdio: 'ignore' }).status === 0; }
+  if (image && clipOk) clip = copyImageToClipboard(image, { hasCmd: has });
   return { key, by, text, card, url, image, clip, warnings, imageError, imageNote };
 }
 // what a share looks like on screen, below the card or the blocks
@@ -585,8 +606,8 @@ async function share() {
   if (!ask && tty) { console.log('\n ' + bold(w('What do you want to share?')) + '\n'); keys.forEach((k, i) => console.log(`  ${w(String(i + 1))}  ${pad(fg(C.cl, k), 11)} ${d(SHARE_TOPICS[k].hint)}`)); console.log(d('\n  or type anything: "brag about my streak", "my busiest hours" …\n'));
     const a = await rl(' › '); ask = keys[+a - 1] || a; }
   if (!ask) ask = 'allowance';
-  const st = settings().last || {}, agent = F_AI === 'no' ? null : AGENTS.find(a => a.id === (F_AI || st.agent)) || AGENTS[0];
-  const r = await makeShare(D, ask, { agent, clipOk: tty, files: !flag('--no-files'), say: t => { if (tty) console.log(d('\n  ' + t)); } });
+  const st = DEMO ? {} : (settings().last || {}), agent = F_AI === 'no' ? null : F_AI ? AGENTS.find(a => a.id === F_AI) : (st.agent ? (AGENTS.find(a => a.id === st.agent) || null) : (AGENTS[0] || null));
+  const r = await makeShare(D, ask, { agent, clipOk: tty && !DEMO, files: !NO_FILES, say: t => { if (tty) console.log(d('\n  ' + t)); } });
   if (!tty) { console.log(JSON.stringify({ topic: r.key, written_by: r.by, text: r.text, characters: r.text.length, image: r.image, url: r.url, data_generated_at: D.generated_at, warnings: r.warnings }, null, 1)); return; }
   console.log('\n' + r.card.join('\n')); console.log(shareText(r).join('\n')); console.log(' ' + d('link   ') + m(r.url) + '\n');
   const go = flag('--open') ? 'y' : await rl(' Open X with this text now? [Y/n] ');

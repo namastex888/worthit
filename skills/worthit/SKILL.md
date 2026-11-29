@@ -34,10 +34,10 @@ Parts of the last run. Dots walk into objects and arrays (`plans.0.usd_per_full_
 
 | Section | What it holds |
 |---|---|
-| `plans` | Per plan: `usd_per_full_week` (API-list dollars one full weekly limit is worth), `times_plan_price`, `proof` (measured, floor), `stretches`, `meter`, `priced_usd`, `models`, `history` (earlier 7-day blocks, oldest first, then this week), `weeks` (the same with dates and gaps: `weeks_ago`, `to`, `usd`, `proof`, up to 12; a missing week had no meter reading), `change_vs_last_week_pct`, and when machines without a meter log were busy in the same hours: `other_machines_usd`, `usd_per_full_week_all_machines` (an upper figure) |
+| `plans` | Per plan: `usd_per_full_week` (API-list dollars one full weekly limit is worth), `times_plan_price`, `proof` (`measured`, `floor`, `estimate`), `not_compared` (reasons including `floor`, `unpriced_model`, `roots_changed`, `no_baseline`, `invalid_baseline`), `stretches`, `meter`, `priced_usd`, `models`, `history` (earlier 7-day blocks, oldest first, then this week), `weeks` (the same with dates and gaps: `weeks_ago`, `to`, `usd`, `proof`, up to 12; a missing week had no meter reading), `change_vs_last_week_pct`, and when machines without a meter log were busy in the same hours: `other_machines_usd`, `usd_per_full_week_all_machines` (an upper figure) |
 | `totals` | Last 7 days against the 7 before: output tokens, API value, changes in % |
-| `tools` | Per tool, last 7 days: requests, output, cached and fresh input, dollars, where the data came from |
-| `months` | Per month and plan: API value used, times the monthly plan price, days tracked |
+| `tools` | Per tool, last 7 days: requests, output, cached and fresh input, dollars, `unpriced_output_tokens`, where the data came from |
+| `months` | Per month and plan: API value used, times the monthly plan price, days tracked, and `weekly_limit_usd` / `weekly_limit_readings` (averaged over `proof = 'measured'` `plan_value` rows only; `null` / `0` otherwise) |
 | `model_mix` | `weeks`, `series` (per model: `share_pct` per week, `change_pts`), `open`, `closed` (share, tokens, dollars, dollars per million output) |
 | `git` | Merged PRs, commits, repos, cost per merged PR, per-day series, `sources` (GitHub, the usagemeter store, Gitea when `tea` is logged in, and every GitLab host `glab` is logged in to) |
 | `delivery` | What the merged PRs were, read from each title prefix (`feat:`, `fix:`, `docs:` ...): `kinds` ranked for this week with last week beside it, `features`, `usd_per_feature`, `fix_share_pct`, and `days` (14), `weeks` (12) and `months` with features, fixes, cost and cost per feature. Null costs mean usage was withheld or insufficient priced days/features were available; see the coverage rules below. Compare a person with their own earlier weeks, not with other people |
@@ -45,7 +45,7 @@ Parts of the last run. Dots walk into objects and arrays (`plans.0.usd_per_full_
 | `events` | Provider events in the window: resets, limit changes, launches, with source links |
 | `game` | Level, XP, streak, personal bests |
 | `heat` | Output tokens per weekday and hour |
-| `week`, `machines`, `days_scanned`, `generated_at` | What the run covered |
+| `week`, `machines`, `days_scanned`, `generated_at` | What the run covered; also `scan_errors`, `unpriced_models_output_tokens`, and `warnings` when scanners fail or unlisted models use fallback pricing |
 | `machines_missing`, `machines_left_out` | Machines that gave no answer this run (`saved_scan_at` set = their last saved scan was used) and saved machines with usage (or unreadable saved scans) left out. Removing an SSH alias does not clear it; retire the machine or scan a fresh equivalent machine. Either one not empty = the week may be undercounted and every plan is a floor |
 | `machines_retained` | Older scans kept for machines that answered with less data. Each row names `machine` (SSH alias or `this machine`), `days_kept` (distinct local days) and `units` (`day`, `provider`). Each machine/local-day/provider keeps the whole scan unit with higher API-list USD at this run's prices, then total tokens; fresh wins a full tie. Mention the named machines and days kept. Any retained unit intersecting this week makes every plan a floor and `change_vs_last_week_pct` null: later lost hours remain unknown |
 
@@ -134,7 +134,7 @@ worthit days --group day --tool codex --since 2026-11-05
 
 - `--group day|week|month` (default day; week is ISO, `2026-W45`)
 - `--by total|tool|model` (default total; `total` also returns `merged_prs` and `commits` when neither `--tool` nor `--model` is set)
-- `--tool claude|codex|google|omp|dsh`, `--model <part of the id>`
+- `--tool claude|codex|google|omp|dsh`, `--model <part of the id>` (`google` covers Antigravity in both `day_provider` and `day_model`)
 - Each row has `api_usd`, `output_tokens`, `days` (days with data in the period), and `requests` only when reading `day_provider`.
 
 Stdout remains a bare JSON row array. Read the one-line stderr note too:

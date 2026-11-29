@@ -45,7 +45,7 @@ export function prepareWeekly(data, comparedWith) {
     if (roots.length) plan.proof = 'floor';
     const previous = comparedWith?.plans.find(p => p.plan === plan.plan);
     plan.not_compared = [...new Set([...(rootsPresent ? ['roots_changed'] : []),
-      ...(plan.proof !== 'measured' || previous?.proof === 'floor' ? ['floor'] : []),
+      ...(plan.proof !== 'measured' || (previous && previous.proof !== 'measured') ? ['floor'] : []),
       ...(!comparedWith ? ['no_baseline'] : !previous || !(previous.usd_per_full_week > 0) ? ['invalid_baseline'] : [])])].sort();
     const pct = !rootsPresent && plan.proof === 'measured' && previous?.proof === 'measured' && previous.usd_per_full_week > 0
       ? 100 * (plan.usd_per_full_week - previous.usd_per_full_week) / previous.usd_per_full_week : null;
@@ -58,6 +58,10 @@ export function prepareWeekly(data, comparedWith) {
     for (const reason of root.reasons?.length ? root.reasons : ['legacy_coverage_unknown']) reasons.push(`${root.id}: ${reason}${root.lifecycle === 'retired' && !root.last_scan_at ? ' (retired with no saved scan, as stated by you)' : ''}`);
   }
   for (const row of data.machines_missing) reasons.push(`${row.machine}: no fresh answer${row.saved_scan_at ? ' (saved scan used)' : ''}`);
+  for (const row of data.scan_errors || []) {
+    if (!data.machines_missing.some(m => m.machine === row.machine || (row.machine === 'this machine' && m.machine === 'local')))
+      reasons.push(`${row.machine}: scan error (${row.error_count ?? row.errors?.length ?? 1}): ${row.errors?.[0] || 'unknown error'}`);
+  }
   for (const machine of data.machines_left_out) reasons.push(`${machine}: saved machine with usage left out`);
   const end = Date.parse(data.generated_at);
   for (const row of data.machines_retained) for (const unit of row.units) {

@@ -395,7 +395,8 @@ report['other_tools'] = {k_: dict(v_, usd_reported=round(v_['usd_reported'], 2),
 # per day and model (UTC day): what the model-mix chart and its week-by-week history are built from
 _md = defaultdict(lambda: [0, 0.0])
 for b in B:
-    x_ = _md[(b['hour'][:10], b['provider'], b['model'] or '?')]; x_[0] += b.get('output', 0) + b.get('lc_output', 0); x_[1] += b['usd']
+    prov = 'google' if b['provider'] == 'antigravity' else b['provider']
+    x_ = _md[(b['hour'][:10], prov, b['model'] or '?')]; x_[0] += b.get('output', 0) + b.get('lc_output', 0); x_[1] += b['usd']
 for d_, p_, m_, o_, u_ in _mm:
     x_ = _md[(d_, p_, m_)]; x_[0] += o_; x_[1] += u_
 report['model_days'] = [{'day': k_[0], 'provider': k_[1], 'model': k_[2], 'output': int(v_[0]), 'usd': round(v_[1], 2)} for k_, v_ in sorted(_md.items())]

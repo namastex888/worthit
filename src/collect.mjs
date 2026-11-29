@@ -131,20 +131,23 @@ export async function scan(cfg, on) {
     return { alias: machine, ok: !!previous, files: 0, ...(previous ? { saved_at: previous.generated_at || null } : {}) };
   };
   let localState = withheld.has('local') ? savedOnly('local') : null;
-  const local = localState ? Promise.resolve() : new Promise((res, rej) => {
-    const p = spawn(py, [script, String(cfg.days)], { env: { ...process.env, WORTHIT_HOME: HOME, WORTHIT_PROGRESS: '1', PYTHONDONTWRITEBYTECODE: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
-    const out = fs.createWriteStream(path.join(runDir, 'local.json')), written = new Promise(r => { out.on('finish', r); out.on('error', r); }); p.stdout.pipe(out);
-    let buf = '', errs = '';
-    p.stderr.on('data', c => { buf += c; let i; while ((i = buf.indexOf('\n')) >= 0) { const l = buf.slice(0, i); buf = buf.slice(i + 1);
-      if (!l.startsWith('@f\t') && !l.startsWith('@c\t')) { errs += l + '\n'; continue; }
-      const [mark, tool, a, b, file] = l.split('\t'), hit = mark === '@c'; if (tool === 'repository') { audit('read', tilde(file) + '  (repository metadata)'); continue; } counts[tool] = (counts[tool] || 0) + 1; if (hit) cached++; audit(hit ? 'cache' : 'read', tilde(file) + (hit ? '  (unchanged since the last run: not read again)' : ''));
-      const [lo, hi] = SPAN[tool] || [0, 1]; pcts.local = +b > 0 ? lo + (hi - lo) * (+a / +b) : lo; emit(`${names.length ? 'this machine · ' : ''}${TOOL[tool] || tool} · ${hit ? 'unchanged, from cache · ' : ''}${tilde(file)}`); } });
-    p.on('error', rej); p.on('close', async code => { await written; pcts.local = 1;
-      if (code) return rej(new Error('scanner failed: ' + (errs.trim().split('\n').pop() || 'exit ' + code)));
-      const localFile = path.join(runDir, 'local.json');
-      if (!validScan(readScan(localFile))) { fs.rmSync(localFile, { force: true }); return rej(new Error('scanner returned invalid scan JSON')); }
-      res(); });
-  });
+  const local = localState ? Promise.resolve() : (async () => {
+    await cfg.waitForMeter;
+    return new Promise((res, rej) => {
+      const p = spawn(py, [script, String(cfg.days)], { env: { ...process.env, WORTHIT_HOME: HOME, WORTHIT_PROGRESS: '1', PYTHONDONTWRITEBYTECODE: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+      const out = fs.createWriteStream(path.join(runDir, 'local.json')), written = new Promise(r => { out.on('finish', r); out.on('error', r); }); p.stdout.pipe(out);
+      let buf = '', errs = '';
+      p.stderr.on('data', c => { buf += c; let i; while ((i = buf.indexOf('\n')) >= 0) { const l = buf.slice(0, i); buf = buf.slice(i + 1);
+        if (!l.startsWith('@f\t') && !l.startsWith('@c\t')) { errs += l + '\n'; continue; }
+        const [mark, tool, a, b, file] = l.split('\t'), hit = mark === '@c'; if (tool === 'repository') { audit('read', tilde(file) + '  (repository metadata)'); continue; } counts[tool] = (counts[tool] || 0) + 1; if (hit) cached++; audit(hit ? 'cache' : 'read', tilde(file) + (hit ? '  (unchanged since the last run: not read again)' : ''));
+        const [lo, hi] = SPAN[tool] || [0, 1]; pcts.local = +b > 0 ? lo + (hi - lo) * (+a / +b) : lo; emit(`${names.length ? 'this machine · ' : ''}${TOOL[tool] || tool} · ${hit ? 'unchanged, from cache · ' : ''}${tilde(file)}`); } });
+      p.on('error', rej); p.on('close', async code => { await written; pcts.local = 1;
+        if (code) return rej(new Error('scanner failed: ' + (errs.trim().split('\n').pop() || 'exit ' + code)));
+        const localFile = path.join(runDir, 'local.json');
+        if (!validScan(readScan(localFile))) { fs.rmSync(localFile, { force: true }); return rej(new Error('scanner returned invalid scan JSON')); }
+        res(); });
+    });
+  })();
   const remote = (cfg.hosts || []).map(alias => withheld.has(alias) ? Promise.resolve(savedOnly(alias)) : new Promise(res => {      // other machines over ssh: the same script, piped in, nothing installed there
     audit('run', `ssh ${alias} "nice python3 - ${cfg.days}" < core/extract_usage.py   (same read-only scanner, piped in; repository ids returned with usage; nothing is installed there)`);
     const p = spawn('ssh', ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', alias, `env WORTHIT_PROGRESS=1 PYTHONDONTWRITEBYTECODE=1 nice python3 - ${cfg.days}`], { stdio: ['pipe', 'pipe', 'pipe'] });
@@ -269,48 +272,51 @@ export async function git(cfg, on) {
   };
   let meterOK = false, storeOK = false, logsOK = true, recentNoCheckout = false;
   try {
-    if (savedOnlyLocal) throw new Error('declared-root machine uses saved usage only; meter sync/store and local repository discovery withheld');
-    meter = await meterBin(on);
-    on({ pct: .15, detail: 'usagemeter sync · reading new usage into its local store' });
-    audit('run', `${tilde(meter.bin)} sync --no-publish --budget-secs 20`);
-    const sync = await runOut(meter.bin, ['sync', '--no-publish', '--budget-secs', '20'], 90000);
-    if (sync.code !== 0) audit('note', 'usagemeter sync did not complete; reading existing meter data, keeping stored PR and commit counts');
-    audit('run', `${tilde(meter.bin)} status`);
-    const status = spawnSync(meter.bin, ['status'], { encoding: 'utf8', timeout: 20000 });
-    if (status.status !== 0) throw new Error('status did not answer');
-    const st = JSON.parse(status.stdout); meter.version = meter.version || st.version;
-    const pending = st.pending_bytes > 0 || st.pending_files > 0;
-    if (pending) audit('note', 'usagemeter sync has pending files; reading existing meter data, keeping stored PR and commit counts');
-    const db = path.join(st.state_dir, 'meter.db'); audit('read', tilde(db) + '  (tables pr, cwd_repo; read-only)');
-    const d = new DatabaseSync(db, { readOnly: true });
-    const seen = new Set(), candidates = new Set(), dirs = [];
+    const dirs = [];
     try {
-      for (const r of d.prepare('select repo, pr, merged_ms from pr where merged_ms >= ?').all(since)) { const k = (r.repo + '#' + r.pr).toLowerCase(); if (!prs.has(k)) { prs.set(k, r.merged_ms); src.meter++; } }
-      for (const r of d.prepare('select repo, cwd from cwd_repo where repo is not null order by checked_ms desc').all()) {
-        candidates.add(r.repo); if (seen.has(r.repo) || !r.cwd || !fs.existsSync(r.cwd)) continue;
-        seen.add(r.repo); dirs.push(r.cwd);
-      }
-      const missing = [...candidates].filter(repo => !seen.has(repo));
-      if (missing.length) {
-        audit('note', `${missing.length} repos have no checkout left; their commits from earlier runs are kept while the repo had a session in the last 14 days`);
-        // Exact sessions cover known context IDs; main Claude transcripts may hold only cwd.
-        // Their file mtime is an additional conservative witness of recent repo use.
-        try {
-          const recent = d.prepare(`SELECT DISTINCT c.repo FROM sessions s JOIN files f
-            ON f.source = s.harness AND COALESCE(json_extract(f.ctx, '$.session'), json_extract(f.ctx, '$.codex.thread')) = s.session
-            JOIN cwd_repo c ON c.cwd = COALESCE(json_extract(f.ctx, '$.cwd'), json_extract(f.ctx, '$.codex.cwd'))
-            WHERE s.last_ms >= ? AND s.first_ms <= ?
-            UNION SELECT c.repo FROM files f JOIN cwd_repo c
-            ON c.cwd = COALESCE(json_extract(f.ctx, '$.cwd'), json_extract(f.ctx, '$.codex.cwd'))
-            WHERE f.mtime_ms >= ?`).all(since, Date.now(), since);
-          recentNoCheckout = recent.some(r => missing.includes(r.repo));
-        } catch {
-          recentNoCheckout = true;
-          audit('note', 'no-checkout recency query unavailable; stored commits kept conservatively, readable checkouts still counted');
+      if (savedOnlyLocal) throw new Error('declared-root machine uses saved usage only; meter sync/store and local repository discovery withheld');
+      meter = await meterBin(on);
+      on({ pct: .15, detail: 'usagemeter sync · reading new usage into its local store' });
+      audit('run', `${tilde(meter.bin)} sync --no-publish --budget-secs 20`);
+      const sync = await runOut(meter.bin, ['sync', '--no-publish', '--budget-secs', '20'], 90000);
+      if (sync.code !== 0) audit('note', 'usagemeter sync did not complete; reading existing meter data, keeping stored PR and commit counts');
+      audit('run', `${tilde(meter.bin)} status`);
+      const status = spawnSync(meter.bin, ['status'], { encoding: 'utf8', timeout: 20000 });
+      if (status.status !== 0) throw new Error('status did not answer');
+      const st = JSON.parse(status.stdout); meter.version = meter.version || st.version;
+      const pending = st.pending_bytes > 0 || st.pending_files > 0;
+      if (pending) audit('note', 'usagemeter sync has pending files; reading existing meter data, keeping stored PR and commit counts');
+      const db = path.join(st.state_dir, 'meter.db'); audit('read', tilde(db) + '  (tables pr, cwd_repo; read-only)');
+      const d = new DatabaseSync(db, { readOnly: true });
+      const seen = new Set(), candidates = new Set();
+      try {
+        for (const r of d.prepare('select repo, pr, merged_ms from pr where merged_ms >= ?').all(since)) { const k = (r.repo + '#' + r.pr).toLowerCase(); if (!prs.has(k)) { prs.set(k, r.merged_ms); src.meter++; } }
+        for (const r of d.prepare('select repo, cwd from cwd_repo where repo is not null order by checked_ms desc').all()) {
+          candidates.add(r.repo); if (seen.has(r.repo) || !r.cwd || !fs.existsSync(r.cwd)) continue;
+          seen.add(r.repo); dirs.push(r.cwd);
         }
-      }
-      storeOK = true; meterOK = sync.code === 0 && !pending;
-    } finally { d.close(); }
+        const missing = [...candidates].filter(repo => !seen.has(repo));
+        if (missing.length) {
+          audit('note', `${missing.length} repos have no checkout left; their commits from earlier runs are kept while the repo had a session in the last 14 days`);
+          // Exact sessions cover known context IDs; main Claude transcripts may hold only cwd.
+          // Their file mtime is an additional conservative witness of recent repo use.
+          try {
+            const recent = d.prepare(`SELECT DISTINCT c.repo FROM sessions s JOIN files f
+              ON f.source = s.harness AND COALESCE(json_extract(f.ctx, '$.session'), json_extract(f.ctx, '$.codex.thread')) = s.session
+              JOIN cwd_repo c ON c.cwd = COALESCE(json_extract(f.ctx, '$.cwd'), json_extract(f.ctx, '$.codex.cwd'))
+              WHERE s.last_ms >= ? AND s.first_ms <= ?
+              UNION SELECT c.repo FROM files f JOIN cwd_repo c
+              ON c.cwd = COALESCE(json_extract(f.ctx, '$.cwd'), json_extract(f.ctx, '$.codex.cwd'))
+              WHERE f.mtime_ms >= ?`).all(since, Date.now(), since);
+            recentNoCheckout = recent.some(r => missing.includes(r.repo));
+          } catch {
+            recentNoCheckout = true;
+            audit('note', 'no-checkout recency query unavailable; stored commits kept conservatively, readable checkouts still counted');
+          }
+        }
+        storeOK = true; meterOK = sync.code === 0 && !pending;
+      } finally { d.close(); }
+    } finally { cfg.onMeterDone?.(); }
     repos = dirs.length;
     dirs.forEach((cwd, i) => { on({ pct: .3 + .4 * i / Math.max(1, dirs.length), detail: 'git log · ' + tilde(cwd) }); audit('run', `git -C ${tilde(cwd)} log --all --since="14 days ago" --format="%H %ct"`);
       const result = spawnSync('git', ['-C', cwd, 'log', '--all', '--since=14 days ago', '--format=%H %ct'], { encoding: 'utf8', timeout: 8000, maxBuffer: 64 << 20 });
@@ -671,16 +677,22 @@ export function buildData(report, g, cfg, scanInfo) {
     for (const [k, o] of Object.entries(hist.days)) upD.run(k, o.prs || 0, o.commits || 0, +gitCovered(k, 'prs'), +gitCovered(k, 'commits'));
     for (const p of plans) upV.run(dayKey(now), p.key, p.plan, p.usd_per_full_week, p.times_plan_price, p.stretches || 1, p.proof, JSON.stringify(sourceRoots));
     db.exec('COMMIT');
-    const lim = {}; for (const r of db.prepare('SELECT substr(day, 1, 7) AS month, provider, ROUND(AVG(usd_per_full_week)) AS v, COUNT(*) AS n FROM plan_value GROUP BY 1, 2').all()) lim[r.month + '|' + r.provider] = r;
+    const lim = {}; for (const r of db.prepare("SELECT substr(day, 1, 7) AS month, provider, ROUND(AVG(usd_per_full_week)) AS v, COUNT(*) AS n FROM plan_value WHERE proof = 'measured' GROUP BY 1, 2").all()) lim[r.month + '|' + r.provider] = r;
     const prd = {}; for (const r of db.prepare('SELECT substr(day, 1, 7) AS month, SUM(prs) AS prs, SUM(commits) AS commits FROM day GROUP BY 1').all()) prd[r.month] = r;
     months = db.prepare('SELECT * FROM month ORDER BY month DESC, api_usd DESC').all().filter(r => PLAN[r.provider]).map(r => { const perMonth = report.prices.plan_usd_per_week[r.provider] * 52 / 12, l = lim[r.month + '|' + r.provider];
       return { month: r.month, key: r.provider, plan: PLAN[r.provider].plan, color: PLAN[r.provider].color, days_tracked: r.days, api_usd_used: r.api_usd, output_tokens: r.output_tokens, plan_usd_per_month: Math.round(perMonth), used_times_plan_price: +(r.api_usd / perMonth).toFixed(1),
         weekly_limit_usd: l ? l.v : null, weekly_limit_readings: l ? l.n : 0, merged_prs: (prd[r.month] || {}).prs || 0, commits: (prd[r.month] || {}).commits || 0 }; });
 
     // model mix: per day and model in the store, shown as rolling 7-day blocks ending today (UTC days)
-    db.exec('CREATE TABLE IF NOT EXISTS day_model (day TEXT, model TEXT, provider TEXT, output_tokens INTEGER, api_usd REAL, PRIMARY KEY (day, model, provider))');
+    db.exec(`CREATE TABLE IF NOT EXISTS day_model (day TEXT, model TEXT, provider TEXT, output_tokens INTEGER, api_usd REAL, PRIMARY KEY (day, model, provider));
+      INSERT INTO day_model (day, model, provider, output_tokens, api_usd)
+      SELECT day, model, 'google', output_tokens, api_usd FROM day_model WHERE provider = 'antigravity'
+      ON CONFLICT (day, model, provider) DO UPDATE SET
+        output_tokens = MAX(day_model.output_tokens, excluded.output_tokens),
+        api_usd = MAX(day_model.api_usd, excluded.api_usd);
+      DELETE FROM day_model WHERE provider = 'antigravity';`);
     const upM = db.prepare('INSERT INTO day_model VALUES (?, ?, ?, ?, ?) ON CONFLICT (day, model, provider) DO UPDATE SET output_tokens = MAX(output_tokens, excluded.output_tokens), api_usd = MAX(api_usd, excluded.api_usd)');
-    db.exec('BEGIN'); for (const r of report.model_days || []) upM.run(r.day, r.model, r.provider, r.output, r.usd); db.exec('COMMIT');
+    db.exec('BEGIN'); for (const r of report.model_days || []) upM.run(r.day, r.model, r.provider === 'antigravity' ? 'google' : r.provider, r.output, r.usd); db.exec('COMMIT');
     const NW = 8, tdy = Date.parse(new Date(now).toISOString().slice(0, 10) + 'T00:00:00Z'), blk = {}, seenDays = {};
     const prov = {};
     for (const r of db.prepare('SELECT day, model, provider, output_tokens AS o, api_usd AS u FROM day_model WHERE day >= ?').all(new Date(tdy - (NW * 7 - 1) * DAY).toISOString().slice(0, 10))) {
