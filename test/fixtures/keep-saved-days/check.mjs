@@ -132,13 +132,19 @@ try {
   fs.mkdirSync(badDir); write(path.join(badKeep, 'box-a.json'), saved);
   fs.writeFileSync(path.join(badDir, 'box-a.json'), '{');
   write(path.join(badDir, 'local.json'), { ...saved, host: 'box-b' });
-  assert.deepEqual(JSON.parse(run(python, ['core/merge_scans.py', badDir, badKeep])), [], 'unreadable run file skips its pair');
-  assert.equal(fs.readFileSync(path.join(badDir, 'box-a.json'), 'utf8'), '{', 'bad run is untouched for weekly reporting');
+  const badMerge = spawnSync(python, ['core/merge_scans.py', badDir, badKeep], { cwd: root, env, encoding: 'utf8', maxBuffer: 16 << 20 });
+  assert.notEqual(badMerge.status, 0, 'corrupt run file fails merge_scans.py closed');
+  assert.ok(badMerge.stderr.includes('box-a.json'), 'merge_scans.py stderr names corrupt run file');
+  assert.equal(fs.readFileSync(path.join(badDir, 'box-a.json'), 'utf8'), '{', 'bad run is untouched');
   const safeOut = path.join(tmp, 'safe-weekly');
-  run(python, ['-I', 'core/weekly.py', badDir], { env: { ...env, WORTHIT_OUT: safeOut } });
-  run(python, ['core/weekly.py', badDir], { env: { ...env, WORTHIT_OUT: safeOut, PYTHONSAFEPATH: '1' } });
-  const safeReport = read(path.join(safeOut, 'weeks', fs.readdirSync(path.join(safeOut, 'weeks')).filter(n => /^\d{4}-/.test(n)).sort().at(-1), 'report.json'));
-  assert.ok(safeReport.hosts['box-a.json'].error, 'weekly still reports the unreadable run file');
+  for (const [args, extraEnv] of [
+    [['-I', 'core/weekly.py', badDir], { WORTHIT_OUT: safeOut }],
+    [['core/weekly.py', badDir], { WORTHIT_OUT: safeOut, PYTHONSAFEPATH: '1' }],
+  ]) {
+    const r = spawnSync(python, args, { cwd: root, env: { ...env, ...extraEnv }, encoding: 'utf8', maxBuffer: 16 << 20 });
+    assert.notEqual(r.status, 0, 'corrupt run file fails weekly.py closed');
+    assert.ok(r.stderr.includes('box-a.json'), 'weekly.py stderr names corrupt run file');
+  }
 
   // Exercise the real --json -> scan -> merge -> analyse -> history path, with only fake scanner/SSH IO.
   const bin = path.join(tmp, 'fake-bin'); fs.mkdirSync(bin, { recursive: true });
