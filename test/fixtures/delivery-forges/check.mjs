@@ -58,9 +58,8 @@ async function scenario(forge, options = {}) {
     return { code: 0, out: JSON.stringify(value) };
   };
   const physical = (options.numbers ?? [41]).map(number => ({ key: project + (gh ? '#' : '!') + number, merged_ms: Date.parse(at) }));
-  const records = await collectDeliveryEvidence(physical, { run, audit: (...a) => audits.push(a), ...options.budgets });
-  assert.equal(audits.length, calls.length, 'every request including pages and predecessors gets net audit');
-  assert.ok(audits.every(a => a[0] === 'net'));
+  const records = await collectDeliveryEvidence(physical, { start: Date.parse(opened), end: Date.parse(at) + 1, run, audit: (...a) => audits.push(a), ...options.budgets });
+  assert.equal(audits.filter(([kind]) => kind === 'net').length, calls.length, 'every request including pages and predecessors gets net audit');
   assert.equal(new Set(calls.map(c => c.endpoint)).size, calls.length, 'same immutable metadata never refetched within run');
   if (!gh) assert.ok(calls.every(c => c.args[1] === '--hostname' && c.args[2] === 'forge.example'), 'self-managed hostname preserved');
   return { physical, records, calls, audits, first: records[0] };
@@ -114,7 +113,7 @@ await test('only the exhausted predecessor chain reads chain_budget', async () =
   const predecessor = n => n > 1 && n <= 42 ? n - 1 : null;
   for (const options of [
     { numbers: [42, 43] }, // 41 predecessor hops exceeds the default depth of 40.
-    { numbers: [2, 3, 43], budgets: { maxItems: 2 } }, // Cached predecessors still count.
+    { numbers: [41, 42, 43] }, // Walking from 42 still counts the cached predecessors.
   ]) {
     const deliveries = await windowDeliveries({ ...options, predecessor });
     assert.equal(deliveries.length, 2);
@@ -132,7 +131,7 @@ await test('GitLab tree inventories include chmod and fail closed at page budget
   const cap = await scenario('gitlab', { budgets: { maxPages: 1 } }); assert.ok(cap.first.reasons.includes('page_budget'));
 });
 await test('git off and unsupported Gitea cannot issue metadata network', async () => {
-  let n = 0; const opts = { run: async () => { n++; throw new Error('network forbidden'); }, audit: () => { n++; } };
+  let n = 0; const opts = { run: async () => { n++; throw new Error('network forbidden'); }, audit: kind => { if (kind === 'net') n++; } };
   assert.equal(await collectDeliveryEvidence([{ key: 'github.com/acme/app-api#1' }], { ...opts, enabled: false }), null);
   const x = await collectDeliveryEvidence([{ key: 'forge.example/acme/app-api#1' }], opts);
   assert.equal(n, 0); assert.ok(x[0].reasons.includes('unsupported_forge'));

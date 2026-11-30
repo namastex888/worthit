@@ -356,8 +356,11 @@ Delivery 1 project statistics add no network request. Every machine also reads t
   `/repository/tree?ref=:sha&recursive=true` parent/commit inventories, including file modes.
   Tree inventories avoid silently capped GitLab commit diffs. Supersede targets and ancestors
   use the same families. Every actual request/page is a per-run audit `net` entry; identical
-  immutable requests are reused within the run. Limits are 1200 requests per run, 30 pages per inventory,
-  300 items per chain, 40 predecessor depth and 250 graph nodes. Caps/failures yield named unknowns.
+  immutable requests are reused within the run. The run has 12 requests per PR merged in the rolling
+  seven-day window, with a minimum budget of 1,200 requests. It reads those PRs newest merge first,
+  follows each predecessor chain, then spends any remaining requests on other PRs. The audit logs requests used and
+  the budget. Limits are 30 pages per inventory, 40 predecessor hops per chain and 250 graph nodes.
+  Caps and failures yield named unknowns.
   GitHub commit JSON can return file patch text; worthit ignores it and does not persist it. No separate raw-source, forge review-event or mutation requests are made. `--git no` disables all
   these calls and gives `projects.delivery: null`. See [RFC 0004](docs/rfcs/0004-project-stats.md).
 
