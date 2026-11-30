@@ -35,6 +35,7 @@ const invoke = (args, extraEnv = {}, cwd = tmp) => spawnSync(process.execPath, [
 });
 
 const blockedFiles = [];
+const blockedDirs = [];
 try {
   seedLocalClaude(home);
 
@@ -56,6 +57,7 @@ try {
     assert.equal(runA.status, 0, runA.stderr);
     const dataA = JSON.parse(runA.stdout);
     assert.equal(dataA.plans.find(p => p.key === 'claude').proof, 'floor', 'scan error must force floor proof');
+    assert.deepEqual(dataA.machines_missing, [], 'H2: scan error machine must NOT be falsely listed in machines_missing');
     assert.ok(Array.isArray(dataA.scan_errors) && dataA.scan_errors.length > 0, 'scan_errors must be populated');
     assert.ok(dataA.scan_errors[0].errors.some(e => e.includes('unreadable.jsonl')), 'scan_errors names unreadable file');
     assert.ok(Array.isArray(dataA.warnings) && dataA.warnings.some(w => /scan error/i.test(w)), 'warnings discloses scan error');
@@ -67,10 +69,42 @@ try {
     const wDataA = JSON.parse(weeklyA.stdout);
     assert.equal(wDataA.safe_to_post, false);
     assert.equal(wDataA.plans.find(p => p.plan === 'Claude Ultra').proof, 'floor');
+    assert.deepEqual(wDataA.machines_missing, [], 'H2: weekly JSON must NOT falsely label scan-error machine as missing');
+    assert.ok(Array.isArray(wDataA.scan_errors) && wDataA.scan_errors.length === 1, 'H2: weekly JSON surfaces scan_errors');
+    assert.ok(wDataA.reasons.some(r => /scan error.*unreadable\.jsonl/i.test(r)), 'H2: weekly reasons surfaces real scan error');
+    assert.ok(!wDataA.reasons.some(r => /no fresh answer/i.test(r)), 'H2: weekly reasons must not misreport as no fresh answer');
 
     fs.chmodSync(unreadable, 0o644);
     fs.unlinkSync(unreadable);
     blockedFiles.pop();
+
+    // Case A2 (H1): chmod 000 log subdirectory under ~/.claude/projects must record walk error, drop measured, and set safe_to_post: false.
+    const lockedSub = path.join(home, '.claude/projects/locked-sub');
+    writeJsonl(path.join(lockedSub, 'hidden.jsonl'), [
+      { timestamp: '2026-11-13T11:00:00Z', sessionId: 's-hidden', requestId: 'r-hidden', message: { id: 'm-hidden', model: 'claude-sonnet-5-5', usage: { input_tokens: 0, output_tokens: 999999 } } },
+    ]);
+    fs.chmodSync(lockedSub, 0o000);
+    blockedDirs.push(lockedSub);
+
+    const runDirErr = invoke(['--json', '--no-files', '--git', 'no', '--ai', 'no', '--hosts', 'none'], { WORTHIT_HOME: path.join(tmp, 'store-dir-err') });
+    assert.equal(runDirErr.status, 0, runDirErr.stderr);
+    const dataDirErr = JSON.parse(runDirErr.stdout);
+    assert.equal(dataDirErr.plans.find(p => p.key === 'claude').proof, 'floor', 'H1: chmod 000 dir must drop proof from measured');
+    assert.deepEqual(dataDirErr.machines_missing, [], 'H1+H2: chmod 000 dir must not mislabel machine missing');
+    assert.ok(dataDirErr.scan_errors.some(e => e.errors.some(msg => msg.includes('locked-sub'))), 'H1: scan_errors records unreadable subdir');
+
+    const weeklyDirErr = invoke(['weekly', '--hosts', 'none', '--no-files'], { WORTHIT_HOME: path.join(tmp, 'store-dir-err') });
+    assert.equal(weeklyDirErr.status, 3, `H1: weekly must exit 3 on chmod 000 log dir (got ${weeklyDirErr.status})`);
+    const wDirErr = JSON.parse(weeklyDirErr.stdout);
+    assert.equal(wDirErr.safe_to_post, false, 'H1: chmod 000 log dir must set safe_to_post: false');
+    assert.equal(wDirErr.plans.find(p => p.plan === 'Claude Ultra').proof, 'floor');
+    assert.deepEqual(wDirErr.machines_missing, []);
+    assert.ok(wDirErr.scan_errors.some(e => e.errors.some(msg => msg.includes('locked-sub'))), 'H1: weekly JSON includes subdir scan_errors');
+    assert.ok(wDirErr.reasons.some(r => /scan error.*locked-sub/i.test(r)), 'H1: weekly reasons names unreadable subdir');
+
+    fs.chmodSync(lockedSub, 0o700);
+    fs.rmSync(lockedSub, { recursive: true, force: true });
+    blockedDirs.pop();
   }
 
   // Case B: Corrupt meter.db, corrupt Antigravity conversations DB, and unreadable Antigravity log.
@@ -136,7 +170,7 @@ c=sqlite3.connect(sys.argv[1], isolation_level=None);c.execute("BEGIN EXCLUSIVE"
     locker.kill('SIGKILL');
   }
 
-  // Case B3: Unwritable scan-cache.db disables cache non-fatally (stats.cache_error, errors: []).
+  // Case B3: Unwritable scan-cache.db disables cache non-fatally (stats.cache_error surfaced in warnings/audit, errors: [], proof stays measured).
   const badCacheStore = path.join(tmp, 'bad-cache-store');
   fs.mkdirSync(path.join(badCacheStore, 'scan-cache.db'), { recursive: true });
   const cacheEnv = { ...env, WORTHIT_HOME: badCacheStore };
@@ -146,6 +180,28 @@ c=sqlite3.connect(sys.argv[1], isolation_level=None);c.execute("BEGIN EXCLUSIVE"
   const cacheRes = JSON.parse(cacheScan.stdout);
   assert.deepEqual(cacheRes.errors, [], 'unwritable scan-cache.db must not poison errors[]');
   assert.ok(cacheRes.stats.cache_error, 'unwritable scan-cache.db records stats.cache_error');
+  const cacheOutDir = path.join(tmp, 'cache-audit-out'); fs.mkdirSync(cacheOutDir);
+  const cacheCli = invoke(['--json', '--git', 'no', '--ai', 'no', '--hosts', 'none'], { ...cacheEnv, WORTHIT_NO_CACHE: '' }, cacheOutDir);
+  assert.equal(cacheCli.status, 0, cacheCli.stderr);
+  const cacheData = JSON.parse(cacheCli.stdout);
+  assert.deepEqual(cacheData.scan_errors, [], 'cache error must not appear in scan_errors');
+  assert.equal(cacheData.plans.find(p => p.key === 'claude').proof, 'measured', 'cache error must not downgrade measured proof');
+  assert.ok(cacheData.warnings.some(w => /scan cache disabled/i.test(w)), 'stats.cache_error must surface in warnings');
+  assert.match(fs.readFileSync(cacheData.audit_log, 'utf8'), /scan cache disabled/);
+
+  // Case B4: Empty/unexpected SQLite meter.db without usage/pr/cwd_repo tables surfaces an error instead of silently skipping.
+  const homeEmptyMeter = path.join(tmp, 'home-empty-meter');
+  seedLocalClaude(homeEmptyMeter);
+  fs.mkdirSync(path.join(homeEmptyMeter, '.meter'), { recursive: true });
+  fs.writeFileSync(path.join(homeEmptyMeter, '.meter/meter.db'), '');
+  const emptyMeterScan = spawnSync(python, [path.join(root, 'core/extract_usage.py'), '21'], {
+    cwd: root,
+    env: { ...env, HOME: homeEmptyMeter, CLAUDE_CONFIG_DIR: path.join(homeEmptyMeter, '.claude'), METER_STATE_DIR: path.join(homeEmptyMeter, '.meter'), WORTHIT_HOME: path.join(tmp, 'store-empty-meter') },
+    encoding: 'utf8',
+  });
+  assert.equal(emptyMeterScan.status, 0, emptyMeterScan.stderr);
+  const emptyMeterRes = JSON.parse(emptyMeterScan.stdout);
+  assert.ok(emptyMeterRes.errors.some(e => /meter store.*missing usage table/i.test(e)), `empty meter.db must record error, got ${JSON.stringify(emptyMeterRes.errors)}`);
 
   // Case C: >5 errors are NOT truncated to [:5] in weekly.py or buildData(), and error_count preserves >50 total.
   const homeMany = path.join(tmp, 'home-many');
@@ -170,29 +226,42 @@ c=sqlite3.connect(sys.argv[1], isolation_level=None);c.execute("BEGIN EXCLUSIVE"
     for (const f of blockedFiles.splice(0)) fs.chmodSync(f, 0o644);
   }
 
-  // Case D: Direct buildData() + prepareWeekly() with report.hosts error entry.
+  // Case D (H2): Direct buildData() + prepareWeekly() + draw.mjs with report.hosts error entry.
   const direct = spawnSync(process.execPath, ['--input-type=module', '-e', `
     import fs from 'node:fs';
     import { buildData } from ${JSON.stringify(pathToFileURL(path.join(root, 'src/collect.mjs')).href)};
     import { prepareWeekly } from ${JSON.stringify(pathToFileURL(path.join(root, 'src/weekly.mjs')).href)};
+    import { blocks, machineNotes, strip } from ${JSON.stringify(pathToFileURL(path.join(root, 'src/draw.mjs')).href)};
     const prices = JSON.parse(fs.readFileSync(${JSON.stringify(path.join(root, 'core/prices.json'))}, 'utf8'));
     const w = { usd_per_full_week: 100, meter_start_pct: 0, meter_end_pct: 100, hours: 1, measured: { api_usd: 100, output_tokens: 1000, cached_input_tokens: 0, model_mix_by_usd: {} } };
-    const report = { prices, hosts: { 'box-b': { ssh_alias: 'box-b', errors: ['e1','e2','e3','e4','e5','e6'], error_count: 6 } }, this_week: { claude: w }, activity: [], project_activity: [] };
+    const report = { prices, hosts: { 'box-b': { ssh_alias: 'box-b', errors: ['walk /logs/locked: permission denied','e2','e3','e4','e5','e6'], error_count: 6 } }, this_week: { claude: w }, activity: [], project_activity: [] };
     const g = { prs: [Date.now()], kinds: [[Date.now(), 'feat']], commits: [], repos: 1, src: { github: 1 }, coverage: { prs: true, commits: true, sources: [] } };
     const D = buildData(report, g, { days: 21 }, { counts: { claude: 1 }, hosts: [{ alias: 'box-b', ok: true }] });
     const W = prepareWeekly(D, null);
-    console.log(JSON.stringify({ proof: D.plans[0].proof, usd_per_merged_pr: D.git.usd_per_merged_pr, proj_floor: D.projects.floor, scan_errors: D.scan_errors, safe_to_post: W.safe_to_post }));
+    const notes = machineNotes(D);
+    const rendered = blocks.PlanRanking(D).map(strip).join(' ');
+    console.log(JSON.stringify({ proof: D.plans[0].proof, usd_per_merged_pr: D.git.usd_per_merged_pr, proj_floor: D.projects.floor, machines_missing: D.machines_missing, scan_errors: D.scan_errors, weekly_missing: W.machines_missing, weekly_scan_errors: W.scan_errors, weekly_reasons: W.reasons, safe_to_post: W.safe_to_post, notes, rendered }));
   `], { cwd: root, env: { ...env, WORTHIT_HOME: path.join(tmp, 'store-direct') }, encoding: 'utf8' });
   assert.equal(direct.status, 0, direct.stderr);
   const directRes = JSON.parse(direct.stdout);
   assert.equal(directRes.proof, 'floor');
   assert.equal(directRes.usd_per_merged_pr, null);
   assert.equal(directRes.proj_floor, true);
+  assert.deepEqual(directRes.machines_missing, [], 'H2: remote scan error must not appear in machines_missing');
   assert.equal(directRes.scan_errors[0].errors.length, 6);
+  assert.deepEqual(directRes.weekly_missing, [], 'H2: weekly JSON machines_missing stays empty');
+  assert.equal(directRes.weekly_scan_errors[0].errors.length, 6, 'H2: weekly JSON includes scan_errors');
+  assert.ok(directRes.weekly_reasons.some(r => /box-b: scan error \(6\): walk \/logs\/locked/.test(r)), 'H2: weekly reasons shows real scan error');
+  assert.ok(!directRes.weekly_reasons.some(r => /no fresh answer/i.test(r)), 'H2: weekly reasons does not say no fresh answer');
   assert.equal(directRes.safe_to_post, false);
+  assert.ok(directRes.notes.some(n => /box-b: scan error \(6\): walk \/logs\/locked/.test(n)), 'H2: machineNotes shows real scan error');
+  assert.ok(!directRes.notes.some(n => /no answer, not counted/i.test(n)), 'H2: machineNotes must not say no answer, not counted');
+  assert.match(directRes.rendered, /box-b: scan error \(6\)/, 'H2: PlanRanking renders scan error');
+  assert.doesNotMatch(directRes.rendered, /no answer, not counted/i, 'H2: PlanRanking must not render false no answer');
 
   console.log('scan-errors-surface: PASS');
 } finally {
+  for (const d of blockedDirs) try { fs.chmodSync(d, 0o700); } catch {}
   for (const f of blockedFiles) try { fs.chmodSync(f, 0o644); } catch {}
   isolated.cleanup();
 }

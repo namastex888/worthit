@@ -48,11 +48,13 @@ for p in sorted(glob.glob(os.path.join(RUN, '*.json'))):
         sys.exit('invalid scan file %s: missing required scan fields' % p)
     h = r['host'] if r.get('host') is not None else os.path.basename(p)[:-5]
     errs = r.get('errors') or []
+    st = r.get('stats') or {}
     hosts[h] = {'ssh_alias': os.path.basename(p)[:-5], 'since': r['since'], 'errors': errs,
                 'error_count': r.get('error_count', len(errs)),
                 'meter_log_readings': len(r.get('meter_readings') or []),
-                'claude_messages': (r.get('stats') or {}).get('claude_messages', 0), 'codex_files': (r.get('stats') or {}).get('codex_files', 0),
-                'agy_files': (r.get('stats') or {}).get('agy_files', 0)}
+                'claude_messages': st.get('claude_messages', 0), 'codex_files': st.get('codex_files', 0),
+                'agy_files': st.get('agy_files', 0),
+                **({'cache_error': st['cache_error']} if st.get('cache_error') else {})}
     ACC[h] = r.get('accounts') or {}
     homes = ACC[h].get('claude_current_login') or []
     single_login[h] = isinstance(homes, list) and len([h_ for h_ in homes if h_.get('account') not in (None, 'unattributed')]) == 1

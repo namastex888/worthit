@@ -77,23 +77,26 @@ export async function renderCardImage(spec, destination) {
 const MONTHS = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
 const day = iso => { const t = new Date(iso + 'T00:00:00Z'); return `${t.getUTCDate()} ${MONTHS[t.getUTCMonth()]} ${t.getUTCFullYear()}`; };
 const measured = p => p.proof === 'measured';
-// what to say beside a plan's number: a floor is "at least" and is never compared week to week
-const moved = p => !measured(p) ? { t: 'at least', c: C.ink3 } : p.change_vs_last_week_pct == null ? { t: 'measured', c: C.ink3 }
+// what to say beside a plan's number: a floor is "at least", an estimate used fallback rates, and neither is compared week to week
+const moved = p => p.proof === 'estimate' ? { t: 'estimate', c: C.ink3 } : !measured(p) ? { t: 'at least', c: C.ink3 } : p.change_vs_last_week_pct == null ? { t: 'measured', c: C.ink3 }
   : p.change_vs_last_week_pct === 0 ? { t: '0% vs last week', c: C.ink3 }
   : { t: `${p.change_vs_last_week_pct >= 0 ? '▲' : '▼'} ${Math.abs(p.change_vs_last_week_pct)}% vs last week`, c: p.change_vs_last_week_pct >= 0 ? C.cx : C.red };
-const proofLine = D => { const a = D.plans.filter(measured).map(p => p.plan), b = D.plans.filter(p => !measured(p)).map(p => p.plan);
-  return !b.length ? 'every plan measured' : !a.length ? 'every plan is a floor: at least this much' : `${a.join(', ')} measured · the others at least`; };
+const proofLine = D => { const a = D.plans.filter(measured).map(p => p.plan), e = D.plans.filter(p => p.proof === 'estimate').map(p => p.plan), b = D.plans.filter(p => !measured(p) && p.proof !== 'estimate').map(p => p.plan);
+  if (!b.length && !e.length) return 'every plan measured';
+  if (!a.length && !b.length) return 'every plan is an estimate (unpriced fallback rates)';
+  if (!a.length && !e.length) return 'every plan is a floor: at least this much';
+  return [...(a.length ? [a.join(', ') + ' measured'] : []), ...(e.length ? [e.join(', ') + ' estimate'] : []), ...(b.length ? [b.join(', ') + ' at least'] : [])].join(' · '); };
 
 export const CARD_TOPICS = {
   allowance(D) { const ps = D.plans.slice().sort((a, b) => measured(b) - measured(a) || b.usd_per_full_week - a.usd_per_full_week), h = ps[0], mx = Math.max(...ps.map(p => p.usd_per_full_week)), mv = moved(h);
     return { eyebrow: 'Weekly AI allowance check', hero: usd(h.usd_per_full_week), color: h.color, cap: `of API-priced usage in one ${h.plan} weekly limit`, sub: mv.t, subColor: mv.c,
       rows: ps.map(p => ({ label: p.plan, pct: p.usd_per_full_week / mx, color: p.color, value: usd(p.usd_per_full_week), note: moved(p).t, ...(measured(p) && p.retirement_note ? { retirement_note: p.retirement_note } : {}) })) }; },
   value(D) { const p = D.plans.slice().sort((a, b) => b.times_plan_price - a.times_plan_price)[0];
-    return { eyebrow: 'The receipt', hero: p.times_plan_price + '×', color: p.color, cap: `what I pay for ${p.plan}, back in API-priced usage`, sub: measured(p) ? 'measured from the plan\'s own meter' : 'at least', subColor: C.ink3,
+    return { eyebrow: 'The receipt', hero: p.times_plan_price + '×', color: p.color, cap: `what I pay for ${p.plan}, back in API-priced usage`, sub: measured(p) ? 'measured from the plan\'s own meter' : p.proof === 'estimate' ? 'estimate (unpriced fallback rates)' : 'at least', subColor: C.ink3,
       rows: [{ label: 'one weekly limit', pct: 1, color: p.color, value: usd(p.usd_per_full_week), note: '', ...(measured(p) && p.retirement_note ? { retirement_note: p.retirement_note } : {}) }, { label: 'the plan, per week', pct: p.plan_usd_per_week / p.usd_per_full_week, color: C.ink3, value: usd(p.plan_usd_per_week), note: '' }] }; },
   ranking(D) { const ps = D.plans.slice().sort((a, b) => b.times_plan_price - a.times_plan_price), h = ps[0];
     return { eyebrow: 'Which AI plan gives more for its price', hero: h.times_plan_price + '×', color: h.color, cap: `${h.plan} gives the most for its price`, sub: 'API-priced usage in one weekly limit ÷ its price', subColor: C.ink3,
-      rows: ps.map(p => ({ label: p.plan, pct: p.times_plan_price / h.times_plan_price, color: p.color, value: p.times_plan_price + '×', note: usd(p.usd_per_full_week) + (measured(p) ? ' measured' : ' at least'), ...(measured(p) && p.retirement_note ? { retirement_note: p.retirement_note } : {}) })) }; },
+      rows: ps.map(p => ({ label: p.plan, pct: p.times_plan_price / h.times_plan_price, color: p.color, value: p.times_plan_price + '×', note: usd(p.usd_per_full_week) + (measured(p) ? ' measured' : p.proof === 'estimate' ? ' estimate' : ' at least'), ...(measured(p) && p.retirement_note ? { retirement_note: p.retirement_note } : {}) })) }; },
   open(D) { const o = D.model_mix.open, c = D.model_mix.closed, n = o.share_pct.length - 1, s = Math.round(o.share_pct[n]), ch = o.change_pts;
     return { eyebrow: 'Open vs closed models', hero: s + '%', color: C.cx, cap: 'of my AI coding output ran on open models', sub: ch == null || Math.abs(ch) < 0.5 ? 'this week' : `${ch > 0 ? '▲' : '▼'} ${Math.abs(Math.round(ch))} pts vs last week`, subColor: C.ink3,
       rows: [{ label: 'open models', pct: s / 100, color: C.cx, value: s + '%', note: `$${o.usd_per_m_output} per M output` }, { label: 'closed models', pct: 1 - s / 100, color: C.cl, value: (100 - s) + '%', note: `$${c.usd_per_m_output} per M output` }] }; },

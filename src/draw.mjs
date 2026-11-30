@@ -62,8 +62,8 @@ export const machineNotes = D => { const out = [], few = a => a[0].slice(0, 16) 
   for (const r of miss) if (r.saved_scan_at && Date.parse(D.generated_at) - Date.parse(r.saved_scan_at) >= 14 * 864e5)
     out.push(`${r.machine}: gone for good? worthit hosts retire ${r.machine}`);
   for (const row of D.scan_errors || []) {
-    if (!miss.some(x => x.machine === row.machine || (row.machine === 'this machine' && x.machine === 'local')))
-      out.push(`${row.machine}: scan error (${row.error_count ?? row.errors?.length ?? 1})`);
+    const first = row.errors?.[0] ? `: ${row.errors[0]}` : '';
+    out.push(`${row.machine}: scan error (${row.error_count ?? row.errors?.length ?? 1})${first}`);
   }
   return out; };
 
@@ -128,7 +128,7 @@ export const blocks = {
     const p = D.plans.find(x => (x.history || []).length > 1) || D.plans[0], cv = p.history, mx = Math.max(...cv), l = [];
     for (let r = 4; r >= 0; r--) l.push(d(r === 4 ? lpad(usd(mx), 6) + ' ' : r === 0 ? '    $0 ' : '       ') + cv.map((v, i) => fg(i === cv.length - 1 ? p.color : mix(C.track, p.color, .6), ' ▁▂▃▄▅▆▇█'[Math.round(Math.max(0, Math.min(1, v / mx * 5 - r)) * 8)].repeat(3))).join(' '));
     l.push('');
-    for (const q of D.plans) l.push(pad(fg(q.color, q.plan.replace(' AI', '')), 13) + bold(w(usd(q.usd_per_full_week))) + '  ' + (q.proof !== 'measured' ? d('floor') : q.change_vs_last_week_pct != null ? (q.change_vs_last_week_pct === 0 ? d('0%') : delta(q.change_vs_last_week_pct)) + d(' vs last') : d('no baseline')));
+    for (const q of D.plans) l.push(pad(fg(q.color, q.plan.replace(' AI', '')), 13) + bold(w(usd(q.usd_per_full_week))) + '  ' + (q.proof === 'estimate' ? d('estimate') : q.proof !== 'measured' ? d('floor') : q.change_vs_last_week_pct != null ? (q.change_vs_last_week_pct === 0 ? d('0%') : delta(q.change_vs_last_week_pct)) + d(' vs last') : d('no baseline')));
     return box('DID THE LIMIT MOVE', l, 39, C.cx, cv.length + ' weeks');
   },
 
@@ -139,7 +139,7 @@ export const blocks = {
     for (const p of D.plans) { const wk = p.weeks || (p.history || []).map((usd, i, a) => ({ weeks_ago: a.length - 1 - i, usd })), at = {}; for (const x of wk) if (x.weeks_ago < N) at[x.weeks_ago] = x.usd;
       const floors = new Set(wk.filter(x => x.proof === 'floor').map(x => x.weeks_ago));
       const mx = Math.max(1, ...Object.values(at)), n = Object.keys(at).length, floor = p.proof !== 'measured';
-      l.push(fg(p.color, p.plan.replace(' AI', '')) + '  ' + d(floor ? 'this week: at least (floor)' : 'this week: measured'));
+      l.push(fg(p.color, p.plan.replace(' AI', '')) + '  ' + d(p.proof === 'estimate' ? 'this week: estimate (unpriced model)' : floor ? 'this week: at least (floor)' : 'this week: measured'));
       const left = [d(n + (n === 1 ? ' week' : ' weeks')), '', ''];
       for (let r = 2; r >= 0; r--) { let row = pad(left[2 - r], LEFT); for (let a = N - 1; a >= 0; a--) { const v = at[a]; row += v == null ? d(r === 0 ? ' ·     ' : '       ') : fg(a === 0 ? p.color : mix(C.track, p.color, .6), ' ▁▂▃▄▅▆▇█'[Math.round(Math.max(0, Math.min(1, v / mx * 3 - r)) * 8)].repeat(4)) + '   '; } l.push(row); }
       let vals = pad('', LEFT); for (let a = N - 1; a >= 0; a--) vals += at[a] == null ? ' '.repeat(SL) : (a === 0 ? bold(w(pad(kk(at[a]), SL))) : m(pad((floors.has(a) ? '≥' : '') + kk(at[a]), SL))); l.push(vals, ''); }

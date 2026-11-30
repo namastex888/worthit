@@ -329,8 +329,8 @@ export async function git(cfg, on) {
   const histFrom = Date.now() - HIST, fresh = []; let db = null;
   try { fs.mkdirSync(HOME, { recursive: true }); db = new DatabaseSync(path.join(HOME, 'worthit.db')); db.exec('CREATE TABLE IF NOT EXISTS pr_kind (key TEXT PRIMARY KEY, merged_ms INTEGER, kind TEXT); CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);'); } catch { db = null; }
   const mv = k => { try { const r = db && db.prepare('SELECT v FROM meta WHERE k = ?').get(k); return r ? +r.v : null; } catch { return null; } };
-  const ms = k => { try { const r = db && db.prepare('SELECT v FROM meta WHERE k = ?').get(k); return r ? String(r.v) : null; } catch { return null; } };
   const sv = (k, v) => { try { if (db) db.prepare('INSERT OR REPLACE INTO meta VALUES (?, ?)').run(k, String(v)); } catch { /* bookkeeping only */ } };
+  const dv = (...ks) => { try { if (db) { const del = db.prepare('DELETE FROM meta WHERE k = ?'); for (const k of ks) del.run(k); } } catch { /* bookkeeping only */ } };
   const keep = rows => { fresh.push(...rows); if (!db || !rows.length) return; try { const up = db.prepare('INSERT OR REPLACE INTO pr_kind VALUES (?, ?, ?)'); db.exec('BEGIN'); for (const [k, t, kind] of rows) up.run(k, t, kind); db.exec('COMMIT'); } catch { /* the rows stay in memory for this run */ } };
   const optional = cli => {
     if (has(cli)) return true;
@@ -353,6 +353,9 @@ export async function git(cfg, on) {
     if (loggedOut) audit('note', 'gh has no logged-in account: source skipped');
     else if (st.status !== 0 || !authors.length) answer('gh discovery', false, ['prs']);
     if (authors.length) audit('net', 'api.github.com/search/issues (through your gh login)');
+    const hasLegacyGh = mv('gh_kind_from_ms') != null || mv('gh_kind_fetched_ms') != null;
+    if (hasLegacyGh && authors.length) audit('note', 'legacy unscoped gh watermark has no recorded author: ignoring it and backfilling per-account watermarks');
+    let allGhAnswered = authors.length > 0;
     for (const [ai, au] of authors.entries()) { const kFrom = 'gh_kind_from_ms:' + au, kAt = 'gh_kind_fetched_ms:' + au;
     let answered = true;
     const range = async (a, b) => { audit('net', `gh api search/issues q="is:pr is:merged author:${au} merged:${iso(a)}..${iso(b)}" --paginate`);
@@ -362,16 +365,16 @@ export async function git(cfg, on) {
       if (rows.length >= 1000) { answered = false; return false; }
       if (o.code !== 0 || rows.some(r => !Number.isFinite(r[1]))) { answered = false; return false; } keep(rows); return true; };
     const slices = async (from, to) => { let done = to; for (let b = to; b > from; b -= 7 * DAY) { const a = Math.max(from, b - 7 * DAY); if (!await range(a, b)) break; done = a; } return done; };   // newest first; returns how far back it got
-    let cov = mv(kFrom), fetched = mv(kAt);
-    if (cov == null && fetched == null && ms('gh_kind_owner') === au) { cov = mv('gh_kind_from_ms'); fetched = mv('gh_kind_fetched_ms'); }
-    const now0 = Date.now();
+    const cov = mv(kFrom), fetched = mv(kAt), now0 = Date.now();
     const recentFrom = cov != null && fetched ? Math.max(cov, fetched - DAY) : since, got = await slices(recentFrom, now0);
     if (got <= recentFrom) { sv(kAt, now0); let from = cov != null && fetched ? cov : recentFrom;
       if (from > histFrom) { on({ pct: .8, detail: `GitHub · earlier weeks of merged pull requests${ai ? ' by ' + au : ''} (asked once, then kept)` }); from = await slices(histFrom, from); }   // an unanswered slice (rate limit) is asked again on the next run
       sv(kFrom, from); }
     else audit('note', `gh search did not answer for ${au}: using the pull requests already stored`);
+    if (!answered) allGhAnswered = false;
     answer('gh:' + au, answered, ['prs']);
     }
+    if (hasLegacyGh && allGhAnswered) dv('gh_kind_from_ms', 'gh_kind_fetched_ms', 'gh_kind_owner');
   }
   // Optional forges are skipped only when absent or explicitly logged out. Unusable discovery and failed logged-in requests remain uncovered.
   // A few bounded calls per forge (your own merged pull requests), not one per repository; later runs only ask for what changed since the last one.
@@ -506,19 +509,23 @@ export function buildData(report, g, cfg, scanInfo) {
   // measured needs every machine's answer from this run: one that gave no answer (even with a saved scan standing in) or a saved machine with usage left out means use elsewhere may be missing
   const hs = scanInfo.hosts || [], missing = hs.filter(x => x.identity_unknown || x.saved_at || !(x.ok || x.same_as)).map(x => ({ machine: x.alias, saved_scan_at: x.saved_at || null })), leftOut = scanInfo.left_out || [];
   if (scanInfo.local_saved_only) missing.push({ machine: 'local', saved_scan_at: scanInfo.local_saved_scan_at || null });
-  const scanErrors = [], seenErrAlias = new Set();
+  const scanErrors = [], cacheErrors = [], seenErrAlias = new Set(), seenCacheAlias = new Set();
   for (const [hostKey, info] of Object.entries(report.hosts || report.scan_stats || {})) {
     if (!info || typeof info !== 'object') continue;
+    const rawAlias = info.ssh_alias || hostKey.replace(/\.json$/, '');
+    const machine = rawAlias === 'local' ? 'this machine' : rawAlias;
+    if (info.cache_error && !seenCacheAlias.has(rawAlias)) {
+      seenCacheAlias.add(rawAlias);
+      cacheErrors.push({ machine, error: String(info.cache_error) });
+      audit('note', `${machine} scan cache disabled: ${info.cache_error}`);
+    }
     const errs = info.error ? [String(info.error)] : Array.isArray(info.errors) ? info.errors.map(String).filter(Boolean) : [];
     const count = info.error_count ?? errs.length;
     if (!errs.length && !(count > 0)) continue;
-    const rawAlias = info.ssh_alias || hostKey.replace(/\.json$/, '');
-    const machine = rawAlias === 'local' ? 'this machine' : rawAlias;
     if (seenErrAlias.has(rawAlias)) continue;
     seenErrAlias.add(rawAlias);
     scanErrors.push({ machine, errors: errs, error_count: count });
     audit('note', `${machine} scan error (${count}): ${errs.slice(0, 3).join('; ')}`);
-    if (!missing.some(m => m.machine === rawAlias || m.machine === machine)) missing.push({ machine: rawAlias, saved_scan_at: null });
   }
   const retired = scanInfo.retirement || [], retained = scanInfo.retained || [];
   const sourceRoots = scanInfo.source_roots || [];
@@ -595,6 +602,7 @@ export function buildData(report, g, cfg, scanInfo) {
   const unpricedModels = report.unpriced_models_output_tokens || {};
   const warnings = [];
   for (const e of scanErrors) warnings.push(`${e.machine}: ${e.error_count} scan error(s): ${e.errors[0] || 'unknown error'}`);
+  for (const c of cacheErrors) warnings.push(`${c.machine}: scan cache disabled (${c.error})`);
   if (Object.keys(unpricedModels).length) {
     const listStr = Object.entries(unpricedModels).map(([m, tok]) => `${m} (${tok} out)`).join(', ');
     warnings.push(`unpriced models used fallback flagship rates: ${listStr}`);

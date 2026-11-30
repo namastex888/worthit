@@ -59,6 +59,10 @@ try {
   assert.equal(redactProjects('explain ai and github.com/org/code and repository', D),
     'explain [repository] and [repository] and [repository]');
 
+  // Hyphen/underscore-delimited mentions of private repos ARE redacted (not loosened by [_-] boundary).
+  assert.equal(redactProjects('check my.repo-service and my.repo-api and prefix_my.repo and code-runner and my_code and c++20', D),
+    'check [repository]-service and [repository]-[repository] and prefix_[repository] and [repository]-runner and my_[repository] and [repository]20');
+
   // runForAgent(['sql', ...]) preserves static columns like plan/provider/proof.
   const store = env.WORTHIT_HOME;
   fs.mkdirSync(store, { recursive: true });

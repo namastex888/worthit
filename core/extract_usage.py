@@ -8,7 +8,7 @@ v2 (accounts): every session/bucket carries a salted-hash account tag ('acct-xxx
   codex  : session_meta.creator_account_id (per session) + login of the CODEX_HOME the file lives in (auth.json tokens.account_id)
   agy    : login timeline from 'applyAuthResult: email=' log lines; each step gets the login active at its timestamp
 Set USAGE_ACCT_SALT to the same value on every host so tags match across machines."""
-import sys, os, json, glob, time, socket, hashlib, re
+import sys, os, errno, json, glob, time, socket, hashlib, re
 from collections import defaultdict, Counter
 
 import zlib
@@ -74,16 +74,18 @@ def codex_homes():
         out.append((d, tag(acc) if acc else 'unknown'))
     return out
 
+def _is_absent(e):
+    return e.errno in (errno.ENOENT, errno.ENOTDIR)
+
 def recent(paths):
     out = []
     for p in paths:
-        if not os.path.exists(p):
-            continue
         try:
             if os.path.getmtime(p) >= CUT_M:
                 out.append(p)
         except OSError as e:
-            errors.append('stat %s: %s' % (p, e))
+            if not _is_absent(e):
+                errors.append('stat %s: %s' % (p, e))
     return out
 
 def zopen(f):
@@ -130,10 +132,37 @@ def zopen(f):
         return _ZstdStream()
 
 def walk(root, suffix):
-    for d, _, fs in os.walk(root):
+    try:
+        os.stat(root)
+    except OSError as e:
+        if not _is_absent(e):
+            errors.append('walk %s: %s' % (root, e))
+        return
+    def onerr(e):
+        if not _is_absent(e):
+            errors.append('walk %s: %s' % (getattr(e, 'filename', None) or root, e))
+    for d, _, fs in os.walk(root, onerror=onerr):
         for f in fs:
             if f.endswith(suffix) or (suffix == '.jsonl' and f.endswith('.jsonl.zst')):
                 yield os.path.join(d, f)
+
+def dir_entries(d, suffix=None):
+    try:
+        with os.scandir(d) as it:
+            return sorted(e.path for e in it if not e.name.startswith('.') and (suffix is None or e.name.endswith(suffix)))
+    except OSError as e:
+        if not _is_absent(e):
+            errors.append('listdir %s: %s' % (d, e))
+        return []
+
+def file_present(p, label):
+    try:
+        os.stat(p)
+        return True
+    except OSError as e:
+        if not _is_absent(e):
+            errors.append('%s %s: %s' % (label, p, e))
+        return False
 
 # ---------------- per-file cache: a log file that has not changed is not read again ----------------
 # The selected store's scan-cache.db keeps, per log file, only the few fields the scanner uses from each relevant line (no prompts, no code).
@@ -580,9 +609,11 @@ def antigravity():
     enum_names, conv_models = {}, defaultdict(list)
     logins, model_tl, step_keys = [], [], defaultdict(int)
     yr = int(time.strftime('%Y', time.gmtime(NOW)))
+    log_files_by_root = {}
     for root in ('antigravity-cli', 'antigravity'):
         base = os.path.join(H, '.gemini', root)
-        for f in sorted(recent(glob.glob(os.path.join(base, 'log', '*.log')) + glob.glob(os.path.join(base, '*.log')))):
+        log_files_by_root[root] = sorted(recent(dir_entries(os.path.join(base, 'log'), '.log') + dir_entries(base, '.log')))
+        for f in log_files_by_root[root]:
             prog('antigravity', 0, 0, f)
             try:
                 with open(f, errors='replace') as fh:
@@ -603,7 +634,7 @@ def antigravity():
     for root in ('antigravity-cli', 'antigravity'):
         base = os.path.join(H, '.gemini', root)
         gens = {}
-        for dbp in recent(glob.glob(os.path.join(base, 'conversations', '*.db'))):
+        for dbp in recent(dir_entries(os.path.join(base, 'conversations'), '.db')):
             prog('antigravity', 0, 0, dbp)
             gens[os.path.basename(dbp)[:-3]] = agy_gen_rows(dbp)
         co = defaultdict(Counter)
@@ -613,10 +644,18 @@ def antigravity():
                     for n in set(names): co[en][n] += 1
         enum_name = {en: c.most_common(1)[0][0] for en, c in co.items() if c}
         enum_names.update(enum_name)
-        for conv in glob.glob(os.path.join(base, 'brain', '*')):
+        for conv in dir_entries(os.path.join(base, 'brain')):
+            if not os.path.isdir(conv): continue
             lg = os.path.join(conv, '.system_generated', 'logs')
             f = os.path.join(lg, 'transcript_full.jsonl')
-            if not os.path.exists(f): f = os.path.join(lg, 'transcript.jsonl')
+            try:
+                os.stat(f)
+            except OSError as e:
+                if _is_absent(e):
+                    f = os.path.join(lg, 'transcript.jsonl')
+                else:
+                    errors.append('stat %s: %s' % (f, e))
+                    continue
             if not recent([f]): continue
             step_model_of = {}
             for lsi, en, names in gens.get(os.path.basename(conv), []):
@@ -663,7 +702,7 @@ def antigravity():
                     b['requests'] += 1
                     sess('antigravity', sid, ts, i + cr + out)
         # log files: model names and quota messages
-        logs = recent(glob.glob(os.path.join(base, 'log', '*.log')) + glob.glob(os.path.join(base, '*.log')))
+        logs = log_files_by_root[root]
         for f in logs:
             try:
                 with open(f, errors='replace') as fh:
@@ -693,10 +732,11 @@ def antigravity():
 
 def meter_log():
     out = []
-    for f in (os.environ.get('METER_STATE_DIR', ''), os.path.join(H, '.worthit'), os.path.join(H, '.automagik', 'meter'), os.path.join(H, 'Library/Application Support/automagik'),
+    for d in (os.environ.get('METER_STATE_DIR', ''), os.path.join(H, '.worthit'), os.path.join(H, '.automagik', 'meter'), os.path.join(H, 'Library/Application Support/automagik'),
               os.path.join(os.environ.get('XDG_STATE_HOME', os.path.join(H, '.local/state')), 'automagik')):
-        f = os.path.join(f, 'claude-limits.jsonl')
-        if not f or not os.path.exists(f): continue
+        if not d: continue
+        f = os.path.join(d, 'claude-limits.jsonl')
+        if not file_present(f, 'meter log'): continue
         try:
             with open(f, errors='replace') as fh:
                 lines = fh.readlines()
@@ -719,16 +759,20 @@ def meter_usage():
     out = []
     for d in (os.environ.get('METER_STATE_DIR', ''), os.path.join(H, '.automagik', 'meter'), os.path.join(H, 'Library/Application Support/automagik'),
               os.path.join(os.environ.get('XDG_STATE_HOME', os.path.join(H, '.local/state')), 'automagik')):
+        if not d: continue
         f = os.path.join(d, 'meter.db')
-        if not d or not os.path.exists(f): continue
+        if not file_present(f, 'meter store'): continue
         prog('meter', 0, 0, f)
         try:
             import contextlib, sqlite3
             with contextlib.closing(sqlite3.connect('file:' + f + '?mode=ro', uri=True, timeout=10)) as c:
-                if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='usage'").fetchone():
+                tables = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                if 'usage' in tables:
                     for r in c.execute("SELECT id, hour_ms, harness, model, input_uncached, cache_read, cache_write_5m + cache_write_1h, output, reasoning, events, reported_usd "
                                        "FROM usage WHERE harness IN ('omp', 'dsh-tui') AND hour_ms >= ?", (int(CUT_M * 1000),)):
                         out.append(list(r))
+                elif not (tables & {'pr', 'cwd_repo', 'sessions', 'files'}):
+                    errors.append('meter store %s: missing usage table (tables: %s)' % (f, ', '.join(sorted(tables)) or 'none'))
         except Exception as e:
             errors.append('meter store %s: %s' % (f, e))
     return out

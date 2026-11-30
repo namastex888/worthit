@@ -105,7 +105,7 @@ const REPORT_FILE = path.join(HOME, 'report-cache.json');
 const reportKey = agent => { const D = DATA, t = D.totals || {}, g = D.git || {}, nums = { output_tokens: t.output_tokens, api_value_usd: t.api_value_usd, merged_prs: g.merged_prs, commits: g.commits, usd_per_merged_pr: g.usd_per_merged_pr };
   for (const p of D.plans) nums['plan_' + p.key] = p.usd_per_full_week;
   for (const x of D.waste) nums['unused_' + x.account] = x.unused_usd;
-  const exact = crypto.createHash('sha256').update(JSON.stringify([D.week.to, D.machines, D.machines_missing, D.machines_left_out, D.machines_retained, D.machines_retired, D.plans.map(p => p.key + p.proof), g.coverage?.prs, g.coverage?.commits, (D.events || []).map(e => e.date + e.title), D.game && [D.game.level, D.game.streak_days], agent.id, agent.model, SYSTEM])).digest('hex');
+  const exact = crypto.createHash('sha256').update(JSON.stringify([D.week.to, D.machines, D.machines_missing, D.machines_left_out, D.machines_retained, D.machines_retired, D.scan_errors, D.unpriced_models_output_tokens, D.plans.map(p => p.key + p.proof), g.coverage?.prs, g.coverage?.commits, (D.events || []).map(e => e.date + e.title), D.game && [D.game.level, D.game.streak_days], agent.id, agent.model, SYSTEM])).digest('hex');
   return { exact, nums }; };
 const sameReport = (a, b) => !!a && !!a.nums && a.exact === b.exact && Object.keys({ ...a.nums, ...b.nums }).every(k => { const x = +a.nums[k] || 0, y = +b.nums[k] || 0; return Math.abs(x - y) <= Math.max(1, 0.02 * Math.abs(x)); });
 const readReport = () => { try { return JSON.parse(fs.readFileSync(REPORT_FILE, 'utf8')); } catch { return null; } };
@@ -542,9 +542,10 @@ const SHARE_TOPICS = {
       return `my model mix this week, most used first: ${top.join(', ')}. whats yours? npx worthit`; } },
   value: { title: 'the receipt', hint: 'what your best plan gave for its price', alias: ['receipt', 'worth', 'plan'],
     text: D => { const p = D.plans.slice().sort((a, b) => b.times_plan_price - a.times_plan_price)[0], mo = Math.round(p.plan_usd_per_week * 52 / 12 / 10) * 10;
-      return `i pay $${mo}/mo for ${p.plan.toLowerCase()}. last week one weekly limit gave me ${p.proof !== 'measured' ? 'at least ' : ''}${usd(p.usd_per_full_week)} of api-priced usage.. ${p.proof !== 'measured' ? 'at least ' : ''}${p.times_plan_price}× the price.${p.proof === 'measured' && p.retirement_note ? ' ' + p.retirement_note + '.' : ''} priced at API list rates, from my own local logs, not vibes. npx worthit`; } },
+      const qual = p.proof === 'estimate' ? 'an estimated ' : p.proof !== 'measured' ? 'at least ' : '';
+      return `i pay $${mo}/mo for ${p.plan.toLowerCase()}. last week one weekly limit gave me ${qual}${usd(p.usd_per_full_week)} of api-priced usage.. ${qual}${p.times_plan_price}× the price.${p.proof === 'measured' && p.retirement_note ? ' ' + p.retirement_note + '.' : ''} priced at API list rates, from my own local logs, not vibes. npx worthit`; } },
   ranking: { title: 'plan ranking', hint: 'which plan gave more', alias: ['plans', 'compare', 'comparison'],
-    text: D => `which ai plan actually gives more? priced from my local logs this week: ${D.plans.slice().sort((a, b) => b.times_plan_price - a.times_plan_price).map(p => `${p.plan.toLowerCase()} ${p.times_plan_price}×${p.proof !== 'measured' ? ' (at least)' : p.retirement_note ? ' (' + p.retirement_note + ')' : ''}`).join(', ')} the price. one command: npx worthit` },
+    text: D => `which ai plan actually gives more? priced from my local logs this week: ${D.plans.slice().sort((a, b) => b.times_plan_price - a.times_plan_price).map(p => `${p.plan.toLowerCase()} ${p.times_plan_price}×${p.proof === 'estimate' ? ' (estimate)' : p.proof !== 'measured' ? ' (at least)' : p.retirement_note ? ' (' + p.retirement_note + ')' : ''}`).join(', ')} the price. one command: npx worthit` },
   waste: { title: 'unused allowance', hint: 'what you paid for and did not use', alias: ['unused', 'wasted'],
     text: D => { const un = D.waste.reduce((a, x) => a + (x.unused_usd || 0), 0), risk = D.waste.reduce((a, x) => a + (x.at_risk_usd || 0), 0);
       return `ai allowance i paid for and left unused last week: ${usd(un)}${risk ? `.. another ${usd(risk)} still open before the reset` : ''}. check yours: npx worthit`; } },
@@ -563,7 +564,8 @@ async function makeShare(D, ask, { agent = null, clipOk = false, files = true, s
   ask = redactProjects(ask, D);
   const warnings = [], keys = Object.keys(SHARE_TOPICS);
   const ageH = Math.round((Date.now() - Date.parse(D.generated_at)) / 36e5); if (ageH >= 24) warnings.push(`the numbers are from a run ${ageH} hours ago: run worthit again for this week's figures`);
-  const floors = D.plans.filter(p => p.proof !== 'measured').map(p => p.plan); if (floors.length) warnings.push(`${floors.join(' and ')}: a floor ("at least this much"), not a full measurement; the card says so`);
+  const floors = D.plans.filter(p => p.proof !== 'measured' && p.proof !== 'estimate').map(p => p.plan); if (floors.length) warnings.push(`${floors.join(' and ')}: a floor ("at least this much"), not a full measurement; the card says so`);
+  const estimates = D.plans.filter(p => p.proof === 'estimate').map(p => p.plan); if (estimates.length) warnings.push(`${estimates.join(' and ')}: an estimate (unpriced models used fallback flagship rates); the card says so`);
   if (D.git && !D.git.coverage?.prs) warnings.push('merged PRs and features: at least (git source coverage is incomplete); costs use a partial count');
   if (usageCostWithheld(D)) warnings.push('usage is a floor: costs withheld for partial usage; not compared');
   const lc = ask.toLowerCase(); let key = keys.find(k => k === lc || SHARE_TOPICS[k].alias.includes(lc)), spec, text, by = 'built-in';

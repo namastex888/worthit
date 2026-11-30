@@ -77,6 +77,20 @@ try {
   assert.equal(report.project_activity.find(a => a.model === 'claude-haiku-6-tiny').cost_complete, false);
   assert.equal(report.project_activity.find(a => a.model === 'claude-sonnet-5-5').cost_complete, true);
 
+  // Weekly output must keep unpriced_model, label estimate (not at least), surface unpriced_models_output_tokens, and fail safe_to_post (exit 3).
+  const rw = spawnSync(process.execPath, [path.join(root, 'bin/worthit.mjs'), 'weekly', '--hosts', 'none', '--no-files'], {
+    cwd: outDir, env: { ...env, WORTHIT_HOME: path.join(tmp, 'store-weekly') }, encoding: 'utf8', maxBuffer: 16 << 20, timeout: 30000,
+  });
+  assert.equal(rw.status, 3, `weekly must exit 3 when plan uses unpriced fallback rates (got ${rw.status}): ${rw.stderr}`);
+  const W = JSON.parse(rw.stdout);
+  assert.equal(W.safe_to_post, false, 'unpriced fallback plan must not be safe_to_post');
+  assert.equal(W.plans[0].proof, 'estimate');
+  assert.ok(W.plans[0].not_compared.includes('unpriced_model'), 'weekly plan keeps unpriced_model in not_compared');
+  assert.match(W.text, /\(estimate\)/, 'weekly allowance text labels estimate');
+  assert.doesNotMatch(W.text, /\(at least\)/, 'weekly allowance text must not mislabel estimate as at least');
+  assert.ok(W.reasons.some(r => /unpriced models.*claude-haiku-6-tiny/i.test(r)), 'weekly reasons discloses unpriced fallback rates');
+  assert.deepEqual(W.unpriced_models_output_tokens, D.unpriced_models_output_tokens, 'weekly JSON includes unpriced_models_output_tokens');
+
   console.log('unpriced-models: PASS');
 } finally {
   isolated.cleanup();

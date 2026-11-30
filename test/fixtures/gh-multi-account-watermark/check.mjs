@@ -66,34 +66,43 @@ try {
     .filter(c => c.command === 'gh' && c.args[0] === 'api');
   assert.ok(queries2.some(c => c.args.some(a => a.includes('author:coder-b') && a.includes('2026-11-0'))), 'coder-b queried earlier history window');
 
-  // 2. Legacy unsuffixed keys WITHOUT gh_kind_owner must NOT be trusted for coder-b.
+  // 2. Real legacy origin/dev store (unsuffixed keys only, no recorded owner):
+  // must NOT be trusted for coder-b, must backfill coder-b, write suffixed keys, remove obsolete unsuffixed keys,
+  // and use the migrated scoped watermark on subsequent runs (only 1 incremental query).
   const nowMs = Date.parse('2026-11-14T12:00:00Z');
-  const storeLegacyNoOwner = path.join(tmp, 'store-legacy-no-owner');
-  fs.mkdirSync(storeLegacyNoOwner, { recursive: true });
-  const db2 = new DatabaseSync(path.join(storeLegacyNoOwner, 'worthit.db'));
+  const storeLegacy = path.join(tmp, 'store-legacy-upgrade');
+  fs.mkdirSync(storeLegacy, { recursive: true });
+  const db2 = new DatabaseSync(path.join(storeLegacy, 'worthit.db'));
   db2.exec('CREATE TABLE pr_kind (key TEXT PRIMARY KEY, merged_ms INTEGER, kind TEXT); CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT);');
   db2.prepare('INSERT INTO meta VALUES (?, ?)').run('gh_kind_from_ms', String(nowMs - 84 * 864e5));
   db2.prepare('INSERT INTO meta VALUES (?, ?)').run('gh_kind_fetched_ms', String(nowMs));
   db2.close();
-  const rLegacyB = runCli(['--json', '--no-files', '--days', '21', '--hosts', 'none', '--git', 'yes', '--ai', 'no'], storeLegacyNoOwner, ['coder-b']);
+  const rLegacyB = runCli(['--json', '--no-files', '--days', '21', '--hosts', 'none', '--git', 'yes', '--ai', 'no'], storeLegacy, ['coder-b']);
   assert.equal(rLegacyB.git.merged_prs, 2, 'unowned legacy watermark must not drop coder-b 7d PRs');
   assert.equal(rLegacyB.git.sources.github, 3, 'unowned legacy watermark must not drop coder-b 14d PRs');
 
-  // 3. Legacy unsuffixed keys WITH matching gh_kind_owner ARE safely migrated for that owner.
-  const storeLegacyOwner = path.join(tmp, 'store-legacy-owner');
-  fs.mkdirSync(storeLegacyOwner, { recursive: true });
-  const db3 = new DatabaseSync(path.join(storeLegacyOwner, 'worthit.db'));
-  db3.exec('CREATE TABLE pr_kind (key TEXT PRIMARY KEY, merged_ms INTEGER, kind TEXT); CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT);');
-  db3.prepare('INSERT INTO meta VALUES (?, ?)').run('gh_kind_from_ms', String(nowMs - 84 * 864e5));
-  db3.prepare('INSERT INTO meta VALUES (?, ?)').run('gh_kind_fetched_ms', String(nowMs));
-  db3.prepare('INSERT INTO meta VALUES (?, ?)').run('gh_kind_owner', 'coder-a');
-  db3.close();
+  const db2After = new DatabaseSync(path.join(storeLegacy, 'worthit.db'), { readOnly: true });
+  const metaKeys2 = db2After.prepare('SELECT k FROM meta').all().map(r => r.k);
+  db2After.close();
+  assert.ok(metaKeys2.includes('gh_kind_from_ms:coder-b'), 'migrated store writes gh_kind_from_ms:coder-b');
+  assert.ok(metaKeys2.includes('gh_kind_fetched_ms:coder-b'), 'migrated store writes gh_kind_fetched_ms:coder-b');
+  assert.ok(!metaKeys2.includes('gh_kind_from_ms') && !metaKeys2.includes('gh_kind_fetched_ms'), 'obsolete unsuffixed keys are cleaned up after migration');
+
+  const traceOffset2 = fs.readFileSync(trace, 'utf8').trim().split('\n').filter(Boolean).length;
+  runCli(['--json', '--no-files', '--days', '21', '--hosts', 'none', '--git', 'yes', '--ai', 'no'], storeLegacy, ['coder-b']);
+  const queriesAfterMigration = fs.readFileSync(trace, 'utf8').trim().split('\n').slice(traceOffset2).filter(Boolean).map(JSON.parse)
+    .filter(c => c.command === 'gh' && c.args.includes('search/issues'));
+  assert.equal(queriesAfterMigration.length, 1, 'migrated scoped watermark makes subsequent runs incremental (1 search query)');
+  assert.ok(queriesAfterMigration[0].args.some(a => a.includes('2026-11-13T12:00:00Z..2026-11-14T12:00:00Z')));
+
+  // 3. Multi-author isolation: reversing account order keeps each author's scoped watermark incremental with 1 query each.
   const traceOffset3 = fs.readFileSync(trace, 'utf8').trim().split('\n').filter(Boolean).length;
-  runCli(['--json', '--no-files', '--days', '21', '--hosts', 'none', '--git', 'yes', '--ai', 'no'], storeLegacyOwner, ['coder-a']);
-  const queries3 = fs.readFileSync(trace, 'utf8').trim().split('\n').slice(traceOffset3).filter(Boolean).map(JSON.parse)
-    .filter(c => c.command === 'gh' && c.args[0] === 'api');
-  assert.equal(queries3.length, 1, 'matching gh_kind_owner reuses legacy watermark with 1 recent query');
-  assert.ok(queries3[0].args.some(a => a.includes('2026-11-13T12:00:00Z..2026-11-14T12:00:00Z')));
+  runCli(['--json', '--no-files', '--days', '21', '--hosts', 'none', '--git', 'yes', '--ai', 'no'], store1, ['coder-b', 'coder-a']);
+  const queriesReversed = fs.readFileSync(trace, 'utf8').trim().split('\n').slice(traceOffset3).filter(Boolean).map(JSON.parse)
+    .filter(c => c.command === 'gh' && c.args.includes('search/issues'));
+  assert.equal(queriesReversed.length, 2, 'both already-backfilled authors do 1 incremental search query each regardless of order');
+  assert.ok(queriesReversed.some(c => c.args.some(a => a.includes('author:coder-a'))));
+  assert.ok(queriesReversed.some(c => c.args.some(a => a.includes('author:coder-b'))));
 
   console.log('gh-multi-account-watermark: PASS');
 } finally {

@@ -14,7 +14,13 @@ export function redactProjects(text, data) {
   const patterns = ['review\\/pr-\\d+-[a-f0-9]{8}(?![a-f0-9])'];
   for (const id of identities) {
     const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    patterns.push(/^[#!]\d+$/.test(id) ? `${escaped}(?!\\d)` : `(?<![a-z0-9_-])${escaped}(?![a-z0-9_-])`);
+    if (/^[#!]\d+$/.test(id)) {
+      patterns.push(`${escaped}(?!\\d)`);
+    } else {
+      const pre = /^[a-z0-9]/i.test(id) ? '(?<![a-z0-9])' : '';
+      const post = /[a-z0-9]$/i.test(id) ? '(?![a-z0-9])' : '';
+      patterns.push(`${pre}${escaped}${post}`);
+    }
   }
   return String(text).replace(new RegExp(patterns.join('|'), 'gi'), '[repository]');
 }
