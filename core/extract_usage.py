@@ -62,7 +62,8 @@ def jload(p):
         if not _is_absent(e):
             errors.append('config %s: %s' % (p, e))
         return None
-    except ValueError:
+    except ValueError as e:
+        errors.append('config %s: %s' % (p, e))
         return None
 
 _claude_homes_cache = None
