@@ -83,7 +83,8 @@ export function buildDelivery(activity, g, { machines, projectFloor, start, end,
     for (const r of members) {
       if (reasons.has(r.key)) errors.push(reasons.get(r.key));
       if ((successors.get(r.key) || []).length > 1) errors.push('multiple_successors');
-      if (members.length > 1 && !r.completeness?.metadata) errors.push('target_unavailable');
+      if (r.reasons?.includes('chain_budget')) errors.push('chain_budget');
+      else if (members.length > 1 && !r.completeness?.metadata) errors.push('target_unavailable');
       const seen = new Set(); let k = r.key;
       while (edges.has(k)) { if (seen.has(k)) { errors.push('cycle'); break; } seen.add(k); k = edges.get(k); }
     }

@@ -549,8 +549,8 @@ successors. No new project-history SQL table. GitHub gh and self-managed GitLab 
 Gitea unknown/unlinked, host-qualified keys preserved.
 
 Every metadata/commit/parent/compare/tree/chain request and pagination page is audited net and
-named in README. Immutable metadata reused within run. Hard limits: 1200 requests, 30 pages,
-300 items, 40 chain depth, 250 lineage/base nodes; exhaustion unknown. --git no makes none.
+named in README. Immutable metadata reused within run. Hard limits: 1200 requests per run, 30 pages,
+300 items per chain, 40 chain depth, 250 lineage/base nodes; exhaustion unknown. --git no makes none.
 
 
 Delivery 2 upgrade/privacy rules: a legacy `gitea/path#n` row overlapping a host-qualified
