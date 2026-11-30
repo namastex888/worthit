@@ -16,15 +16,24 @@ export function supersedes(title, id) {
   return /^Supersedes\b/i.test(text) ? { reason: 'invalid_supersede_reference' } : null;
 }
 
-export async function collectDeliveryEvidence(physical, { run, audit, enabled = true, maxRequests = 1200, maxPages = 30, maxItems = 300 } = {}) {
+export async function collectDeliveryEvidence(physical, { run, audit, start, end, enabled = true, maxRequests, maxPages = 30 } = {}) {
   if (!enabled) return null;
-  let remaining = maxRequests;
+  const inWindow = [], outside = [];
+  for (const pr of physical) {
+    if (pr.merged_ms >= start && pr.merged_ms < end) inWindow.push(pr);
+    else outside.push(pr);
+  }
+  const newestFirst = (a, b) => b.merged_ms - a.merged_ms;
+  const ordered = [...inWindow.sort(newestFirst), ...outside.sort(newestFirst)];
+  const limit = maxRequests ?? 1200;
+  let used = 0;
   const records = new Map(), cache = new Map();
   const request = async (id, endpoint) => {
     const key = `${id.host}/${endpoint}`;
     if (cache.has(key)) return cache.get(key);
+    if (used >= limit) throw new Error('request_budget');
+    used++;
     const pending = (async () => {
-      if (remaining-- <= 0) throw new Error('request_budget');
       const cli = id.forge === 'github' ? 'gh' : 'glab';
       const args = cli === 'gh' ? ['api', endpoint] : ['api', '--hostname', id.host, endpoint];
       audit('net', `${cli} ${args.join(' ')}  (delivery metadata)`);
@@ -167,13 +176,13 @@ export async function collectDeliveryEvidence(physical, { run, audit, enabled = 
     } catch (e) { r.reasons.push(e.message); }
     r.reasons = [...new Set(r.reasons)];
   };
-  const mergeTimes = new Map(physical.map(p => [p.key, p.merged_ms]));
+  const mergeTimes = new Map(ordered.map(p => [p.key, p.merged_ms]));
   const budgetStops = new Set();
   for (const startKey of mergeTimes.keys()) {
     const chain = new Set();
     let key = startKey;
     while (!chain.has(key)) {
-      if (chain.size >= maxItems || chain.size > 40) { budgetStops.add(key); break; }
+      if (chain.size > 40) { budgetStops.add(key); break; }
       chain.add(key);
       if (!records.has(key)) {
         const record = newRecord(key, mergeTimes.get(key) ?? null);
@@ -189,5 +198,6 @@ export async function collectDeliveryEvidence(physical, { run, audit, enabled = 
     if (!records.has(key)) records.set(key, newRecord(key, mergeTimes.get(key) ?? null));
     records.get(key).reasons.push('chain_budget');
   }
+  audit('note', `delivery metadata: used ${used} of ${limit} requests (${inWindow.length} in-window PRs)`);
   return [...records.values()];
 }
