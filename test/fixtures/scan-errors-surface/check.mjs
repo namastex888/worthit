@@ -326,6 +326,83 @@ c=sqlite3.connect(sys.argv[1], isolation_level=None);c.execute("BEGIN EXCLUSIVE"
   assert.match(directRes.rendered, /box-b: scan error \(6\)/, 'H2: PlanRanking renders scan error');
   assert.doesNotMatch(directRes.rendered, /no answer, not counted/i, 'H2: PlanRanking must not render false no answer');
 
+  // Case E1 (W1): Valid JSONC ~/.gemini/settings.json (line/block comments, URL in string, trailing commas)
+  // must parse cleanly with 0 errors, extract default model, and stay measured / exit 0 / safe_to_post: true.
+  const homeJsonc = path.join(tmp, 'home-jsonc');
+  seedLocalClaude(homeJsonc);
+  fs.mkdirSync(path.join(homeJsonc, '.gemini'), { recursive: true });
+  fs.writeFileSync(path.join(homeJsonc, '.gemini/settings.json'), [
+    '{',
+    '  // line comment',
+    '  /* block comment',
+    '     across lines */',
+    '  "homepage": "https://example.com",',
+    '  "note": "/* keep */ // keep, }",',
+    '  "model": {',
+    '    "name": "gemini-2.5-pro", // trailing comma + inline comment',
+    '  },',
+    '}',
+    '',
+  ].join('\n'));
+  const envJsonc = {
+    ...env,
+    HOME: homeJsonc,
+    CLAUDE_CONFIG_DIR: path.join(homeJsonc, '.claude'),
+    METER_STATE_DIR: path.join(homeJsonc, '.meter'),
+    WORTHIT_HOME: path.join(tmp, 'store-jsonc'),
+  };
+  const scanJsonc = spawnSync(python, [path.join(root, 'core/extract_usage.py'), '21'], { cwd: root, env: envJsonc, encoding: 'utf8' });
+  assert.equal(scanJsonc.status, 0, scanJsonc.stderr);
+  const resJsonc = JSON.parse(scanJsonc.stdout);
+  assert.deepEqual(resJsonc.errors, [], `W1: valid JSONC settings.json must record 0 errors, got ${JSON.stringify(resJsonc.errors)}`);
+  assert.equal(resJsonc.error_count, 0);
+  assert.equal(resJsonc.accounts.antigravity.settings_model, 'gemini-2.5-pro', 'W1: extracts default model from JSONC settings.json');
+  const weeklyJsonc = invoke(['weekly', '--hosts', 'none', '--no-files'], envJsonc);
+  assert.equal(weeklyJsonc.status, 0, `W1: weekly must exit 0 on commented settings.json (got ${weeklyJsonc.status}): ${weeklyJsonc.stderr}`);
+  const wJsonc = JSON.parse(weeklyJsonc.stdout);
+  assert.equal(wJsonc.safe_to_post, true, 'W1: commented settings.json must stay safe_to_post: true');
+  assert.equal(wJsonc.plans.find(p => p.plan === 'Claude Ultra').proof, 'measured', 'W1: commented settings.json must stay measured');
+
+  // Case E2 (Mutant-E pin): Genuinely truncated/corrupt JSON settings file must still record ValueError scan error,
+  // drop proof to floor, exit 3, and set safe_to_post: false.
+  const homeCorruptCfg = path.join(tmp, 'home-corrupt-cfg');
+  seedLocalClaude(homeCorruptCfg);
+  fs.mkdirSync(path.join(homeCorruptCfg, '.gemini'), { recursive: true });
+  fs.writeFileSync(path.join(homeCorruptCfg, '.gemini/settings.json'), '{"model":');
+  const envCorruptCfg = {
+    ...env,
+    HOME: homeCorruptCfg,
+    CLAUDE_CONFIG_DIR: path.join(homeCorruptCfg, '.claude'),
+    METER_STATE_DIR: path.join(homeCorruptCfg, '.meter'),
+    WORTHIT_HOME: path.join(tmp, 'store-corrupt-cfg'),
+  };
+  const scanCorruptCfg = spawnSync(python, [path.join(root, 'core/extract_usage.py'), '21'], { cwd: root, env: envCorruptCfg, encoding: 'utf8' });
+  assert.equal(scanCorruptCfg.status, 0, scanCorruptCfg.stderr);
+  const resCorruptCfg = JSON.parse(scanCorruptCfg.stdout);
+  assert.ok(resCorruptCfg.errors.some(e => e.includes('settings.json') && /expecting value/i.test(e)),
+    `corrupt settings.json must record ValueError scan error, got ${JSON.stringify(resCorruptCfg.errors)}`);
+  const weeklyCorruptCfg = invoke(['weekly', '--hosts', 'none', '--no-files'], envCorruptCfg);
+  assert.equal(weeklyCorruptCfg.status, 3, `weekly must exit 3 on corrupt settings.json (got ${weeklyCorruptCfg.status})`);
+  const wCorruptCfg = JSON.parse(weeklyCorruptCfg.stdout);
+  assert.equal(wCorruptCfg.safe_to_post, false);
+  assert.equal(wCorruptCfg.plans.find(p => p.plan === 'Claude Ultra').proof, 'floor');
+  assert.ok(wCorruptCfg.scan_errors.some(e => e.errors.some(msg => msg.includes('settings.json'))), 'weekly scan_errors names corrupt settings.json');
+
+  // Case E3 (W1 EACCES): Unreadable ~/.gemini/settings.json still records OSError scan error, floor, exit 3, safe_to_post: false.
+  if (!process.getuid || process.getuid() !== 0) {
+    const lockedGeminiCfg = path.join(homeJsonc, '.gemini/settings.json');
+    fs.chmodSync(lockedGeminiCfg, 0o000);
+    blockedFiles.push(lockedGeminiCfg);
+    const weeklyLockedGemini = invoke(['weekly', '--hosts', 'none', '--no-files'], { ...envJsonc, WORTHIT_HOME: path.join(tmp, 'store-locked-gemini') });
+    assert.equal(weeklyLockedGemini.status, 3, `weekly must exit 3 on unreadable ~/.gemini/settings.json (got ${weeklyLockedGemini.status})`);
+    const wLockedGemini = JSON.parse(weeklyLockedGemini.stdout);
+    assert.equal(wLockedGemini.safe_to_post, false);
+    assert.equal(wLockedGemini.plans.find(p => p.plan === 'Claude Ultra').proof, 'floor');
+    assert.ok(wLockedGemini.scan_errors.some(e => e.errors.some(msg => msg.includes('settings.json'))), 'scan_errors names unreadable settings.json');
+    fs.chmodSync(lockedGeminiCfg, 0o644);
+    blockedFiles.pop();
+  }
+
   console.log('scan-errors-surface: PASS');
 } finally {
   for (const d of blockedDirs) try { fs.chmodSync(d, 0o700); } catch {}

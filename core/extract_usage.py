@@ -55,9 +55,84 @@ def is_dir_checked(p, label):
             errors.append('%s %s: %s' % (label, p, e))
         return False
 
+def _strip_jsonc(text):
+    """Strip // line comments, /* */ block comments, and trailing commas while preserving strings."""
+    out = []
+    i, n = 0, len(text)
+    in_str = False
+    while i < n:
+        ch = text[i]
+        if in_str:
+            out.append(ch)
+            if ch == '\\' and i + 1 < n:
+                out.append(text[i + 1])
+                i += 2
+                continue
+            if ch == '"':
+                in_str = False
+            i += 1
+        elif ch == '"':
+            in_str = True
+            out.append(ch)
+            i += 1
+        elif ch == '/' and i + 1 < n and text[i + 1] == '/':
+            i += 2
+            while i < n and text[i] not in '\r\n':
+                i += 1
+            out.append(' ')
+        elif ch == '/' and i + 1 < n and text[i + 1] == '*':
+            end = text.find('*/', i + 2)
+            if end == -1:
+                out.append(text[i:])
+                break
+            nl = text.count('\n', i + 2, end)
+            out.append('\n' * nl if nl else ' ')
+            i = end + 2
+        else:
+            out.append(ch)
+            i += 1
+    s = ''.join(out)
+    res = []
+    i, n = 0, len(s)
+    in_str = False
+    prev = ''
+    while i < n:
+        ch = s[i]
+        if in_str:
+            res.append(ch)
+            if ch == '\\' and i + 1 < n:
+                res.append(s[i + 1])
+                i += 2
+                continue
+            if ch == '"':
+                in_str = False
+                prev = '"'
+            i += 1
+        elif ch == '"':
+            in_str = True
+            res.append(ch)
+            i += 1
+        elif ch == ',':
+            j = i + 1
+            while j < n and s[j] in ' \t\r\n':
+                j += 1
+            if j < n and s[j] in '}]' and prev not in ('', '[', '{', ','):
+                i += 1
+                continue
+            res.append(ch)
+            prev = ','
+            i += 1
+        else:
+            res.append(ch)
+            if ch not in ' \t\r\n':
+                prev = ch
+            i += 1
+    return ''.join(res)
+
 def jload(p):
     try:
-        with open(p) as fh: return json.load(fh)
+        with open(p) as fh:
+            return json.loads(_strip_jsonc(fh.read()))
     except OSError as e:
         if not _is_absent(e):
             errors.append('config %s: %s' % (p, e))
