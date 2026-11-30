@@ -549,9 +549,10 @@ successors. No new project-history SQL table. GitHub gh and self-managed GitLab 
 Gitea unknown/unlinked, host-qualified keys preserved.
 
 Every metadata/commit/parent/compare/tree/chain request and pagination page is audited net and
-named in README. Immutable metadata reused within run. The run budgets 12 requests per PR merged in the rolling seven-day
-window, with a minimum of 1,200 requests. In-window PRs are read newest merge first with their
-predecessors. Other PRs use the remaining budget. The audit gives the limit and requests used.
+named in README. Immutable metadata reused within run. Delivery metadata uses at most 1,200 requests per run.
+PRs merged in the rolling seven-day window are read newest first with their predecessors.
+Other PRs use any remaining requests. When the budget runs out, the remaining PRs report
+`first_pass` as `unknown` with reason `request_budget`. The audit gives the limit and requests used.
 Limits are 30 pages per inventory, 40 predecessor hops per chain and 250 lineage/base nodes. Exhaustion yields unknown. --git no makes none.
 
 

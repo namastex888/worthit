@@ -25,7 +25,7 @@ export async function collectDeliveryEvidence(physical, { run, audit, start, end
   }
   const newestFirst = (a, b) => b.merged_ms - a.merged_ms;
   const ordered = [...inWindow.sort(newestFirst), ...outside.sort(newestFirst)];
-  const limit = maxRequests ?? Math.max(1200, 12 * inWindow.length);
+  const limit = maxRequests ?? 1200;
   let used = 0;
   const records = new Map(), cache = new Map();
   const request = async (id, endpoint) => {

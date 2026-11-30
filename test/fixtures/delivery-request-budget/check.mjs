@@ -12,6 +12,8 @@ const physical = times.map((merged_ms, i) => ({ key: project + '#' + (i + 1), me
 const newestFirst = physical.slice(3).reverse().map(p => p.key);
 
 async function checkBudget(maxRequests) {
+  const limit = maxRequests ?? 1200;
+  const expectedKnown = Math.floor(limit / 8);
   const requests = [], pulls = [], audit = [];
   // Each PR has its own base, head and merge. Even an ordinary one-commit PR needs eight requests.
   const run = async (_cli, args) => {
@@ -43,17 +45,16 @@ async function checkBudget(maxRequests) {
   const records = await collectDeliveryEvidence(physical, { start, end, run, audit: (...entry) => audit.push(entry), maxRequests });
   const { deliveries } = buildDelivery([], { project_prs: physical, delivery_evidence: records, coverage: { prs: true } }, { start, end, machines: true });
   const known = deliveries.filter(d => d.first_pass.state === 'first_try');
-  const unknown = deliveries.filter(d => d.first_pass.reason === 'request_budget');
+  const unknown = deliveries.filter(d => d.first_pass.state === 'unknown' && d.first_pass.reason === 'request_budget');
   console.log(`delivery request budget (${maxRequests ?? 'default'}): ${requests.length} requests, ${known.length}/${windowSize} first_try, ${unknown.length} request_budget`);
   assert.equal(deliveries.length, windowSize);
-  const expectedKnown = maxRequests === undefined ? windowSize : windowSize - 1;
-  assert.equal(known.length, expectedKnown, 'in-window first passes with distinct commits');
-  assert.deepEqual(unknown.map(d => d.root), newestFirst.slice(expectedKnown), 'only the oldest loses its first pass');
-  assert.deepEqual(pulls.slice(0, windowSize), newestFirst, 'the whole window precedes any unrelated history');
-  assert.equal(requests.length, maxRequests ?? physical.length * 8);
+  assert.equal(requests.length, limit, 'the fixture exhausts the budget');
+  assert.deepEqual(pulls, newestFirst.slice(0, Math.ceil(limit / 8)), 'request in-window PRs newest first');
+  assert.deepEqual(new Set(known.map(d => d.root)), new Set(newestFirst.slice(0, expectedKnown)), 'newest PRs get a known first pass');
+  assert.deepEqual(new Set(unknown.map(d => d.root)), new Set(newestFirst.slice(expectedKnown)), 'only the oldest PRs report request_budget');
   assert.equal(audit.filter(([kind]) => kind === 'net').length, requests.length);
   assert.deepEqual(audit.filter(([kind]) => kind === 'note'), [
-    ['note', `delivery metadata: used ${requests.length} of ${maxRequests ?? 12 * windowSize} requests (${windowSize} in-window PRs)`],
+    ['note', `delivery metadata: used ${requests.length} of ${limit} requests (${windowSize} in-window PRs)`],
   ]);
 }
 await checkBudget();
