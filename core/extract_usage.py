@@ -8,7 +8,7 @@ v2 (accounts): every session/bucket carries a salted-hash account tag ('acct-xxx
   codex  : session_meta.creator_account_id (per session) + login of the CODEX_HOME the file lives in (auth.json tokens.account_id)
   agy    : login timeline from 'applyAuthResult: email=' log lines; each step gets the login active at its timestamp
 Set USAGE_ACCT_SALT to the same value on every host so tags match across machines."""
-import sys, os, errno, json, glob, time, socket, hashlib, re
+import sys, os, stat, errno, json, time, socket, hashlib, re
 from collections import defaultdict, Counter
 
 import zlib
@@ -35,47 +35,89 @@ def tag(x):
     if not x or x in ('unknown', 'unattributed'): return x or 'unknown'
     return 'acct-' + hashlib.blake2b((SALT + '|' + str(x).strip().lower()).encode(), digest_size=5).hexdigest()
 
+def _is_absent(e):
+    return e.errno in (errno.ENOENT, errno.ENOTDIR)
+
+def dir_prefix(d, prefix):
+    try:
+        with os.scandir(d) as it:
+            return sorted(e.path for e in it if e.name.startswith(prefix))
+    except OSError as e:
+        if not _is_absent(e):
+            errors.append('listdir %s: %s' % (d, e))
+        return []
+
+def is_dir_checked(p, label):
+    try:
+        return stat.S_ISDIR(os.stat(p).st_mode)
+    except OSError as e:
+        if not _is_absent(e):
+            errors.append('%s %s: %s' % (label, p, e))
+        return False
+
 def jload(p):
     try:
         with open(p) as fh: return json.load(fh)
-    except Exception:
+    except OSError as e:
+        if not _is_absent(e):
+            errors.append('config %s: %s' % (p, e))
+        return None
+    except ValueError:
         return None
 
+_claude_homes_cache = None
 def claude_homes():
     """(config_dir, account_tag, meta) for each Claude Code config dir on this host."""
-    dirs = [os.path.join(H, '.claude')] + sorted(glob.glob(os.path.join(H, '.claude-*'))) + sorted(glob.glob(os.path.join(H, '.config', 'claude*')))
+    global _claude_homes_cache
+    if _claude_homes_cache is not None:
+        return _claude_homes_cache
+    dirs = [os.path.join(H, '.claude')] + dir_prefix(H, '.claude-') + dir_prefix(os.path.join(H, '.config'), 'claude')
     if os.environ.get('CLAUDE_CONFIG_DIR'): dirs.append(os.path.expanduser(os.environ['CLAUDE_CONFIG_DIR']))
-    out, seen_d = [], set()
-    for d in dirs:
-        d = os.path.realpath(d)
-        if d in seen_d or not os.path.isdir(d) or d.endswith('.json'): continue
+    out, seen_raw, seen_d = [], set(), set()
+    default_dir = os.path.realpath(os.path.join(H, '.claude'))
+    for raw_d in dirs:
+        norm_d = os.path.abspath(raw_d)
+        if norm_d in seen_raw or raw_d.endswith('.json'): continue
+        seen_raw.add(norm_d)
+        if not is_dir_checked(raw_d, 'claude home'): continue
+        d = os.path.realpath(raw_d)
+        if d in seen_d or d.endswith('.json'): continue
         seen_d.add(d)
         # default dir keeps its config at ~/.claude.json; a CLAUDE_CONFIG_DIR keeps it inside the dir
-        cfg = jload(os.path.join(d, '.claude.json')) or (jload(os.path.join(H, '.claude.json')) if d == os.path.realpath(os.path.join(H, '.claude')) else None) or {}
+        cfg = jload(os.path.join(d, '.claude.json')) or (jload(os.path.join(H, '.claude.json')) if d == default_dir else None) or {}
+        if not isinstance(cfg, dict): cfg = {}
         oa = cfg.get('oauthAccount') or {}
         meta = {k: oa.get(k) for k in ('planDisplayName', 'seatTier', 'organizationRateLimitTier', 'userRateLimitTier', 'organizationType', 'billingType')}
         meta['account'] = tag(oa.get('accountUuid')) if oa.get('accountUuid') else 'unattributed'
         meta['org'] = tag(oa.get('organizationUuid')) if oa.get('organizationUuid') else None
         meta['config_dir'] = os.path.basename(d)
         out.append((d, meta['account'], meta))
+    _claude_homes_cache = out
     return out
 
+_codex_homes_cache = None
 def codex_homes():
     """(codex_home, login_tag) for ~/.codex, ~/.codex-*, $CODEX_HOME. Reads ONLY tokens.account_id from auth.json."""
-    dirs = [os.path.join(H, '.codex')] + sorted(glob.glob(os.path.join(H, '.codex-*')))
+    global _codex_homes_cache
+    if _codex_homes_cache is not None:
+        return _codex_homes_cache
+    dirs = [os.path.join(H, '.codex')] + dir_prefix(H, '.codex-')
     if os.environ.get('CODEX_HOME'): dirs.append(os.path.expanduser(os.environ['CODEX_HOME']))
-    out, seen_d = [], set()
-    for d in dirs:
-        d = os.path.realpath(d)
-        if d in seen_d or not os.path.isdir(d): continue
+    out, seen_raw, seen_d = [], set(), set()
+    for raw_d in dirs:
+        norm_d = os.path.abspath(raw_d)
+        if norm_d in seen_raw: continue
+        seen_raw.add(norm_d)
+        if not is_dir_checked(raw_d, 'codex home'): continue
+        d = os.path.realpath(raw_d)
+        if d in seen_d: continue
         seen_d.add(d)
         a = jload(os.path.join(d, 'auth.json')) or {}
+        if not isinstance(a, dict): a = {}
         acc = (a.get('tokens') or {}).get('account_id')
         out.append((d, tag(acc) if acc else 'unknown'))
+    _codex_homes_cache = out
     return out
-
-def _is_absent(e):
-    return e.errno in (errno.ENOENT, errno.ENOTDIR)
 
 def recent(paths):
     out = []
@@ -599,12 +641,11 @@ def antigravity():
     import bisect
     model = ''
     for sp in ('.gemini/antigravity-cli/settings.json', '.gemini/antigravity/settings.json', '.gemini/settings.json'):
-        try:
-            mv = json.load(open(os.path.join(H, sp))).get('model')
+        cfg = jload(os.path.join(H, sp))
+        if isinstance(cfg, dict):
+            mv = cfg.get('model')
             if isinstance(mv, dict): mv = mv.get('name')
             if mv: model = str(mv); break
-        except Exception:
-            pass
     stats_models = defaultdict(int)
     enum_names, conv_models = {}, defaultdict(list)
     logins, model_tl, step_keys = [], [], defaultdict(int)
@@ -645,7 +686,7 @@ def antigravity():
         enum_name = {en: c.most_common(1)[0][0] for en, c in co.items() if c}
         enum_names.update(enum_name)
         for conv in dir_entries(os.path.join(base, 'brain')):
-            if not os.path.isdir(conv): continue
+            if not is_dir_checked(conv, 'agy brain'): continue
             lg = os.path.join(conv, '.system_generated', 'logs')
             f = os.path.join(lg, 'transcript_full.jsonl')
             try:

@@ -29,7 +29,8 @@ export function weeklyBaseline(db, data) {
   const previous = JSON.parse(row.json);
   return { generated_at: previous.generated_at, week_to: previous.week.to,
     source_roots: previous.source_roots,
-    plans: previous.plans.map(({ plan, usd_per_full_week, proof, not_compared }) => ({ plan, usd_per_full_week, not_compared: not_compared || [],
+    plans: previous.plans.map(({ plan, usd_per_full_week, proof, not_compared, has_unpriced }) => ({ plan, usd_per_full_week, not_compared: not_compared || [],
+      ...(has_unpriced || proof === 'estimate' ? { has_unpriced: true } : {}),
       proof: retirementBlocks(data.machines_retired || [], Date.parse(previous.generated_at)).length ? 'floor' : proof })) };
 }
 
@@ -43,11 +44,11 @@ export function prepareWeekly(data, comparedWith) {
   const rootsPresent = roots.length > 0 || !!comparedWith?.source_roots?.length;
   const currentUnpricedPlans = [];
   for (const plan of data.plans) {
-    const hadUnpriced = plan.proof === 'estimate' || (plan.not_compared || []).includes('unpriced_model');
+    const hadUnpriced = plan.proof === 'estimate' || Boolean(plan.has_unpriced);
     if (hadUnpriced) currentUnpricedPlans.push(plan);
     if (roots.length) plan.proof = 'floor';
     const previous = comparedWith?.plans.find(p => p.plan === plan.plan);
-    const prevUnpriced = previous?.proof === 'estimate' || (previous?.not_compared || []).includes('unpriced_model');
+    const prevUnpriced = previous?.proof === 'estimate' || Boolean(previous?.has_unpriced);
     plan.not_compared = [...new Set([...(rootsPresent ? ['roots_changed'] : []),
       ...(plan.proof !== 'measured' || (previous && previous.proof !== 'measured') ? ['floor'] : []),
       ...(hadUnpriced || prevUnpriced ? ['unpriced_model'] : []),
@@ -55,6 +56,8 @@ export function prepareWeekly(data, comparedWith) {
     const pct = !rootsPresent && plan.proof === 'measured' && previous?.proof === 'measured' && previous.usd_per_full_week > 0
       ? 100 * (plan.usd_per_full_week - previous.usd_per_full_week) / previous.usd_per_full_week : null;
     plan.change_vs_last_week_pct = pct == null ? null : roundPercent(pct);
+    if (hadUnpriced) plan.has_unpriced = true;
+    else delete plan.has_unpriced;
     if (plan.change_vs_last_week_pct != null && Math.abs(plan.change_vs_last_week_pct) > 5) moved.push({ plan: plan.plan, from: previous.usd_per_full_week,
       to: plan.usd_per_full_week, pct: plan.change_vs_last_week_pct });
   }
@@ -81,8 +84,8 @@ export function prepareWeekly(data, comparedWith) {
   }
   return { week: data.week, generated_at: data.generated_at, text: '', image: null,
     source_roots: roots,
-    plans: data.plans.map(({ plan, usd_per_full_week, times_plan_price, proof, change_vs_last_week_pct, not_compared, retirement_note }) =>
-      ({ plan, usd_per_full_week, times_plan_price, proof, change_vs_last_week_pct, not_compared, ...(retirement_note ? { retirement_note } : {}) })),
+    plans: data.plans.map(({ plan, usd_per_full_week, times_plan_price, proof, change_vs_last_week_pct, not_compared, retirement_note, has_unpriced }) =>
+      ({ plan, usd_per_full_week, times_plan_price, proof, change_vs_last_week_pct, not_compared, ...(has_unpriced ? { has_unpriced: true } : {}), ...(retirement_note ? { retirement_note } : {}) })),
     machines_read: data.machines, machines_missing: data.machines_missing, machines_left_out: data.machines_left_out,
     machines_retired: data.machines_retired || [], machines_retained: data.machines_retained, scan_errors: scanErrors,
     unpriced_models_output_tokens: unpricedModels, compared_with: comparedWith,

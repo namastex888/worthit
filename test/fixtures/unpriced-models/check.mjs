@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { isolatedEnvironment } from '../../support/environment.mjs';
+import { openWeekly, prepareWeekly, saveWeekly, weeklyBaseline } from '../../../src/weekly.mjs';
 
 const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -90,6 +91,52 @@ try {
   assert.doesNotMatch(W.text, /\(at least\)/, 'weekly allowance text must not mislabel estimate as at least');
   assert.ok(W.reasons.some(r => /unpriced models.*claude-haiku-6-tiny/i.test(r)), 'weekly reasons discloses unpriced fallback rates');
   assert.deepEqual(W.unpriced_models_output_tokens, D.unpriced_models_output_tokens, 'weekly JSON includes unpriced_models_output_tokens');
+
+  // 3-week regression: unpriced_model in Week 1 must NOT stick onto Week 3 when Week 2 and Week 3 are both clean measured weeks.
+  const stickyHome = path.join(tmp, 'store-sticky-3w');
+  const wdb = openWeekly(stickyHome);
+  try {
+    const mkWeek = (generatedAt, from, to, usd, proof, extraPlan = {}, unpricedMap = {}) => ({
+      generated_at: generatedAt,
+      week: { from, to },
+      machines: 1,
+      machines_missing: [],
+      machines_left_out: [],
+      machines_retained: [],
+      machines_retired: [],
+      scan_errors: [],
+      unpriced_models_output_tokens: unpricedMap,
+      plans: [{ plan: 'Claude Ultra', usd_per_full_week: usd, times_plan_price: Math.round(usd / 46), proof, ...extraPlan }],
+    });
+
+    // Week 1: estimate (unpriced model) -> unpriced_model in not_compared, safe_to_post: false.
+    const d1 = mkWeek('2026-11-01T12:00:00.000Z', '2026-10-25', '2026-11-01', 500, 'estimate', { has_unpriced: true }, { 'claude-haiku-6-tiny': 1000 });
+    const w1 = prepareWeekly(d1, weeklyBaseline(wdb, d1));
+    assert.equal(w1.safe_to_post, false, 'Week 1 (estimate) must not be safe_to_post');
+    assert.equal(w1.plans[0].proof, 'estimate');
+    assert.ok(w1.plans[0].not_compared.includes('unpriced_model'), 'Week 1 includes unpriced_model');
+    saveWeekly(wdb, w1);
+
+    // Week 2: clean measured, compared against estimate Week 1 -> comparison skipped (unpriced_model in not_compared), safe_to_post: true, proof stays measured.
+    const d2 = mkWeek('2026-11-08T12:00:00.000Z', '2026-11-01', '2026-11-08', 600, 'measured');
+    const w2 = prepareWeekly(d2, weeklyBaseline(wdb, d2));
+    assert.equal(w2.safe_to_post, true, 'Week 2 (clean measured vs estimate Week 1) must be safe_to_post');
+    assert.equal(w2.plans[0].proof, 'measured', 'Week 2 own proof stays measured');
+    assert.equal(w2.plans[0].change_vs_last_week_pct, null, 'Week 2 comparison skipped against estimate Week 1');
+    assert.ok(w2.plans[0].not_compared.includes('unpriced_model'), 'Week 2 records unpriced_model because baseline Week 1 was estimate');
+    assert.ok(w2.plans[0].not_compared.includes('floor'), 'Week 2 records floor because baseline Week 1 was non-measured');
+    saveWeekly(wdb, w2);
+
+    // Week 3: clean measured, compared against clean measured Week 2 -> NO sticky unpriced_model, normal WoW delta computed, safe_to_post: true.
+    const d3 = mkWeek('2026-11-15T12:00:00.000Z', '2026-11-08', '2026-11-15', 660, 'measured');
+    const w3 = prepareWeekly(d3, weeklyBaseline(wdb, d3));
+    assert.equal(w3.safe_to_post, true, 'Week 3 (clean measured vs clean Week 2) must be safe_to_post');
+    assert.equal(w3.plans[0].proof, 'measured');
+    assert.equal(w3.plans[0].change_vs_last_week_pct, 10, 'Week 3 computes normal +10% WoW delta vs Week 2');
+    assert.deepEqual(w3.plans[0].not_compared, [], `Week 3 must NOT carry sticky unpriced_model (got ${JSON.stringify(w3.plans[0].not_compared)})`);
+  } finally {
+    wdb.close();
+  }
 
   console.log('unpriced-models: PASS');
 } finally {

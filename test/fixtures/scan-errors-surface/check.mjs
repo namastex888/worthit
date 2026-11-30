@@ -105,6 +105,73 @@ try {
     fs.chmodSync(lockedSub, 0o700);
     fs.rmSync(lockedSub, { recursive: true, force: true });
     blockedDirs.pop();
+
+    // Case A3: Unreadable config homes (~/.config chmod 000, locked parent of $CLAUDE_CONFIG_DIR, unreadable .claude.json)
+    // must record scan errors, drop measured -> floor, exit 3, and set safe_to_post: false.
+    const cfgDir = path.join(home, '.config');
+    writeJsonl(path.join(cfgDir, 'claude-work/projects/p2/s2.jsonl'), [
+      { timestamp: '2026-11-13T11:30:00Z', sessionId: 's-cfg', requestId: 'r-cfg', message: { id: 'm-cfg', model: 'claude-sonnet-5-5', usage: { input_tokens: 0, output_tokens: 800000 } } },
+    ]);
+    fs.chmodSync(cfgDir, 0o000);
+    blockedDirs.push(cfgDir);
+
+    const runCfgErr = invoke(['--json', '--no-files', '--git', 'no', '--ai', 'no', '--hosts', 'none'], { WORTHIT_HOME: path.join(tmp, 'store-cfg-err') });
+    assert.equal(runCfgErr.status, 0, runCfgErr.stderr);
+    const dataCfgErr = JSON.parse(runCfgErr.stdout);
+    assert.equal(dataCfgErr.plans.find(p => p.key === 'claude').proof, 'floor', 'chmod 000 ~/.config must drop proof from measured to floor');
+    assert.ok(dataCfgErr.scan_errors.some(e => e.errors.some(msg => msg.includes('.config'))), 'scan_errors records unreadable ~/.config');
+
+    const weeklyCfgErr = invoke(['weekly', '--hosts', 'none', '--no-files'], { WORTHIT_HOME: path.join(tmp, 'store-cfg-err') });
+    assert.equal(weeklyCfgErr.status, 3, `weekly must exit 3 on chmod 000 ~/.config (got ${weeklyCfgErr.status})`);
+    const wCfgErr = JSON.parse(weeklyCfgErr.stdout);
+    assert.equal(wCfgErr.safe_to_post, false, 'chmod 000 ~/.config must set safe_to_post: false');
+    assert.equal(wCfgErr.plans.find(p => p.plan === 'Claude Ultra').proof, 'floor');
+    assert.ok(wCfgErr.scan_errors.some(e => e.errors.some(msg => msg.includes('.config'))), 'weekly scan_errors names unreadable ~/.config');
+
+    fs.chmodSync(cfgDir, 0o700);
+    fs.rmSync(cfgDir, { recursive: true, force: true });
+    blockedDirs.pop();
+
+    // Case A4: Locked parent directory of $CLAUDE_CONFIG_DIR and $CODEX_HOME must not be silently skipped by isdir().
+    const lockedParent = path.join(tmp, 'locked-config-parent');
+    fs.mkdirSync(path.join(lockedParent, 'claude-alt/projects/p3'), { recursive: true });
+    fs.mkdirSync(path.join(lockedParent, 'codex-alt/sessions'), { recursive: true });
+    fs.chmodSync(lockedParent, 0o000);
+    blockedDirs.push(lockedParent);
+
+    const envAltErr = {
+      WORTHIT_HOME: path.join(tmp, 'store-alt-err'),
+      CLAUDE_CONFIG_DIR: path.join(lockedParent, 'claude-alt'),
+      CODEX_HOME: path.join(lockedParent, 'codex-alt'),
+    };
+    const weeklyAltErr = invoke(['weekly', '--hosts', 'none', '--no-files'], envAltErr);
+    assert.equal(weeklyAltErr.status, 3, `weekly must exit 3 on inaccessible CLAUDE_CONFIG_DIR/CODEX_HOME (got ${weeklyAltErr.status})`);
+    const wAltErr = JSON.parse(weeklyAltErr.stdout);
+    assert.equal(wAltErr.safe_to_post, false, 'inaccessible CLAUDE_CONFIG_DIR/CODEX_HOME must set safe_to_post: false');
+    assert.equal(wAltErr.plans.find(p => p.plan === 'Claude Ultra').proof, 'floor');
+    assert.ok(wAltErr.scan_errors.some(e => e.errors.some(msg => msg.includes('claude-alt'))), 'scan_errors names inaccessible CLAUDE_CONFIG_DIR');
+    assert.ok(wAltErr.scan_errors.some(e => e.errors.some(msg => msg.includes('codex-alt'))), 'scan_errors names inaccessible CODEX_HOME');
+
+    fs.chmodSync(lockedParent, 0o700);
+    fs.rmSync(lockedParent, { recursive: true, force: true });
+    blockedDirs.pop();
+
+    // Case A5: Unreadable ~/.claude/.claude.json must record a config error rather than silently returning None.
+    const lockedCfgFile = path.join(home, '.claude/.claude.json');
+    fs.writeFileSync(lockedCfgFile, JSON.stringify({ oauthAccount: { accountUuid: 'u1' } }));
+    fs.chmodSync(lockedCfgFile, 0o000);
+    blockedFiles.push(lockedCfgFile);
+
+    const weeklyCfgFileErr = invoke(['weekly', '--hosts', 'none', '--no-files'], { WORTHIT_HOME: path.join(tmp, 'store-cfgfile-err') });
+    assert.equal(weeklyCfgFileErr.status, 3, `weekly must exit 3 on unreadable .claude.json (got ${weeklyCfgFileErr.status})`);
+    const wCfgFileErr = JSON.parse(weeklyCfgFileErr.stdout);
+    assert.equal(wCfgFileErr.safe_to_post, false);
+    assert.equal(wCfgFileErr.plans.find(p => p.plan === 'Claude Ultra').proof, 'floor');
+    assert.ok(wCfgFileErr.scan_errors.some(e => e.errors.some(msg => msg.includes('.claude.json'))), 'scan_errors names unreadable .claude.json');
+
+    fs.chmodSync(lockedCfgFile, 0o644);
+    fs.unlinkSync(lockedCfgFile);
+    blockedFiles.pop();
   }
 
   // Case B: Corrupt meter.db, corrupt Antigravity conversations DB, and unreadable Antigravity log.
