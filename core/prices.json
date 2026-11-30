@@ -87,36 +87,6 @@
    "lc_cache_write": 20,
    "lc_out": 60
   },
-  "gpt-6.2-astra-law": {
-   "in": 8,
-   "cache_read": 0.4,
-   "cache_write": 10,
-   "out": 40,
-   "lc_in": 16,
-   "lc_cache_read": 0.8,
-   "lc_cache_write": 20,
-   "lc_out": 60
-  },
-  "gpt-6.2-astra-healthcare": {
-   "in": 8,
-   "cache_read": 0.4,
-   "cache_write": 10,
-   "out": 40,
-   "lc_in": 16,
-   "lc_cache_read": 0.8,
-   "lc_cache_write": 20,
-   "lc_out": 60
-  },
-  "gpt-6.2-sol-healthcare": {
-   "in": 2,
-   "cache_read": 0.1,
-   "cache_write": 2.5,
-   "out": 10,
-   "lc_in": 4,
-   "lc_cache_read": 0.2,
-   "lc_cache_write": 5,
-   "lc_out": 15
-  },
   "gpt-6.1-sol": {
    "in": 2,
    "cache_read": 0.1,
