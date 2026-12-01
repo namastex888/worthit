@@ -10,9 +10,9 @@
 
 ## Proposal in short
 
-Keep the plan's meter proof and its price coverage separate. Count all usage and price only the part
-with a known rate. Keep incomplete observations in the store and leave them out of comparisons and
-monthly allowance averages. Report reader failures by tool using short error classes and counts.
+Count all usage and price only the part with a known rate. Missing prices make the allowance a floor,
+with a flag to explain why. Keep incomplete observations in the store and leave them out of comparisons
+and monthly allowance averages. Report reader failures by tool using short error classes and counts.
 
 ## Problem and evidence
 
@@ -26,8 +26,8 @@ exceptions into saved output and AI prompts.
 
 `proof` has two values, `measured` and `floor`. Remove `estimate` from every writer, reader, display,
 fixture and contract, including the stale `plan_value.proof` wording on `dev`. Old stores on `dev`
-have no such values to migrate. If a store from an unreleased build contains them, discard those
-monetary observations from history and baseline reads. They have no valid proof or priced subtotal.
+have no such values to migrate. For stores from unreleased builds, ignore observations with that value
+when reading history or baselines and leave their rows in place.
 
 ## 1. What the dollars mean
 
@@ -39,27 +39,34 @@ monetary observations from history and baseline reads. They have no valid proof 
   dollars, even when it has only input or cache usage.
 
 `plans[].has_unpriced` is true when any bucket used for that allowance has no supported rate, including
-a bucket with zero output. Use false for a new observation with complete pricing. Set `proof` from the
-meter and machine coverage as usual. A complete meter can still be `measured` while its displayed
-dollars and price multiple are a lower bound. Say “at least” and disclose the missing prices beside
-those figures in the dashboard, Markdown, allowance text and cards. Keep a plan with a valid meter
-and only unpriced usage visible and say “no priced usage” for its zero subtotal. Withhold costs per
-delivery and dollar comparisons when either required usage window has missing prices. Token and Git
-counts keep their own coverage rules.
+a bucket with zero output. Use false for a new observation with complete pricing. Whenever
+`has_unpriced` is true, set `proof` to `floor`. Otherwise apply the meter and coverage rules. Say
+“at least” and disclose the missing prices beside the dollars and price multiple in the dashboard,
+Markdown, allowance text and cards. Keep a plan with a valid meter and only unpriced usage visible
+and say “no priced usage” for its zero subtotal. Withhold costs per delivery and dollar comparisons
+when either required usage window has missing prices. Token and Git counts keep their own coverage
+rules.
 
-The plain run uses its dated `plan_value` baseline. `weekly` uses the latest eligible earlier checkpoint
+Use the same proof for week 0 in `plans[].weeks[]` as for the plan itself. Earlier ledger weeks whose
+dollars omit unpriced usage carry `proof: floor`. Other ledger weeks keep their existing floor or
+absent proof. `plans[].history` keeps its numeric entries. When displaying them, take proof from the
+matching `weeks[]` entry, or the plan's proof for the current point. Show known floors as “at least”
+and leave older points without proof unlabeled. Use neither series to compute changes.
+
+The plain run uses its dated `plan_value` baseline. `weekly` selects the earlier checkpoint by date
 under RFC 0003 and copies its `has_unpriced` into `compared_with.plans[]` when known. Both require the
-same plan, measured proof, known complete pricing at both ends and a positive baseline. Add
-`unpriced_model` when either endpoint has unpriced usage and `floor` only when either endpoint has
-actual floor proof. Both reasons can apply. Keep the other reason codes and sort uniquely. An absent
-baseline gets `no_baseline`. An existing observation with unknown price coverage is `invalid_baseline`.
+same plan, measured proof, known complete pricing at both ends and a positive baseline. Add `floor`
+when either endpoint has floor proof and also add `unpriced_model` when either has unpriced usage.
+Keep the other reason codes and sort uniquely. An absent baseline gets `no_baseline`. An existing
+observation with unknown price coverage is `invalid_baseline`.
 Do not search past an ineligible baseline. The percentage stays `null` and the plan stays out of
 `moved`. A clean current week can still be safe when only its baseline had missing prices.
 
 `weekly.safe_to_post` is false when a current allowance plan has `has_unpriced: true` or the scan has
 errors. Existing rules for roots, missing or left-out machines and retained units overlapping this
-week still apply. A floor alone can be safe. Give each blocker in `reasons`. Exit 3 still prints and
-saves the checkpoint. `--allow-partial` changes that exit to 0 and keeps the same JSON and labels.
+week still apply. A floor can be safe when none of these blockers applies. Give each blocker in
+`reasons`. Exit 3 still prints and saves the checkpoint. `--allow-partial` changes that exit to 0 and
+keeps the same JSON and labels.
 
 ### What to keep in `plan_value`
 
@@ -67,21 +74,23 @@ saves the checkpoint. `--allow-partial` changes that exit to 0 and keeps the sam
   from a missed run. A same-day rerun would also have to invalidate the earlier row.
 - **Keep the row with a column (recommended).** Add nullable integer `has_unpriced` in place on the
   first write. Save 1 or 0 on each new observation, including same-day replacements. Old rows keep
-  `NULL` for unknown pricing coverage. They stay readable and cannot certify a price comparison.
+  `NULL` for unknown pricing coverage. Treat a missing column the same way on reads before the first
+  write. Unknown pricing makes an existing row ineligible as a comparison baseline.
 
 `months[].weekly_limit_usd` averages only rows with `proof = 'measured'` and `has_unpriced = 0`.
 `weekly_limit_readings` counts those same rows. With none, return `null` and `0`. The Markdown cell
-uses this result directly and stays blank for `null`. It needs no `weekly_limit_proof` test. Older
-weekly checkpoints are read as written, including their pricing coverage being unknown when the flag
-is absent. New checkpoint JSON records the diagnostics and the pricing flag without a table migration.
+uses this result directly and stays blank for `null`. Remove the `weekly_limit_proof` check in #158
+because the field is never set. Read older weekly checkpoints as written, with unknown pricing
+coverage when the flag is absent. New checkpoint JSON records the diagnostics and the pricing flag
+without a table migration.
 
 ## 2. A machine can answer with errors
 
 `scan_errors` is an array of `{machine, error_count, errors}` in the plain and weekly results. `machine`
 uses the existing alias or `this machine`. `errors` groups failures as `{provider, class, count}`.
-Use the affected tool key (`claude`, `codex`, `antigravity`, `omp` or `dsh`), `meter` for a shared
-usage store, or `null` when scope is unknown. Use fixed classes such as `permission_denied`,
-`invalid_config`, `corrupt_archive`, `database_locked`, `missing_table` and `read_failed`.
+Set `provider` to the affected `tools[].key` value (`claude`, `codex`, `antigravity`, `omp` or `dsh`),
+`meter` for a shared usage store, or `null` when scope is unknown. Use fixed classes such as
+`permission_denied`, `invalid_config`, `corrupt_archive`, `database_locked`, `missing_table` and `read_failed`.
 `error_count` is the full number of failures on the machine, even when diagnostic detail is capped.
 Count each failed source operation once after retries.
 An answering machine stays out of `machines_missing` unless it independently meets the missing rule.
@@ -115,6 +124,9 @@ with a complete source read are warnings only.
 | Surface | New writes and existing stores |
 |---|---|
 | `day_model.provider` | Migrate `antigravity` to `google` in place on the first updating scan. For a matching UTC day and model, keep each metric's maximum and remove the duplicate in one transaction. The migration is safe to retry. `days --tool` accepts either spelling, reads legacy rows before migration and resolves overlapping keys with the same maximum rule. `model_mix.series[].tool` uses `google`. Raw `tools[].key` still uses `antigravity`. |
+| `day_provider.api_usd`, `day_model.api_usd` | Days stored before the upgrade retain fallback-priced amounts because rescans keep `MAX` of the saved and recomputed amounts. Days first stored after the upgrade omit unpriced usage. Those ledger dollars are “at least” when unpriced usage exists. `worthit days`, the `month` view and `months[].api_usd_used` draw from these ledgers and can include both pricing bases. Use the wording in §5 to disclose the basis of these amounts. |
+| `plan_value` | On the first write, use the same `PRAGMA table_info(plan_value)` guard as `source_roots` to add `has_unpriced` only when absent. A missing column or a `NULL` value reads as unknown. The first run after the upgrade has no usable comparison baseline. An existing legacy baseline gets `invalid_baseline`. Past months show no weekly limit (`weekly_limit_usd: null`, `weekly_limit_readings: 0`, blank in Markdown). |
+| `weekly` | Store `has_unpriced` in new checkpoint JSON. Older checkpoints without the flag have unknown price coverage. The first `weekly` after the upgrade reports no changes, with `invalid_baseline` for plans with a legacy baseline. Keep the saved checkpoints as written. |
 | `run-keep/*.json` | Add full integer `error_count` and optional `stats.cache_error` with a sanitized cache error class. `errors` carries bounded classified detail. Cache failures stay out of `error_count`. Read old files without rewriting them. Use the length of legacy error detail when no total was saved, separate known cache errors and reduce other legacy error strings to safe classes with unknown scope if needed. Only a valid fresh scan can replace a usable saved file. |
 | `weeks/<date>/report.json` | New reports hold `unpriced_by_provider` for the scanned window and `activity[].unpriced_output` per UTC hour and tool. Meter summaries and pools carry `has_unpriced` and `unpriced_output_tokens`. `hosts.*` and its `scan_stats` mirror hold sanitized `errors`, `error_count`, `agy_files` (Antigravity files read) and optional `cache_error`. `model_days[].provider` uses `google` for Antigravity. There is no `hosts[<file>].error` entry for a corrupt run file. Read older report fields as optional, use the legacy provider alias on read, and leave old reports as written. Missing historical pricing detail is unknown. |
 | `meta` | Use `gh_kind_from_ms:<user>` and `gh_kind_fetched_ms:<user>` for every GitHub author, including the first. Keep existing scoped keys. Ignore old unscoped values and backfill missing scoped history through the existing bounded search. This can use more searches on upgrade. Retry unanswered slices and remove the unscoped keys and any `gh_kind_owner` marker once all discovered authors have answered and scoped progress is saved. Keep existing PR rows. No table migration or copy of an unscoped watermark to an author. |
@@ -141,33 +153,37 @@ with exit 1 and no success JSON. Replace `last.json` atomically.
 Use the wording below in `skills/worthit/SKILL.md` and `worthit schema` in #158. Cover run JSON,
 `get` from `last.json`, weekly JSON and its checkpoint table, and the named store fields. Update the
 README's coverage, store and CLI descriptions in the same delivery.
+In `skills/worthit/SKILL.md`, update step 2 of “Answering well” to say “For a floor, say ‘at least’.”
 
 | Field or command | Wording |
 |---|---|
-| `plans[].proof`, `compared_with.plans[].proof`, `plan_value.proof` | `measured` means the plan's own meter and complete machine and source evidence. `floor` means at least. Read `has_unpriced` before using the dollars. |
-| `plans[].has_unpriced`, `compared_with.plans[].has_unpriced` | True when usage in that observation has no supported price. The dollars and multiple cover priced usage only and are a lower bound. False means pricing was complete. An absent flag in older data means unknown. |
+| `plans[].proof`, `compared_with.plans[].proof`, `plan_value.proof` | `measured` requires the plan's own meter and complete machine, source and pricing evidence. `floor` means at least and applies whenever `has_unpriced` is true. Legacy monetary observations with unknown pricing coverage cannot serve as baselines. |
+| `plans[].has_unpriced`, `compared_with.plans[].has_unpriced` | True when usage in that observation has no supported price. `proof` is `floor` and the dollars and multiple include priced usage only. False means pricing was complete. An absent flag in older data means unknown. |
+| `plans[].weeks[]`, `plans[].history` | Week 0 carries the plan's proof. Earlier ledger points whose dollars omit unpriced usage are floors. The numeric `history` series carries no proof by itself. For display, use the matching week or current plan proof and mark known floors “at least”. Use `change_vs_last_week_pct` for changes. |
 | `plan_value.has_unpriced` | 1 with unpriced usage, 0 with complete pricing, `NULL` for legacy unknown pricing coverage. |
 | `plans[].not_compared` | Sorted unique reasons. `floor` means either endpoint has floor proof. `unpriced_model` means either endpoint has unpriced usage. Both withhold the change. `invalid_baseline` includes unknown baseline pricing. |
-| `scan_errors` | One `{machine, error_count, errors}` per answering machine with reader failures. Detail groups `{provider, class, count}` without paths. The full count may exceed the detail. Affected plans are floors and the weekly checkpoint is unsafe. Empty array when none. |
+| `scan_errors` | One `{machine, error_count, errors}` per answering machine with reader failures. Detail groups `{provider, class, count}` without paths. `provider` is the `tools[].key` value, `meter` or `null`. The full count may exceed the detail. Affected plans are floors and the weekly checkpoint is unsafe. Empty array when none. |
 | `warnings` | Plain-run string array explaining scan errors, cache failures and unpriced usage. Empty when none. Use structured fields for decisions. |
-| `unpriced_models_output_tokens` | Map from model ID to unpriced output tokens in the last seven days, including long-context output. Use `unknown` for absent IDs or values that cannot safely be shown as model IDs. Keep zero entries when usage was unpriced. Empty object when none. |
+| `unpriced_models_output_tokens` | In run and weekly JSON, map from model ID to unpriced output tokens in the last seven days, including long-context output. Use `unknown` for absent IDs or values that cannot safely be shown as model IDs. Keep zero entries when usage was unpriced. Empty object when none. |
 | `tools[].unpriced_output_tokens` | Output tokens from this tool in the last seven days with no supported price. Included in output totals and excluded from priced dollars. Zero alone does not establish complete pricing. |
 | `weekly.safe_to_post`, `weekly.reasons` | False on a scan error or unpriced usage in a current allowance plan, as well as the existing machine, retained-unit and root blockers. `reasons` explains each blocker. `--allow-partial` changes the exit code only. |
 | `months[].weekly_limit_usd`, `months[].weekly_limit_readings` | Average and count of measured observations with known complete pricing. `null` and `0` when none qualify. |
+| `day_provider.api_usd`, `day_model.api_usd`, `worthit days`, `month`, `months[].api_usd_used` | API dollars for usage with a known price on days first stored after the upgrade. Say “at least” when those dollars leave out unpriced usage. Older saved days may contain fallback-priced dollars, which rescans retain. Totals spanning both bases are historical ledger totals with mixed pricing. |
 | `day_model.provider`, `model_days[].provider`, `model_mix.series[].tool`, `days --tool` | Use `google` for Antigravity in model history. `--tool antigravity` remains an alias for `--tool google`. The UTC day basis stays the same. |
 | `run-keep`: `errors`, `error_count`, `stats.cache_error` | Classified reader failures, their full count, and an optional cache error class. Cache failures are excluded from the reader count. For old files use the saved detail when the total is absent. |
 | `report.json`: `unpriced_models_output_tokens`, `unpriced_by_provider`, `activity[].unpriced_output` | Unpriced output tokens by model and tool over the scanned window, and by tool and UTC hour in `activity`. Public run and weekly counters cover the rolling week. Missing historical fields mean unknown. |
+| `report.json`: `project_activity[].cost_complete` | True for a priced usage bucket. For meter rows, true when cost is reported or can be calculated from a fitted rate. |
 | `report.json`: `hosts.*.error_count`, `hosts.*.agy_files`, `hosts.*.cache_error` | Full reader error count, Antigravity files read, and optional cache error class for each host. `scan_stats` mirrors `hosts`. |
 | `meta.gh_kind_from_ms:<user>`, `meta.gh_kind_fetched_ms:<user>` | Per-author GitHub history boundary and last fetch time in Unix milliseconds. Legacy unscoped keys are ignored during backfill and removed once all authors answer. |
 | `--ai`, `--git`, scan failure | Invalid or missing flag values and a requested AI CLI absent from `PATH` exit 2. A failed AI writer uses built-in output. Invalid scan files fail analysis, and store write failures exit 1. |
 
 Add this line to the AI report and custom share prompts:
 
-> When `has_unpriced` is true, say “at least” and “some models have no listed price”, and give no week-over-week change for that plan.
+> When `proof` is `floor`, describe the value as “at least” and omit the week-over-week change. If `has_unpriced` is true, explain that some model prices are missing.
 
 ## Open questions for the owner
 
 1. How should we price an unlisted model? Leave its usage out of dollars and keep the token counts.
-2. Where should we keep an unpriced allowance reading? Keep the row and add `plan_value.has_unpriced`.
+2. Where should we keep an unpriced allowance reading? Keep the row and add `plan_value.has_unpriced`. After the upgrade, the regular report and `weekly` each skip comparisons on their first run, and past months have blank weekly limits.
 3. Which plans should a bad read affect? Lower only the plans that depend on that source, and lower all when the scope is unknown.
 4. When is a missing table or database lock a scan error? Allow known optional absences and report required tables or reads that are still blocked.
