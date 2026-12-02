@@ -175,7 +175,7 @@ Recommend A because it keeps pricing coverage with the dollars, so upgraded repo
 totals and older writers cannot introduce inflated totals that appear complete.
 
 In the delivery, name the destination columns in every store `INSERT`, including `meta` and `pr_kind`.
-Record the schema version in `meta` when the migration succeeds. A build that finds a higher store
+Record `store_schema_version` in `meta` when the migration succeeds. A build that finds a higher store
 version reports it on stderr and in the plain run JSON's `warnings` array, then continues without
 lowering the stored version. `worthit weekly` prints the notice on stderr only because weekly JSON
 has no `warnings`. Already released builds lack this check.
@@ -233,6 +233,6 @@ Add this line to the AI report and custom share prompts:
 ## Open questions for the owner
 
 1. How should we price an unlisted model? Leave its usage out of dollars and keep the token counts.
-2. Where should we record missing prices? Keep the allowance readings and daily totals, and mark which ones have missing prices. Once the store is upgraded, older builds stop saving daily totals and allowance readings, and stop showing monthly history, until they are updated. The next newer run fills in days still in its scan window. Missed allowance readings are lost. The regular report skips weekly changes for the first seven days after upgrading. The first `weekly` also skips comparisons, and past months show blank weekly limits.
+2. Where should we record missing prices? Keep the allowance readings and daily totals, and mark which ones have missing prices. Once the store is upgraded, older builds stop saving daily totals and allowance readings, and stop showing monthly history and model mix, until they are updated. The next newer run fills in days still in its scan window. Missed allowance readings are lost. The regular report skips weekly changes for the first seven days after upgrading. The first `weekly` also skips comparisons, and past months show blank weekly limits.
 3. Which plans should a bad read affect? Lower only the plans that depend on that source, and lower all when the scope is unknown.
 4. When is a missing table or database lock a scan error? Allow known optional absences and report required tables or reads that are still blocked.
