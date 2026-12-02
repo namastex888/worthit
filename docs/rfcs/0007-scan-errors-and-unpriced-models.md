@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Queued |
+| Status | Accepted |
 | Created | 2026-12-01 |
 | Issue | #171 |
 | Depends on | RFC 0002 machine proof and RFC 0003 weekly checkpoints. RFC 0006 root guards still apply. |
@@ -33,7 +33,7 @@ when reading history or baselines and leave their rows in place.
 
 - **Fallback rate.** A nearby model keeps the dollar column filled, but its price may be higher or
   lower. The result cannot support either proof claim.
-- **Leave unpriced usage out of dollars (recommended).** Keep its requests and tokens, including
+- **Leave unpriced usage out of dollars (chosen).** Keep its requests and tokens, including
   input, cache and long-context usage. Use only known rates in API-list dollars. Existing meter-tool
   reported or fitted costs keep their own basis and wording. An unpriced row contributes no priced
   dollars, even when it has only input or cache usage.
@@ -73,7 +73,7 @@ keeps the same JSON and labels.
 
 - **Skip the row.** No column migration, but a week with unpriced usage becomes indistinguishable
   from a missed run. A same-day rerun would also have to invalidate the earlier row.
-- **Keep the row with a column (recommended).** Add nullable integer `has_unpriced` in place on the
+- **Keep the row with a column (chosen).** Add nullable integer `has_unpriced` in place on the
   first write. Save 1 or 0 on each new observation, including same-day replacements. Old rows keep
   `NULL` for unknown pricing coverage. Treat a missing column the same way on reads before the first
   write. Unknown pricing makes an existing row ineligible as a comparison baseline.
@@ -104,7 +104,7 @@ components. Omit paths and machine aliases in diagnostic summaries sent to AI or
 share text. Apply the same rule when reading older diagnostics, before they can reach `last.json`,
 a report cache or a prompt.
 
-**Which plans are floors?** The simple option is every plan, as in #158. Recommend lowering only plans
+**Which plans are floors?** In #158, every plan is lowered. The owner chose to lower only plans
 that use the failed source for usage, attribution or meter proof. A Claude log or meter-readings file
 failure affects Claude. An Antigravity conversation failure affects Google, including when the model
 comes from another vendor. A store shared by tools affects each of its dependent readers. An unscoped
@@ -160,18 +160,18 @@ insert failure applies to every released build when the changes ship together.
 | `weeks/<date>/report.json` | Read known fields and ignore the new pricing and diagnostic detail. Model rows carry `google` as stored. | A same-date report can replace the newer report with the old fields and `antigravity` model rows. |
 | `weekly` checkpoint JSON | Read the saved proof and ignore the pricing flag and scan diagnostics. | Can still save a checkpoint with the old fields and safety rules. |
 
-- **A. Add columns to `day_provider` and `day_model`.** Every released build stops saving day rows
+- **A (chosen). Add columns to `day_provider` and `day_model`.** Every released build stops saving day rows
   on the upgraded store until it is updated. Their regular report also shows no monthly history or
   model mix. Older builds report the failure only in the audit note.
   The next newer run rebuilds missing days still in `days_scanned` (21 days by default). `plan_value`
   records only the run day's observation, so missed plan readings are lost. Publish the npm release
   in the same delivery step.
-- **B. Keep the flag in a side table** such as `day_pricing(day, provider, has_unpriced)`. The day
+- **Alternative B. Keep the flag in a side table** such as `day_pricing(day, provider, has_unpriced)`. The day
   tables keep accepting older writes. v0.50.0 still has the separate `plan_value` failure. The other
   older builds can save fallback-priced dollars without updating the flag. `MAX` can retain those
   dollars under a missing or stale flag, including a flag that says pricing was complete.
 
-Recommend A because it keeps pricing coverage with the dollars, so upgraded reports can label short
+The owner chose Option A because it keeps pricing coverage with the dollars, so upgraded reports can label short
 totals and older writers cannot introduce inflated totals that appear complete.
 
 In the delivery, name the destination columns in every store `INSERT`, including `meta` and `pr_kind`.
@@ -230,9 +230,15 @@ Add this line to the AI report and custom share prompts:
 
 > When `proof` is `floor`, describe the value as “at least” and omit the week-over-week change. If `has_unpriced` is true, explain that some model prices are missing.
 
-## Open questions for the owner
+## Questions (owner answers recorded)
+
+The owner's `yes` accepted every recommended answer below. The RFC is Accepted; none of its deliveries has shipped.
 
 1. How should we price an unlisted model? Leave its usage out of dollars and keep the token counts.
+   **Answer: Exclude unpriced usage from dollars and keep the tokens.**
 2. Where should we record missing prices? Keep the allowance readings and daily totals, and mark which ones have missing prices. Once the store is upgraded, older builds stop saving daily totals and allowance readings, and stop showing monthly history and model mix, until they are updated. The next newer run fills in days still in its scan window. Missed allowance readings are lost. The regular report skips weekly changes for the first seven days after upgrading. The first `weekly` also skips comparisons, and past months show blank weekly limits.
+   **Answer: Keep and flag allowance readings and daily totals in place (Option A).**
 3. Which plans should a bad read affect? Lower only the plans that depend on that source, and lower all when the scope is unknown.
+   **Answer: Lower dependent plans, or all plans when scope is unknown.**
 4. When is a missing table or database lock a scan error? Allow known optional absences and report required tables or reads that are still blocked.
+   **Answer: Allow known optional absences and report missing required tables or reads still blocked.**
