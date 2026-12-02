@@ -132,14 +132,14 @@ with a complete source read are warnings only.
 | `weeks/ledger.jsonl` | Include boolean `has_unpriced` in each new row. Append new rows and leave saved rows intact. An earlier week is a floor when any of its ledger rows has `has_unpriced: true` or the existing historical rules make it one. Otherwise it has no proof label. |
 | `run-keep/*.json` | Add full integer `error_count` and optional `stats.cache_error` with a sanitized cache error class. `errors` carries bounded classified detail. Cache failures stay out of `error_count`. Read old files without rewriting them. Use the length of legacy error detail when no total was saved, separate known cache errors and reduce other legacy error strings to safe classes with unknown scope if needed. Only a valid fresh scan can replace a usable saved file. |
 | `weeks/<date>/report.json` | New reports hold `unpriced_by_provider` for the scanned window and `activity[].unpriced_output` per UTC hour and tool. Meter summaries and pools carry `has_unpriced` and `unpriced_output_tokens`. `hosts.*` and its `scan_stats` mirror hold sanitized `errors`, `error_count`, `agy_files` (Antigravity files read) and optional `cache_error`. `model_days[].provider` uses `google` for Antigravity. There is no `hosts[<file>].error` entry for a corrupt run file. Read older report fields as optional, use the legacy provider alias on read, and leave old reports as written. Missing historical pricing detail is unknown. |
-| `meta` | Use `gh_kind_from_ms:<user>` and `gh_kind_fetched_ms:<user>` for every GitHub author, including the first. Keep existing scoped keys. Ignore old unscoped values and backfill missing scoped history through the existing bounded search. This can use more searches on upgrade. Retry unanswered slices and remove the unscoped keys and any `gh_kind_owner` marker once all discovered authors have answered and scoped progress is saved. Keep existing PR rows. No table migration or copy of an unscoped watermark to an author. |
+| `meta` | Record `store_schema_version` with initial value `1` when the migration succeeds. Use `gh_kind_from_ms:<user>` and `gh_kind_fetched_ms:<user>` for every GitHub author, including the first. Keep existing scoped keys. Ignore old unscoped values and backfill missing scoped history through the existing bounded search. This can use more searches on upgrade. Retry unanswered slices and remove the unscoped keys and any `gh_kind_owner` marker once all discovered authors have answered and scoped progress is saved. Keep existing PR rows. No table migration or copy of an unscoped watermark to an author. |
 
 ### Older builds and this store
 
 v0.51.0 added `plan_value.source_roots` through a `PRAGMA table_info` guard. v0.50.0 still inserts
 seven positional values, so SQLite rejects the statement with “table plan_value has 8 columns but 7
-values were supplied”. The daily store update aborts before commit. It saves no `day_provider`, `day`
-or `plan_value` rows.
+values were supplied”. The daily store update aborts before commit. It saves no `day_provider`, `day`,
+`plan_value` or `day_model` rows, and its run shows no `months` or `model_mix`.
 The only notice is the audit note “worthit.db not updated” (see `src/collect.mjs:667` on v0.54.0).
 The daily store stays frozen while the older build is the one running. Of the four daily-store
 inserts on `dev` (v0.54.0), only `plan_value` names its columns. `day_provider`, `day` and `day_model`
@@ -150,8 +150,8 @@ insert failure applies to every released build when the changes ship together.
 
 | Store change | Older builds reading | Older builds writing |
 |---|---|---|
-| `day_provider`, `day_model` flags | Read the saved totals and ignore `has_unpriced`, so they omit the pricing disclosure. | Either extra column breaks the corresponding positional insert in every released build. With both columns, the daily update fails before it saves any day or plan rows. |
-| `plan_value` flag | Ignore the flag. Monthly averages can include rows the new rules exclude. v0.51.0–v0.54.0 also use the old comparison rules for dated baselines. | v0.50.0 already fails on `source_roots`. In isolation, v0.51.0–v0.54.0 can still insert by name, leaving the flag `NULL` and clearing it on same-day replacements. |
+| `day_provider`, `day_model` flags | The regular run reads the store only after these inserts. With the `day_provider` column it shows no `months` and no `model_mix`. With only the `day_model` column it shows `months` but no `model_mix`. `worthit days` and `worthit sql` read the saved totals and ignore `has_unpriced`. | Either extra column breaks the corresponding positional insert in every released build. With both columns, the daily update fails before it saves any day or plan rows. |
+| `plan_value` flag | Every covered build compares dated baselines by the old rules. v0.51.0–v0.54.0 monthly averages can include rows the new rules exclude. v0.50.0 shows no months (see above). | v0.50.0 already fails on `source_roots`. In isolation, v0.51.0–v0.54.0 can still insert by name, leaving the flag `NULL` and clearing it on same-day replacements. |
 | `day_model.provider` | Read `google` as stored. A filter for `antigravity` misses the migrated rows. If both keys are present, unfiltered model totals can count both. | The key migration alone permits writes. New scans by the older builds use `antigravity` and can recreate a second row for a migrated day and model. |
 | `month` view | Read the existing columns and ignore the added flag. Short or mixed-pricing totals can appear without the new disclosure. | `CREATE VIEW IF NOT EXISTS` leaves the recreated view in place. The view itself does not block writes. |
 | Unscoped `meta` watermarks | Treat the first GitHub author's progress as missing and can repeat the bounded history search. Later authors still use scoped keys. | A successful search can recreate the unscoped keys even when the daily store update fails. |
@@ -161,7 +161,8 @@ insert failure applies to every released build when the changes ship together.
 | `weekly` checkpoint JSON | Read the saved proof and ignore the pricing flag and scan diagnostics. | Can still save a checkpoint with the old fields and safety rules. |
 
 - **A. Add columns to `day_provider` and `day_model`.** Every released build stops saving day rows
-  on the upgraded store until it is updated. Older builds report the failure only in the audit note.
+  on the upgraded store until it is updated. Their regular report also shows no monthly history or
+  model mix. Older builds report the failure only in the audit note.
   The next newer run rebuilds missing days still in `days_scanned` (21 days by default). `plan_value`
   records only the run day's observation, so missed plan readings are lost. Publish the npm release
   in the same delivery step.
@@ -173,10 +174,11 @@ insert failure applies to every released build when the changes ship together.
 Recommend A because it keeps pricing coverage with the dollars, so upgraded reports can label short
 totals and older writers cannot introduce inflated totals that appear complete.
 
-In the delivery, name the destination columns in every store `INSERT`. Record the schema version
-in `meta` when the migration succeeds. A build that finds a higher store version reports it on
-stderr and in the run JSON's `warnings` array, then continues without lowering the stored version.
-Already released builds lack this check.
+In the delivery, name the destination columns in every store `INSERT`, including `meta` and `pr_kind`.
+Record the schema version in `meta` when the migration succeeds. A build that finds a higher store
+version reports it on stderr and in the plain run JSON's `warnings` array, then continues without
+lowering the stored version. `worthit weekly` prints the notice on stderr only because weekly JSON
+has no `warnings`. Already released builds lack this check.
 
 ## 4. Exit codes and flags
 
@@ -221,7 +223,7 @@ In `skills/worthit/SKILL.md`, update step 2 of “Answering well” to say “Fo
 | `report.json`: `unpriced_models_output_tokens`, `unpriced_by_provider`, `activity[].unpriced_output` | Unpriced output tokens by model and tool over the scanned window, and by tool and UTC hour in `activity`. Public run and weekly counters cover the rolling week. Missing historical fields mean unknown. |
 | `report.json`: `project_activity[].cost_complete` | True for a priced usage bucket. For meter rows, true when cost is reported or can be calculated from a fitted rate. |
 | `report.json`: `hosts.*.error_count`, `hosts.*.agy_files`, `hosts.*.cache_error` | Full reader error count, Antigravity files read, and optional cache error class for each host. `scan_stats` mirrors `hosts`. |
-| `meta.gh_kind_from_ms:<user>`, `meta.gh_kind_fetched_ms:<user>` | Per-author GitHub history boundary and last fetch time in Unix milliseconds. Legacy unscoped keys are ignored during backfill and removed once all authors answer. |
+| `meta.store_schema_version`, `meta.gh_kind_from_ms:<user>`, `meta.gh_kind_fetched_ms:<user>` | Store schema version, initially `1`. Per-author GitHub history boundary and last fetch time in Unix milliseconds. Legacy unscoped keys are ignored during backfill and removed once all authors answer. |
 | `--ai`, `--git`, scan failure | Invalid or missing flag values and a requested AI CLI absent from `PATH` exit 2. A failed AI writer uses built-in output. Invalid scan files fail analysis, and store write failures exit 1. |
 
 Add this line to the AI report and custom share prompts:
@@ -231,6 +233,6 @@ Add this line to the AI report and custom share prompts:
 ## Open questions for the owner
 
 1. How should we price an unlisted model? Leave its usage out of dollars and keep the token counts.
-2. Where should we record missing prices? Keep the allowance readings and daily totals, and mark which ones have missing prices. Once the store is upgraded, older builds stop saving daily totals and allowance readings until they are updated. The next newer run fills in days still in its scan window. Missed allowance readings are lost. The regular report skips weekly changes for the first seven days after upgrading. The first `weekly` also skips comparisons, and past months show blank weekly limits.
+2. Where should we record missing prices? Keep the allowance readings and daily totals, and mark which ones have missing prices. Once the store is upgraded, older builds stop saving daily totals and allowance readings, and stop showing monthly history, until they are updated. The next newer run fills in days still in its scan window. Missed allowance readings are lost. The regular report skips weekly changes for the first seven days after upgrading. The first `weekly` also skips comparisons, and past months show blank weekly limits.
 3. Which plans should a bad read affect? Lower only the plans that depend on that source, and lower all when the scope is unknown.
 4. When is a missing table or database lock a scan error? Allow known optional absences and report required tables or reads that are still blocked.
