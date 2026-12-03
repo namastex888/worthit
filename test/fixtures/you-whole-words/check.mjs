@@ -82,7 +82,7 @@ try {
   check('#130 floor and empty ranking controls', () => {
     const trend = draw.blocks.LimitTrend(data).map(draw.strip).join('\n');
     for (const plan of data.plans.filter(plan => plan.proof === 'floor'))
-      assert.ok(trend.includes(plan.plan.replace(' AI', '').padEnd(13) + draw.usd(plan.usd_per_full_week) + '  floor'));
+      assert.ok(trend.includes(plan.plan.replace(' AI', '').padEnd(13) + draw.usd(plan.usd_per_full_week) + '  at least'));
     const ranking = draw.blocks.PlanRanking({ ...data, plans: [] }).map(draw.strip);
     const text = ranking.slice(1, -1).map(line => line.slice(2, -2).trim()).join(' ').replace(/\s+/g, ' ');
     assert.ok(text.includes('A plan is ranked once its weekly meter runs to the cap, or closes, inside the scanned days.'));
