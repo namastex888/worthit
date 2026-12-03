@@ -6,6 +6,8 @@ import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { isolatedEnvironment } from '../../support/environment.mjs';
+import { cardSpec } from '../../../src/card.mjs';
+import { strip } from '../../../src/draw.mjs';
 
 const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -55,6 +57,7 @@ try {
   });
   assert.equal(runTuiA.status, 0, runTuiA.stderr);
   const mdA = fs.readFileSync(path.join(outA, '2026-11-14-worthit.md'), 'utf8');
+  assert.match(mdA, /^- API value used: \$[\d,]+/m, 'priced usage keeps its ordinary value label');
   const monthSectionA = mdA.split('## Month by month')[1].split('## ')[0];
   assert.match(monthSectionA, /\| 2026-11 \| Claude Ultra \|[^|\n]+\|[^|\n]+\|[^|\n]+\|  \|/, 'floor month leaves Measured weekly limit cell blank');
 
@@ -81,11 +84,25 @@ try {
     INSERT INTO plan_value VALUES ('2026-11-12', 'claude', 'Claude Ultra', 200, 4, 1, 'measured', '[]', NULL);`);
   dbB.close();
 
+  // One input-only unpriced request affects Claude dollars even with zero unpriced output.
+  writeJsonl(path.join(home, '.claude/projects/p1/s4.jsonl'), [
+    { timestamp: '2026-11-13T08:32:00Z', sessionId: 's4', requestId: 'r4', message: { id: 'm4', model: 'claude-fixture-unknown', usage: { input_tokens: 100, output_tokens: 0 } } },
+  ]);
+  writeJsonl(path.join(home, '.gemini/antigravity/brain/fixture/.system_generated/logs/transcript.jsonl'), [
+    { created_at: '2026-11-13T08:33:00Z', model: 'deepseek-fixture-unknown', input_tokens: 100, output_tokens: 200000 },
+  ]);
+
   const runJsonB = spawnSync(process.execPath, [path.join(root, 'bin/worthit.mjs'), '--json', '--no-files', '--git', 'no', '--ai', 'no', '--hosts', 'box-b'], {
     cwd: outB, env: { ...env, WORTHIT_HOME: storeB }, encoding: 'utf8', maxBuffer: 16 << 20, timeout: 30000,
   });
   assert.equal(runJsonB.status, 0, runJsonB.stderr);
   const D_B = JSON.parse(runJsonB.stdout);
+  const mix = D_B.model_mix;
+  assert.equal(mix.series.find(row => row.model === 'deepseek-fixture-unknown').usd_per_m_output, null);
+  assert.equal(mix.open.usd_per_m_output, null);
+  assert.equal(mix.closed.usd_per_m_output, null, 'input-only unpriced usage withholds the closed aggregate rate');
+  assert.ok(mix.series.find(row => row.model === 'sonnet-5-5').usd_per_m_output > 0, 'priced model keeps its own rate');
+  assert.deepEqual(cardSpec('open', D_B).rows.map(row => row.note), ['', '']);
   const claudeMonth = D_B.months.find(m => m.month === '2026-11' && m.key === 'claude');
   assert.equal(claudeMonth.weekly_limit_usd, 600, 'only measured plan_value row enters weekly_limit_usd');
   assert.equal(claudeMonth.weekly_limit_readings, 1, 'only measured plan_value row enters weekly_limit_readings');
@@ -95,6 +112,11 @@ try {
   });
   assert.equal(runTuiB.status, 0, runTuiB.stderr);
   const mdB = fs.readFileSync(path.join(outB, '2026-11-14-worthit.md'), 'utf8');
+  assert.ok(mdB.includes(`- API value used: at least $${D_B.totals.api_value_usd} (not compared)`));
+  const table = strip(runTuiB.stdout);
+  assert.match(table, /Claude Code[^\n]*at least \$\d+/);
+  assert.match(table, /Antigravity[^\n]*at least \$0/);
+  assert.match(table, /Last 7 days[^\n]*at least \$\d+/);
   assert.match(mdB, /\| 2026-11 \| Claude Ultra \|[^|\n]+\|[^|\n]+\|[^|\n]+\| \$600 \|/);
 
   console.log('months-measured-proof: PASS');
