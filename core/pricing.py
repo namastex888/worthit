@@ -13,8 +13,12 @@ def price(b, PR, unpriced=None):
             unpriced[model_id(model)] += b.get('output', 0) + b.get('lc_output', 0)
         return 0.0
     if b['provider'] == 'claude':
-        t = PR['claude'].get(b['model'])
-        if not t:
+        model = b['model'] if isinstance(b['model'], str) else ''
+        context_1m = model.lower().endswith('[1m]')
+        base = model[:-4] if context_1m else model
+        base = re.sub(r'-(?:\d{8}|\d{4}-\d{2}-\d{2})$', '', base)
+        t = PR['claude'].get(base)
+        if not t or (context_1m and not t.get('context_1m')):
             return missing(b['model'])
         v = 0.0
         for pre in ('', 'lc_'):
