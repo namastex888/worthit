@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { isolatedEnvironment } from '../../support/environment.mjs';
 import { blocks } from '../../../src/draw.mjs';
 import { cardSpec, cardHtml, deliveryText } from '../../../src/card.mjs';
+import { projectsText } from '../../../src/projects.mjs';
 import { expectedData } from '../../support/expected-data.mjs';
 
 const folder = path.dirname(fileURLToPath(import.meta.url)), root = path.resolve(folder, '../../..');
@@ -17,9 +18,11 @@ Object.assign(env, { NODE_OPTIONS: `--import=${path.join(root, 'test/support/clo
   FIXTURE_MODE: path.join(tmp, 'mode'), FIXTURE_TRACE: path.join(tmp, 'commands.jsonl'), FIXTURE_AUDIT: path.join(tmp, 'audit.log'),
   GLAB_CHECK_UPDATE: 'true', GLAB_SHOW_WHATS_NEW: 'true' }); // Discovery must override inherited notice settings.
 const day = '2026-11-10', emptyDay = '2026-11-11';
+let stderr;
 const run = args => {
   const r = spawnSync(process.execPath, args, { cwd: tmp, env, encoding: 'utf8', timeout: 30000, maxBuffer: 16 << 20 });
   assert.equal(r.status, 0, `${args.join(' ')}\n${r.stderr || r.error || r.stdout}`);
+  stderr = r.stderr;
   return JSON.parse(r.stdout);
 };
 const meterFile = path.join(env.METER_STATE_DIR, 'meter.db'), repo = path.join(tmp, 'repo');
@@ -119,6 +122,12 @@ try {
     if (mode === 'gh-legacy') assert.deepEqual(data.git.coverage.sources, expected.get('legacy_sources'));
     if (mode === 'glab-no-instances') assert.ok(fs.readFileSync(env.FIXTURE_AUDIT, 'utf8').includes('glab has no authenticated instance: skipped as a source'), `${mode}: real Fang frame is skipped`);
     if (mode === 'glab-host') assert.equal(data.git.coverage.sources.find(x => x.source === 'glab:forge-a.test').answered, true);
+    const reason = { 'glab-auth-error': 'auth', 'glab-host': 'read_failed', 'tea-partial': 'timeout' }[mode];
+    if (reason) {
+      assert.deepEqual(data.git.coverage.sources.filter(x => !x.answered).map(x => x.reason), [reason]);
+      assert.deepEqual(stderr.split('\n').filter(line => line.startsWith('worthit: git source ')),
+        [`worthit: git source did not answer (${reason})`]);
+    }
   }
   // Issue #54: supported host keys count literal MRs; glab's rejected port keys stay floors (#91).
   for (const mode of ['glab-ip', 'glab-port', 'glab-digit-tld', 'glab-bare', 'glab-localhost', 'glab-error-host', 'glab-malformed-before', 'glab-malformed-after', 'glab-orphan-body', 'glab-unreadable-body', 'glab-empty-block', 'glab-partial-errors', 'glab-footer']) {
@@ -200,6 +209,20 @@ try {
     assert.deepEqual(data.game.personal_bests.filter(x => /PR/.test(x)), covered ? ['PRs merged in a week', 'lowest cost per PR'] : [], `${mode}: no floor badges`);
     const strip = lines => lines.join('\n').replace(/\x1b\[[0-9;]*m/g, '');
     const tiles = strip(blocks.Tiles(data)), delivery = strip(blocks.Delivery(data));
+    if (mode === 'gh-account') {
+      const sources = data.git.coverage.sources;
+      assert.deepEqual(sources.find(x => x.source === 'gh:coder-b'),
+        { source: 'gh:coder-b', answered: false, metrics: ['prs'], reason: 'rate_limited' });
+      assert.deepEqual(sources.find(x => x.source === 'gh:coder-a'), { source: 'gh:coder-a', answered: true, metrics: ['prs'] });
+      assert.deepEqual(stderr.split('\n').filter(line => line.startsWith('worthit: git source ')),
+        ['worthit: git source did not answer (rate_limited)']);
+      assert.doesNotMatch(stderr, /coder-b|example\/delivery/);
+      assert.equal(data.git.sources.github, 18, 'the answering account still supplies recent and prior PRs');
+      assert.equal(data.projects.coverage.machines, true);
+      assert.equal(data.projects.coverage.prs_sources, false);
+      assert.equal(data.projects.rows.find(row => row.project === 'github.com/example/delivery').usd_per_merged_pr, 200 / 12);
+      assert.match(projectsText(data), /at least 12 merged PRs \| \$16\.67\/PR \(partial PR count\)/);
+    }
     assert.ok(tiles.includes(covered ? '14 PRs' : 'at least 14 PRs'), `${mode}: shipped proof`);
     assert.ok(tiles.includes(data.git.coverage.commits ? '2 commits' : `at least ${data.git.commits} commits`), `${mode}: commits independently floor`);
     if (data.git.coverage.commits) assert.ok(!tiles.includes('at least 2 commits'));
@@ -226,8 +249,18 @@ try {
       fs.writeFileSync(path.join(env.WORTHIT_FIXTURE_ARTIFACTS, mode + '-dashboard.txt'), tiles + '\n' + delivery);
     }
   }
+  // --hosts none selects zero hosts, but a configured active machine still makes usage a floor.
+  fs.mkdirSync(path.join(home, '.ssh'));
+  fs.writeFileSync(path.join(home, '.ssh/config'), 'Host fixture-box\n  HostName fixture-box.test\n');
+  seed(); fs.writeFileSync(env.FIXTURE_MODE, 'gh-account');
+  const machineFloor = run([path.join(root, 'bin/worthit.mjs'), '--json', '--no-files', '--hosts', 'none', '--git', 'yes', '--ai', 'no']);
+  assert.equal(machineFloor.projects.coverage.machines, false);
+  assert.ok(machineFloor.git.merged_prs > 0);
+  assert.equal(machineFloor.git.usd_per_merged_pr, null);
+  assert.ok(machineFloor.projects.rows.every(row => row.usd_per_merged_pr === null));
   expected.done();
   assert.ok(!fs.readFileSync(env.FIXTURE_TRACE, 'utf8').includes('"unexpected"'), 'all source calls were stubbed');
-  const schema = run([path.join(root, 'bin/worthit.mjs'), 'schema']); assert.ok(schema['git.coverage']);
+  const schema = run([path.join(root, 'bin/worthit.mjs'), 'schema']);
+  assert.match(schema['git.coverage'].fields.sources, /rate_limited/);
   console.log('git-source-coverage: failed sources preserve both stores; recovery and independent metrics replace; traced forge/meter commands audited, API calls net');
 } finally { isolated.cleanup(); }
