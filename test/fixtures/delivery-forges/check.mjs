@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { collectDeliveryEvidence } from '../../../src/delivery-forges.mjs';
-import { openedSignal } from '../../../src/delivery-models.mjs';
+import { buildDelivery, openedSignal } from '../../../src/delivery-models.mjs';
 const hash = n => n.toString(16).padStart(40, '0');
 const base = hash(1), target = hash(2), impl = hash(3), merge = hash(4), integrated = hash(5), docs = hash(6), stranger = hash(7);
 const at = '2026-11-13T15:00:00Z', opened = '2026-11-12T12:00:00Z';
@@ -29,8 +29,10 @@ async function scenario(forge, options = {}) {
     if (itemMatch) {
       const number = +itemMatch[1];
       if (options.missingTarget && number === 40) return { code: 1, out: '' };
-      value = { number, iid: number, title: options.chain && number === 41 ? `Supersedes ${gh ? '#' : '!'}40` : 'feat: synthetic delivery', created_at: opened, merged_at: number === 40 ? null : at,
-        head: { sha: head, ref: 'feat/example', repo: { full_name: 'acme/app-api' } }, source_branch: 'feat/example', source_project_id: 10, target_project_id: 10,
+      const predecessor = options.predecessor?.(number) ?? (options.chain && number === 41 ? 40 : null);
+      const branch = `feat/example-${number}`;
+      value = { number, iid: number, title: predecessor ? `Supersedes ${gh ? '#' : '!'}${predecessor}` : 'feat: synthetic delivery', created_at: opened, merged_at: options.chain && number === 40 ? null : at,
+        head: { sha: head, ref: branch, repo: { full_name: 'acme/app-api' } }, source_branch: branch, source_project_id: 10, target_project_id: 10,
         commits: options.cap ? 250 : list.length, merge_commit_sha: options.noMerge ? null : merge, diff_refs: { head_sha: head, start_sha: target, base_sha: base } };
     } else if (route.endsWith('/commits') && route.startsWith(itemPrefix)) {
       if (options.cap) value = page === 1 ? rows(Array.from({ length: 250 }, (_, i) => hash(i + 100))) : [];
@@ -55,12 +57,12 @@ async function scenario(forge, options = {}) {
     }
     return { code: 0, out: JSON.stringify(value) };
   };
-  const records = await collectDeliveryEvidence([{ key: project + (gh ? '#' : '!') + '41', merged_ms: Date.parse(at) }], { run, audit: (...a) => audits.push(a), ...options.budgets });
-  assert.equal(audits.length, calls.length, 'every request including pages and predecessors gets net audit');
-  assert.ok(audits.every(a => a[0] === 'net'));
+  const physical = (options.numbers ?? [41]).map(number => ({ key: project + (gh ? '#' : '!') + number, merged_ms: Date.parse(at) }));
+  const records = await collectDeliveryEvidence(physical, { start: Date.parse(opened), end: Date.parse(at) + 1, run, audit: (...a) => audits.push(a), ...options.budgets });
+  assert.equal(audits.filter(([kind]) => kind === 'net').length, calls.length, 'every request including pages and predecessors gets net audit');
   assert.equal(new Set(calls.map(c => c.endpoint)).size, calls.length, 'same immutable metadata never refetched within run');
   if (!gh) assert.ok(calls.every(c => c.args[1] === '--hostname' && c.args[2] === 'forge.example'), 'self-managed hostname preserved');
-  return { records, calls, audits, first: records[0] };
+  return { physical, records, calls, audits, first: records[0] };
 }
 const test = async (name, fn) => { try { await fn(); console.log('case ' + name + ': PASS'); } catch (e) { console.error('case ' + name + ': FAIL'); e.message = name + ': ' + e.message; throw e; } };
 for (const forge of ['github', 'gitlab']) {
@@ -92,6 +94,35 @@ await test('GitHub 250 commits and 3000 files caps never prove absence', async (
   const c = await scenario('github', { cap: true }); assert.ok(c.first.reasons.includes('github_commits_cap')); assert.equal(openedSignal(c.first).state, 'unknown');
   const f = await scenario('github', { fileCap: true }); assert.ok(f.first.reasons.includes('github_files_cap')); assert.equal(openedSignal(f.first).state, 'unknown');
 });
+async function windowDeliveries(options) {
+  const { records, physical } = await scenario('github', options);
+  return buildDelivery([], { delivery_evidence: records, project_prs: physical, coverage: { prs: true } },
+    { machines: true, start: Date.parse(opened), end: Date.parse(at) + 1 }).deliveries;
+}
+await test('301 independent merged PRs each keep their first pass', async () => {
+  // Distinct PRs and branches share immutable commit evidence to stay inside the run's request budget.
+  const numbers = Array.from({ length: 301 }, (_, i) => i + 1);
+  const deliveries = await windowDeliveries({ numbers });
+  assert.equal(deliveries.length, numbers.length);
+  for (const d of deliveries) {
+    assert.equal(d.members.length, 1);
+    assert.equal(d.first_pass.state, 'first_try', `${d.root}: ${d.first_pass.reason}`);
+  }
+});
+await test('only the exhausted predecessor chain reads chain_budget', async () => {
+  const predecessor = n => n > 1 && n <= 42 ? n - 1 : null;
+  for (const options of [
+    { numbers: [42, 43] }, // 41 predecessor hops exceeds the default depth of 40.
+    { numbers: [41, 42, 43] }, // Walking from 42 still counts the cached predecessors.
+  ]) {
+    const deliveries = await windowDeliveries({ ...options, predecessor });
+    assert.equal(deliveries.length, 2);
+    const limited = deliveries.find(d => d.members.length > 1);
+    assert.equal(limited.first_pass.state, 'unknown');
+    assert.equal(limited.first_pass.reason, 'chain_budget');
+    assert.equal(deliveries.find(d => d.members.length === 1).first_pass.state, 'first_try');
+  }
+});
 await test('GitLab tree inventories include chmod and fail closed at page budget', async () => {
   const x = await scenario('gitlab', { later: true, mode: true }); assert.equal(openedSignal(x.first).state, 'not_first_try');
   assert.ok(x.calls.some(c => c.endpoint.includes('/repository/tree?'))); assert.ok(!x.calls.some(c => c.endpoint.includes('/diff')));
@@ -100,7 +131,7 @@ await test('GitLab tree inventories include chmod and fail closed at page budget
   const cap = await scenario('gitlab', { budgets: { maxPages: 1 } }); assert.ok(cap.first.reasons.includes('page_budget'));
 });
 await test('git off and unsupported Gitea cannot issue metadata network', async () => {
-  let n = 0; const opts = { run: async () => { n++; throw new Error('network forbidden'); }, audit: () => { n++; } };
+  let n = 0; const opts = { run: async () => { n++; throw new Error('network forbidden'); }, audit: kind => { if (kind === 'net') n++; } };
   assert.equal(await collectDeliveryEvidence([{ key: 'github.com/acme/app-api#1' }], { ...opts, enabled: false }), null);
   const x = await collectDeliveryEvidence([{ key: 'forge.example/acme/app-api#1' }], opts);
   assert.equal(n, 0); assert.ok(x[0].reasons.includes('unsupported_forge'));

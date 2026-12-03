@@ -16,15 +16,24 @@ export function supersedes(title, id) {
   return /^Supersedes\b/i.test(text) ? { reason: 'invalid_supersede_reference' } : null;
 }
 
-export async function collectDeliveryEvidence(physical, { run, audit, enabled = true, maxRequests = 1200, maxPages = 30, maxItems = 300 } = {}) {
+export async function collectDeliveryEvidence(physical, { run, audit, start, end, enabled = true, maxRequests, maxPages = 30 } = {}) {
   if (!enabled) return null;
-  let remaining = maxRequests;
+  const inWindow = [], outside = [];
+  for (const pr of physical) {
+    if (pr.merged_ms >= start && pr.merged_ms < end) inWindow.push(pr);
+    else outside.push(pr);
+  }
+  const newestFirst = (a, b) => b.merged_ms - a.merged_ms;
+  const ordered = [...inWindow.sort(newestFirst), ...outside.sort(newestFirst)];
+  const limit = maxRequests ?? 1200;
+  let used = 0;
   const records = new Map(), cache = new Map();
   const request = async (id, endpoint) => {
     const key = `${id.host}/${endpoint}`;
     if (cache.has(key)) return cache.get(key);
+    if (used >= limit) throw new Error('request_budget');
+    used++;
     const pending = (async () => {
-      if (remaining-- <= 0) throw new Error('request_budget');
       const cli = id.forge === 'github' ? 'gh' : 'glab';
       const args = cli === 'gh' ? ['api', endpoint] : ['api', '--hostname', id.host, endpoint];
       audit('net', `${cli} ${args.join(' ')}  (delivery metadata)`);
@@ -46,19 +55,16 @@ export async function collectDeliveryEvidence(physical, { run, audit, enabled = 
     }
     throw new Error('page_budget');
   };
-  const readItem = async (key, merged_ms = null, depth = 0) => {
-    if (records.has(key)) return;
-    const id = deliveryIdentity(key), r = { key, ...id, merged_ms, title: '', branch: null, commits: [], lineage: [],
-      base_ancestors: [], completeness: { metadata: false, commits: false, parents: false, diffs: false }, reasons: [] };
-    records.set(key, r);
-    if (!id || id.forge === 'unsupported') { r.reasons.push('unsupported_forge'); return; }
-    if (records.size > maxItems || depth > 40) { r.reasons.push('chain_budget'); return; }
-    const gh = id.forge === 'github', prefix = gh ? `repos/${id.repo}` : `projects/${encodeURIComponent(id.repo)}`;
-    const itemPath = `${prefix}/${gh ? 'pulls' : 'merge_requests'}/${id.number}`;
+  const newRecord = (key, merged_ms) => ({ key, ...deliveryIdentity(key), merged_ms, title: '', branch: null, commits: [], lineage: [],
+    base_ancestors: [], completeness: { metadata: false, commits: false, parents: false, diffs: false }, reasons: [] });
+  const readItem = async r => {
+    if (!r.forge || r.forge === 'unsupported') { r.reasons.push('unsupported_forge'); return; }
+    const gh = r.forge === 'github', prefix = gh ? `repos/${r.repo}` : `projects/${encodeURIComponent(r.repo)}`;
+    const itemPath = `${prefix}/${gh ? 'pulls' : 'merge_requests'}/${r.number}`;
     const commitPath = sha => `${prefix}/${gh ? 'commits' : 'repository/commits'}/${sha}`;
     const metadata = async sha => {
       if (!SHA.test(sha || '')) throw new Error('missing_sha');
-      const c = await request(id, commitPath(sha));
+      const c = await request(r, commitPath(sha));
       const parents = gh ? c.parents?.map(p => p.sha) : c.parent_ids;
       if (!Array.isArray(parents) || parents.some(p => !SHA.test(p))) throw new Error('missing_parents');
       if ((gh ? c.sha : c.id) !== sha) throw new Error('commit_identity');
@@ -66,7 +72,7 @@ export async function collectDeliveryEvidence(physical, { run, audit, enabled = 
     };
     const tree = async sha => {
       // A tree inventory proves file names even when GitLab's /diff silently reaches its file cap.
-      const list = await pages(id, `${prefix}/repository/tree?ref=${sha}&recursive=true`);
+      const list = await pages(r, `${prefix}/repository/tree?ref=${sha}&recursive=true`);
       const map = new Map();
       for (const f of list) {
         if (!f.path || !f.type || !f.id || !f.mode || map.has(f.path)) throw new Error('incomplete_tree');
@@ -79,7 +85,7 @@ export async function collectDeliveryEvidence(physical, { run, audit, enabled = 
         const files = [], first = c.raw;
         if (!Array.isArray(first.files)) throw new Error('missing_files');
         for (let page = 1; page <= maxPages; page++) {
-          const v = page === 1 ? await request(id, `${commitPath(c.sha)}?per_page=100&page=1`) : await request(id, `${commitPath(c.sha)}?per_page=100&page=${page}`);
+          const v = page === 1 ? await request(r, `${commitPath(c.sha)}?per_page=100&page=1`) : await request(r, `${commitPath(c.sha)}?per_page=100&page=${page}`);
           if (!Array.isArray(v.files)) throw new Error('missing_files');
           files.push(...v.files);
           if (files.length >= 3000) throw new Error('github_files_cap');
@@ -97,20 +103,19 @@ export async function collectDeliveryEvidence(physical, { run, audit, enabled = 
       return [...new Set([...before.keys(), ...after.keys()])].filter(p => before.get(p) !== after.get(p)).map(p => ({ path: p, old_path: p }));
     };
     try {
-      const item = await request(id, itemPath);
-      if (+item[gh ? 'number' : 'iid'] !== id.number || !item.created_at || !item.title || !item[gh ? 'head' : 'diff_refs']) throw new Error('missing_metadata');
+      const item = await request(r, itemPath);
+      if (+item[gh ? 'number' : 'iid'] !== r.number || !item.created_at || !item.title || !item[gh ? 'head' : 'diff_refs']) throw new Error('missing_metadata');
       r.title = item.title; r.opened_at = item.created_at;
-      r.merged_ms = item.merged_at ? Date.parse(item.merged_at) : merged_ms;
+      if (item.merged_at) r.merged_ms = Date.parse(item.merged_at);
       r.branch = gh ? item.head?.ref : item.source_branch;
       r.head_sha = gh ? item.head?.sha : item.diff_refs?.head_sha;
       r.completeness.metadata = !!r.branch && SHA.test(r.head_sha || '') && Number.isFinite(Date.parse(r.opened_at));
       // Cross-repository source branches are ambiguous against local canonical origin ids.
       const source = gh ? item.head?.repo?.full_name : item.source_project_id;
-      r.same_repository = gh ? typeof source === 'string' && source.toLowerCase() === id.repo : source != null && source === item.target_project_id;
-      r.supersedes = supersedes(r.title, id);
-      if (r.supersedes?.key) await readItem(r.supersedes.key, null, depth + 1);
+      r.same_repository = gh ? typeof source === 'string' && source.toLowerCase() === r.repo : source != null && source === item.target_project_id;
+      r.supersedes = supersedes(r.title, r);
       try {
-        const list = await pages(id, `${itemPath}/commits`, gh ? 250 : Infinity);
+        const list = await pages(r, `${itemPath}/commits`, gh ? 250 : Infinity);
         r.commits = list.map(c => ({ sha: gh ? c.sha : c.id }));
         if (r.commits.some(c => !SHA.test(c.sha || '')) || new Set(r.commits.map(c => c.sha)).size !== r.commits.length || !r.commits.some(c => c.sha === r.head_sha)) throw new Error('incomplete_commits');
         if (gh && (!Number.isInteger(item.commits) || item.commits !== list.length)) throw new Error('incomplete_commits');
@@ -131,7 +136,7 @@ export async function collectDeliveryEvidence(physical, { run, audit, enabled = 
       }
       const isBase = async sha => {
         if (sha === r.base_before_sha) return true;
-        const v = await request(id, gh ? `${prefix}/compare/${sha}...${r.base_before_sha}?per_page=1` : `${prefix}/repository/compare?from=${sha}&to=${r.base_before_sha}&straight=true`);
+        const v = await request(r, gh ? `${prefix}/compare/${sha}...${r.base_before_sha}?per_page=1` : `${prefix}/repository/compare?from=${sha}&to=${r.base_before_sha}&straight=true`);
         if (v.compare_timeout || v.overflow) throw new Error('incomplete_compare');
         if (gh) {
           if (!['ahead', 'identical', 'behind', 'diverged'].includes(v.status)) throw new Error('missing_ancestry');
@@ -171,6 +176,28 @@ export async function collectDeliveryEvidence(physical, { run, audit, enabled = 
     } catch (e) { r.reasons.push(e.message); }
     r.reasons = [...new Set(r.reasons)];
   };
-  for (const p of physical) await readItem(p.key, p.merged_ms);
+  const mergeTimes = new Map(ordered.map(p => [p.key, p.merged_ms]));
+  const budgetStops = new Set();
+  for (const startKey of mergeTimes.keys()) {
+    const chain = new Set();
+    let key = startKey;
+    while (!chain.has(key)) {
+      if (chain.size > 40) { budgetStops.add(key); break; }
+      chain.add(key);
+      if (!records.has(key)) {
+        const record = newRecord(key, mergeTimes.get(key) ?? null);
+        records.set(key, record);
+        await readItem(record);
+      }
+      key = records.get(key).supersedes?.key;
+      if (!key) break;
+    }
+  }
+  // A later walk can still read a stopped predecessor. Its component stays over budget.
+  for (const key of budgetStops) {
+    if (!records.has(key)) records.set(key, newRecord(key, mergeTimes.get(key) ?? null));
+    records.get(key).reasons.push('chain_budget');
+  }
+  audit('note', `delivery metadata: used ${used} of ${limit} requests (${inWindow.length} in-window PRs)`);
   return [...records.values()];
 }

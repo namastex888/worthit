@@ -461,8 +461,9 @@ export async function git(cfg, on) {
   on({ pct: 1, detail: 'done' });
   const coverage = { sources: answers, prs: answers.filter(x => x.metrics.includes('prs')).every(x => x.answered), commits: !recentNoCheckout && answers.filter(x => x.metrics.includes('commits')).every(x => x.answered) };
   const project_prs = [...prs].map(([key, merged_ms]) => ({ key, merged_ms }));
-  const delivery_evidence = await collectDeliveryEvidence(project_prs, { run: runOut, audit, enabled: cfg.git !== false });
-  return { coverage, project_prs, delivery_evidence, prs: [...prs.values()], kinds: [...kinds.values()], commits: [...commits.values()], repos, src, meter: meter && { version: meter.version, downloaded: meter.downloaded } };
+  const windowEnd = Date.now();
+  const delivery_evidence = await collectDeliveryEvidence(project_prs, { run: runOut, audit, enabled: cfg.git !== false, start: windowEnd - 7 * DAY, end: windowEnd });
+  return { coverage, project_prs, delivery_evidence, windowEnd, prs: [...prs.values()], kinds: [...kinds.values()], commits: [...commits.values()], repos, src, meter: meter && { version: meter.version, downloaded: meter.downloaded } };
 }
 
 // ---------------------------------------------------------------- shape the data the dashboard draws
@@ -496,10 +497,11 @@ export function retainedUnitOverlapsWeek(unit, now) {
 }
 
 export function buildData(report, g, cfg, scanInfo) {
-  const now = Date.now(), w1 = now - 7 * DAY, w0 = now - 14 * DAY;
+  // Keep the reporting window fixed while the forge requests are running.
+  const now = g?.windowEnd ?? Date.now(), w1 = now - 7 * DAY, w0 = now - 14 * DAY;
   const act = (report.activity || []).map(a => ({ ...a, t: Date.parse(a.hour + ':00:00Z') }));
   const cur = act.filter(a => a.t >= w1), prev = act.filter(a => a.t >= w0 && a.t < w1), sum = (rows, f) => rows.reduce((s, a) => s + (a[f] || 0), 0);
-  const d0 = new Date(); d0.setHours(0, 0, 0, 0); const days = Array.from({ length: 7 }, (_, i) => d0.getTime() - (6 - i) * DAY), di = t => Math.floor((t - days[0]) / DAY);
+  const d0 = new Date(now); d0.setHours(0, 0, 0, 0); const days = Array.from({ length: 7 }, (_, i) => d0.getTime() - (6 - i) * DAY), di = t => Math.floor((t - days[0]) / DAY);
   const perDay = (rows, f) => { const o = Array(7).fill(0); for (const a of rows) { const i = di(a.t); if (i >= 0 && i < 7) o[i] += a[f] || 0; } return o; };
   const names = days.map(t => new Date(t).toLocaleDateString('en-US', { weekday: 'short' }));
   const heat = Array.from({ length: 7 }, () => Array(24).fill(0)); for (const a of act) { const i = di(a.t); if (i >= 0 && i < 7) heat[i][new Date(a.t).getHours()] += a.output || 0; }
