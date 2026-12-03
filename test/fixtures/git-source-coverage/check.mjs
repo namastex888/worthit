@@ -115,7 +115,7 @@ try {
     assert.deepEqual(data.git.coverage.sources.filter(x => !x.answered).map(x => x.reason), [reason], mode);
     assert.deepEqual(sourceWarnings(), [`worthit: git source did not answer (${reason})`], mode);
     assert.doesNotMatch(stderr + JSON.stringify(data) + fs.readFileSync(env.FIXTURE_AUDIT, 'utf8'),
-      /private fixture diagnostic|exceeded a secondary rate limit/, mode);
+      /X-Fixture:|private fixture header|token is required|private fixture rate limit page|exceeded a secondary rate limit/, mode);
   }
   // With stderr on a terminal, a warning must clear any unfinished progress line.
   seed(); fs.writeFileSync(env.FIXTURE_MODE, 'gh-account');

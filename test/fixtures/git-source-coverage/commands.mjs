@@ -75,14 +75,21 @@ if (command === 'usagemeter') {
     console.log(mode === 'logged-out' ? '[]' : '[{"name":"fixture","url":"https://forge-c.test","user":"coder-c"}]');
     process.exit(0);
   }
-  if (args[0] !== 'api' || !args[1].startsWith('/repos/issues/search?type=pulls&state=closed&created=true&since=')) unexpected();
+  const includeHeaders = args[1] === '-i', endpoint = args[includeHeaders ? 2 : 1];
+  if (args[0] !== 'api' || !endpoint?.startsWith('/repos/issues/search?type=pulls&state=closed&created=true&since=')) unexpected();
   if (mode === 'tea') fail();
-  if (mode === 'tea-http-401' || mode === 'tea-http-429') {
-    console.log(JSON.stringify({ message: `HTTP/1.1 ${mode.slice(-3)} (private fixture diagnostic)` }));
+  if (mode === 'tea-http-401') {
+    if (includeHeaders) console.error('HTTP/1.1 401 Unauthorized\r\nX-Fixture: private fixture header (rate limit exceeded)');
+    console.log(JSON.stringify({ message: 'token is required', url: 'https://forge-c.test/api/swagger' }));
+    process.exit(0);
+  }
+  if (mode === 'tea-http-429') {
+    if (includeHeaders) console.error('HTTP/1.1 429 Too Many Requests');
+    console.log('<html><body>private fixture rate limit page</body></html>');
     process.exit(0);
   }
   if (mode === 'tea-partial') {
-    if (args[1].endsWith('page=2')) { console.error('fixture forge: dial tcp: i/o timeout'); fail(); }
+    if (endpoint.endsWith('page=2')) { console.error('fixture forge: dial tcp: i/o timeout'); fail(); }
     console.log(JSON.stringify(Array(50).fill({}))); process.exit(0);
   }
   console.log('[]');

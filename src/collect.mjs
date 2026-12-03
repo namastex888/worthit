@@ -276,7 +276,7 @@ const runOut = (cmd, args, ms) => new Promise(resolve => {
 function readFailure({ stderr, timedOut, error }) {
   if (timedOut || error?.code === 'ETIMEDOUT' || /\b(?:timed out|i\/o timeout|context deadline exceeded)\b/i.test(stderr)) return 'timeout';
   if (/\b(?:HTTP(?:\/\d+(?:\.\d+)?| status)?[ :]+429|too many requests|secondary rate limit|rate limit (?:exceeded|reached))\b/i.test(stderr)) return 'rate_limited';
-  if (/\b(?:HTTP(?:\/\d+(?:\.\d+)?| status)?[ :]+401|401 unauthorized|bad credentials|invalid token|failed to log in)\b/i.test(stderr)) return 'auth';
+  if (/\b(?:HTTP(?:\/\d+(?:\.\d+)?| status)?[ :]+401|401 unauthorized|bad credentials|invalid token|token is required|invalid username, password or token|failed to log in)\b/i.test(stderr)) return 'auth';
   if (/\bonly the first 1000 search results are available\b/i.test(stderr)) return 'page_limit';
   return 'read_failed';
 }
@@ -426,8 +426,11 @@ export async function git(cfg, on) {
       if (o.code !== 0 || !Array.isArray(list)) {
         audit('note', `${name}: no usable answer from logged-in ${cli}: using the pull requests already stored`);
         keep(rows);
-        // Some CLIs return an HTTP error object on stdout with a successful exit.
-        const reason = o.code !== 0 ? readFailure(o) : readFailure({ stderr: typeof list?.message === 'string' ? list.message : '' });
+        let reason;
+        if (o.code !== 0) reason = readFailure(o);
+        // tea -i writes the status line before the headers, even when an HTTP error exits zero.
+        else if (cli === 'tea') reason = readFailure({ stderr: o.stderr.split('\n', 1)[0] });
+        else reason = readFailure({ stderr: typeof list?.message === 'string' ? list.message : '' });
         answer(source, ['prs'], reason);
         return;
       }
@@ -441,7 +444,7 @@ export async function git(cfg, on) {
     if (st.status !== 0 || !Array.isArray(logins) || logins.some(x => !x || !x.name || typeof x.url !== 'string' || typeof x.user !== 'string')) answer('tea discovery', ['prs'], st.status !== 0 ? readFailure(st) : 'read_failed');
     else if (!logins.length) audit('note', 'tea has no logged-in account: source skipped');
     else {
-      await forge('Gitea', 'tea', 'gitea', (page, from) => ['api', `/repos/issues/search?type=pulls&state=closed&created=true&since=${from}&limit=50&page=${page}`],
+      await forge('Gitea', 'tea', 'gitea', (page, from) => ['api', '-i', `/repos/issues/search?type=pulls&state=closed&created=true&since=${from}&limit=50&page=${page}`],
     x => { if (!x.pull_request?.merged || !x.pull_request.merged_at) return null; const url = new URL(x.html_url); return [(url.host + '/' + url.pathname.split('/pulls/')[0].replace(/^\//, '') + '#' + x.number).toLowerCase(), Date.parse(x.pull_request.merged_at), kindOf(x.title)]; }, 50);
     }
   }
