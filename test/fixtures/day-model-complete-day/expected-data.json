@@ -5,21 +5,24 @@
       "model": "claude-sonnet-5-5",
       "api_usd": 6,
       "output_tokens": 300000,
-      "days": 1
+      "days": 1,
+      "has_unpriced": 0
     },
     {
       "period": "2026-11-10",
       "model": "claude-sonnet-5-5",
       "api_usd": 6,
       "output_tokens": 300000,
-      "days": 1
+      "days": 1,
+      "has_unpriced": 0
     },
     {
       "period": "2026-11-14",
       "model": "claude-sonnet-5-5",
       "api_usd": 6,
       "output_tokens": 300000,
-      "days": 1
+      "days": 1,
+      "has_unpriced": 0
     }
   ],
   "before_totals": [
@@ -30,7 +33,8 @@
       "requests": 2,
       "days": 1,
       "merged_prs": 0,
-      "commits": 0
+      "commits": 0,
+      "has_unpriced": 0
     },
     {
       "period": "2026-11-10",
@@ -39,7 +43,8 @@
       "requests": 2,
       "days": 1,
       "merged_prs": 0,
-      "commits": 0
+      "commits": 0,
+      "has_unpriced": 0
     },
     {
       "period": "2026-11-14",
@@ -48,7 +53,8 @@
       "requests": 2,
       "days": 1,
       "merged_prs": 0,
-      "commits": 0
+      "commits": 0,
+      "has_unpriced": 0
     }
   ],
   "corrected_models": [
@@ -57,21 +63,24 @@
       "model": "claude-sonnet-5-5",
       "api_usd": 6,
       "output_tokens": 300000,
-      "days": 1
+      "days": 1,
+      "has_unpriced": 0
     },
     {
       "period": "2026-11-10",
       "model": "claude-sonnet-5-5",
       "api_usd": 6,
       "output_tokens": 300000,
-      "days": 1
+      "days": 1,
+      "has_unpriced": 0
     },
     {
       "period": "2026-11-14",
       "model": "claude-sonnet-5-5",
       "api_usd": 6,
       "output_tokens": 300000,
-      "days": 1
+      "days": 1,
+      "has_unpriced": 0
     }
   ],
   "corrected_totals": [
@@ -82,7 +91,8 @@
       "requests": 2,
       "days": 1,
       "merged_prs": 0,
-      "commits": 0
+      "commits": 0,
+      "has_unpriced": 0
     },
     {
       "period": "2026-11-10",
@@ -91,7 +101,8 @@
       "requests": 2,
       "days": 1,
       "merged_prs": 0,
-      "commits": 0
+      "commits": 0,
+      "has_unpriced": 0
     },
     {
       "period": "2026-11-14",
@@ -100,7 +111,8 @@
       "requests": 2,
       "days": 1,
       "merged_prs": 0,
-      "commits": 0
+      "commits": 0,
+      "has_unpriced": 0
     }
   ],
   "complete": {

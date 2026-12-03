@@ -140,16 +140,16 @@ def _strip_jsonc(text):
             i += 1
     return ''.join(res)
 
-def jload(p):
+def jload(p, on_error=failed):
     try:
         with open(p) as fh:
             return json.loads(_strip_jsonc(fh.read()))
     except OSError as e:
         if not _is_absent(e):
-            failed(e)
+            on_error(e)
         return None
     except ValueError as e:
-        failed(kind='invalid_config')
+        on_error(kind='invalid_config')
         return None
 
 _claude_homes_cache = None
@@ -728,8 +728,11 @@ def agy_gen_rows(dbp):
 def antigravity():
     import bisect
     model = ''
+    config_errors = Counter()
+    def config_error(error=None, kind=None):
+        config_errors[kind or error_class(error)] += 1
     for sp in ('.gemini/antigravity-cli/settings.json', '.gemini/antigravity/settings.json', '.gemini/settings.json'):
-        cfg = jload(os.path.join(H, sp))
+        cfg = jload(os.path.join(H, sp), config_error)
         if isinstance(cfg, dict):
             mv = cfg.get('model')
             if isinstance(mv, dict): mv = mv.get('name')
@@ -866,6 +869,12 @@ def antigravity():
                 events.append({'provider': 'antigravity', 'kind': 'cap', 'ts': t, 'session': cid, 'file': os.path.basename(f),
                                'resets_at': int(ep_ + left), 'resets_in_hours': round(left / 3600, 2),
                                'text': l[l.find('RESOURCE_EXHAUSTED'):][:160], 'account': login_at(t)})
+    if config_errors:
+        if not model and stats['agy_steps_without_model']:
+            for kind, count in config_errors.items():
+                errors[(reader, kind)] += count
+        else:
+            stats['optional_config_errors'] = dict(config_errors)
     return {'settings_model': model, 'log_model_mentions': dict(stats_models),
             'logins': sorted(set(a for _, a in logins)), 'login_timeline': [{'ts': t, 'account': a} for t, a in logins if True][:2000],
             'model_timeline': [{'ts': t, 'model': m, 'file': fl} for t, m, fl in model_tl], 'step_keys': dict(step_keys),
@@ -912,7 +921,7 @@ def meter_usage():
                     for r in c.execute("SELECT id, hour_ms, harness, model, input_uncached, cache_read, cache_write_5m + cache_write_1h, output, reasoning, events, reported_usd "
                                        "FROM usage WHERE harness IN ('omp', 'dsh-tui') AND hour_ms >= ?", (int(CUT_M * 1000),)):
                         out.append(list(r))
-                elif not (tables & {'pr', 'cwd_repo', 'sessions', 'files'}):
+                elif not ({'repo', 'pr', 'merged_ms'} <= {row[1] for row in c.execute('PRAGMA table_info(pr)')}):
                     failed(kind='missing_table')
         except Exception as e:
             failed(e)

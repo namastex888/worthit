@@ -517,7 +517,7 @@ export function buildData(report, g, cfg, scanInfo) {
   // Keep the reporting window fixed while the forge requests are running.
   const now = g?.windowEnd ?? Date.now(), w1 = now - 7 * DAY, w0 = now - 14 * DAY;
   const act = (report.activity || []).map(a => ({ ...a, t: Date.parse(a.hour + ':00:00Z') }));
-  const cur = act.filter(a => a.t >= w1), prev = act.filter(a => a.t >= w0 && a.t < w1), sum = (rows, f) => rows.reduce((s, a) => s + (a[f] || 0), 0);
+  const cur = act.filter(a => a.t >= w1 && a.t <= now), prev = act.filter(a => a.t >= w0 && a.t < w1), sum = (rows, f) => rows.reduce((s, a) => s + (a[f] || 0), 0);
   const d0 = new Date(now); d0.setHours(0, 0, 0, 0); const days = Array.from({ length: 7 }, (_, i) => d0.getTime() - (6 - i) * DAY), di = t => Math.floor((t - days[0]) / DAY);
   const perDay = (rows, f) => { const o = Array(7).fill(0); for (const a of rows) { const i = di(a.t); if (i >= 0 && i < 7) o[i] += a[f] || 0; } return o; };
   const names = days.map(t => new Date(t).toLocaleDateString('en-US', { weekday: 'short' }));
@@ -528,11 +528,16 @@ export function buildData(report, g, cfg, scanInfo) {
   // measured needs every machine's answer from this run: one that gave no answer (even with a saved scan standing in) or a saved machine with usage left out means use elsewhere may be missing
   const hs = scanInfo.hosts || [], missing = hs.filter(x => x.identity_unknown || x.saved_at || !(x.ok || x.same_as)).map(x => ({ machine: x.alias, saved_scan_at: x.saved_at || null })), leftOut = scanInfo.left_out || [];
   if (scanInfo.local_saved_only) missing.push({ machine: 'local', saved_scan_at: scanInfo.local_saved_scan_at || null });
+  const metadataWarnings = [];
   const scanErrors = [], cacheErrors = [], seenErrAlias = new Set(), seenCacheAlias = new Set();
   for (const [hostKey, info] of Object.entries(report.hosts || report.scan_stats || {})) {
     if (!info || typeof info !== 'object') continue;
     const rawAlias = info.ssh_alias || hostKey.replace(/\.json$/, '');
     const machine = rawAlias === 'local' ? 'this machine' : rawAlias;
+    for (const [kind, count] of Object.entries(info.optional_config_errors || {})) {
+      if (['invalid_config', 'permission_denied', 'read_failed'].includes(kind) && Number.isSafeInteger(count) && count > 0)
+        metadataWarnings.push(`${machine}: optional Antigravity configuration (${kind}, ${count})`);
+    }
     const detail = diagnostics(info);
     if (detail.cache_error && !seenCacheAlias.has(rawAlias)) {
       seenCacheAlias.add(rawAlias);
@@ -559,7 +564,7 @@ export function buildData(report, g, cfg, scanInfo) {
   });
   const allMachines = measuredAt(now) && !scanErrors.length;
   const usageCompared = allMachines && measuredAt(w1);
-  const pricedAt = end => measuredAt(end) && !scanErrors.length && !act.some(a => a.t >= end - 7 * DAY && a.t < end && a.has_unpriced);
+  const pricedAt = end => measuredAt(end) && !scanErrors.length && !act.some(a => a.t >= end - 7 * DAY && (a.t < end || (end === now && a.t === end)) && a.has_unpriced);
   const pricedNow = pricedAt(now), pricedBefore = pricedAt(w1);
   // Ledger weeks carry no machine check. Only known retirement/lost-log blockers
   // justify historical proof; today's answers never certify a ledger week.
@@ -634,7 +639,7 @@ export function buildData(report, g, cfg, scanInfo) {
     const model = /^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$/.test(row.model || '') ? row.model : 'unknown';
     unpricedModels[model] = (unpricedModels[model] || 0) + row.output;
   }
-  const warnings = [];
+  const warnings = [...metadataWarnings];
   for (const e of scanErrors) warnings.push(`${e.machine}: ${e.error_count} scan error(s): ${errorDetail(e)}`);
   for (const c of cacheErrors) warnings.push(`${c.machine}: scan cache disabled (${c.error})`);
   if (Object.keys(unpricedModels).length) {

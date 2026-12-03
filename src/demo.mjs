@@ -41,7 +41,14 @@ export function demoData({ git = true } = {}) {
   D.scan_errors = []; D.warnings = []; D.unpriced_models_output_tokens = {};
   for (const tool of D.tools) tool.unpriced_output_tokens = 0;
   for (const month of D.months) month.has_unpriced = 0;
-  for (const plan of D.plans) plan.has_unpriced = false;
+  for (const plan of D.plans) {
+    plan.has_unpriced = false;
+    plan.weeks = plan.history.map((usd, i, history) => {
+      const ago = history.length - i - 1;
+      return { weeks_ago: ago, to: new Date(now - ago * 7 * 864e5).toISOString().slice(0, 10), usd,
+        ...(ago === 0 ? { proof: plan.proof } : {}) };
+    });
+  }
   for (const plan of D.plans) plan.not_compared = plan.proof !== 'measured' ? ['floor'] : plan.change_vs_last_week_pct == null ? ['no_baseline'] : [];
   D.generated_at = now.toISOString(); D.week = { from: new Date(now - 7 * 864e5).toISOString().slice(0, 10), to: now.toISOString().slice(0, 10) };
   D.projects.delivery = git ? demoDelivery(D, now) : null;

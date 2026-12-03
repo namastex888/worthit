@@ -87,7 +87,7 @@ try {
   assert.equal(W.safe_to_post, false, 'unpriced plan must not be safe_to_post');
   assert.equal(W.plans[0].proof, 'floor');
   assert.ok(W.plans[0].not_compared.includes('unpriced_model'), 'weekly plan keeps unpriced_model in not_compared');
-  assert.match(W.text, /at least.*prices missing/);
+  assert.match(W.text, /at least.*no priced usage.*missing prices/);
   assert.equal(W.plans[0].has_unpriced, true);
   assert.ok(W.reasons.some(r => /unpriced models.*claude-haiku-6-tiny/i.test(r)), 'weekly reasons discloses unpriced rates');
   assert.deepEqual(W.unpriced_models_output_tokens, D.unpriced_models_output_tokens, 'weekly JSON includes unpriced_models_output_tokens');

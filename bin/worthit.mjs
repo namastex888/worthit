@@ -493,7 +493,7 @@ function Main({ cfg }) {
     return () => clearInterval(t); }, []);
   const collected = past.some(p => p.kind === 'steps');
   return h(Box, { flexDirection: 'column', marginTop: 1 },
-    h(Static, { items: past }, it => it.kind === 'steps' ? h(Box, { key: it.id, flexDirection: 'column' }, ...it.steps.map((s, i) => h(StepLine, { key: i, s, i, total: it.steps.length, f: 0 })))
+    h(Static, { items: past, style: { width: W } }, it => it.kind === 'steps' ? h(Box, { key: it.id, flexDirection: 'column' }, ...it.steps.map((s, i) => h(StepLine, { key: i, s, i, total: it.steps.length, f: 0 })))
       : h(Box, { key: it.id, flexDirection: 'column', marginBottom: 1 }, h(Title, { label: it.label || (it.id === 'dash' ? 'YOUR WEEK' : '› ' + it.q), live: it, f: 0, who: it.who || who }), it.show === false ? null : it.lines ? h(Text, {}, it.lines.join('\n')) : h(View, { spec: it.show || it.spec, k: it.id }))),
     collected ? null : h(Box, { flexDirection: 'row' }, h(Box, { flexDirection: 'column', width: showPet ? cols - PETW - 1 : undefined, flexShrink: 1 }, ...steps.map((s, i) => h(StepLine, { key: i, s, i, total: steps.length, f, wd: showPet ? Math.min(W, cols - PETW - 1) : W }))), showPet && !fail ? petBox() : null),
     fail ? h(Text, { color: 'red' }, '✖ ' + fail) : null,

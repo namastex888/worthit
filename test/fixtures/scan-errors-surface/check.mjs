@@ -377,6 +377,19 @@ c=sqlite3.connect(sys.argv[1], isolation_level=None);c.execute("BEGIN EXCLUSIVE"
     METER_STATE_DIR: path.join(homeCorruptCfg, '.meter'),
     WORTHIT_HOME: path.join(tmp, 'store-corrupt-cfg'),
   };
+  const optionalConfig = invoke(['--json', '--hosts', 'none', '--git', 'no', '--ai', 'no', '--no-files'], envCorruptCfg);
+  assert.equal(optionalConfig.status, 0, optionalConfig.stderr);
+  const optionalRun = JSON.parse(optionalConfig.stdout);
+  assert.deepEqual(optionalRun.scan_errors, []);
+  assert.ok(optionalRun.warnings.some(w => w.includes('optional Antigravity configuration (invalid_config, 1)')));
+  function requireSettingsModel(base) {
+    const dir = path.join(base, '.gemini/antigravity/brain/example/.system_generated/logs');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'transcript.jsonl'), JSON.stringify({
+      created_at: '2026-11-13T11:30:00Z', input_tokens: 1, output_tokens: 1,
+    }) + '\n');
+  }
+  requireSettingsModel(homeCorruptCfg);
   const scanCorruptCfg = spawnSync(python, [path.join(root, 'core/extract_usage.py'), '21'], { cwd: root, env: envCorruptCfg, encoding: 'utf8' });
   assert.equal(scanCorruptCfg.status, 0, scanCorruptCfg.stderr);
   const resCorruptCfg = JSON.parse(scanCorruptCfg.stdout);
@@ -391,6 +404,7 @@ c=sqlite3.connect(sys.argv[1], isolation_level=None);c.execute("BEGIN EXCLUSIVE"
 
   // Case E3 (W1 EACCES): Unreadable ~/.gemini/settings.json still records OSError scan error, floor, exit 3, safe_to_post: false.
   if (!process.getuid || process.getuid() !== 0) {
+    requireSettingsModel(homeJsonc);
     const lockedGeminiCfg = path.join(homeJsonc, '.gemini/settings.json');
     fs.chmodSync(lockedGeminiCfg, 0o000);
     blockedFiles.push(lockedGeminiCfg);

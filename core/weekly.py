@@ -41,6 +41,11 @@ for p in sorted(glob.glob(os.path.join(RUN, '*.json'))):
                 'meter_log_readings': len(r.get('meter_readings') or []),
                 'claude_messages': st.get('claude_messages', 0), 'codex_files': st.get('codex_files', 0),
                 'agy_files': st.get('agy_files', 0)}
+    optional = st.get('optional_config_errors')
+    if isinstance(optional, dict):
+        hosts[h]['optional_config_errors'] = {kind: count for kind, count in optional.items()
+                                               if kind in ('invalid_config', 'permission_denied', 'read_failed')
+                                               and type(count) is int and count > 0}
     ACC[h] = r.get('accounts') or {}
     homes = ACC[h].get('claude_current_login') or []
     single_login[h] = isinstance(homes, list) and len([h_ for h_ in homes if h_.get('account') not in (None, 'unattributed')]) == 1
