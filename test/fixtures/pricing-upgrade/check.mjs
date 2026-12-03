@@ -24,7 +24,14 @@ function scenario(name, check) {
     const setup = spawnSync(python, [path.join(root, 'test/support/materialize.py'), path.join(root, 'test/sources/box-a'), home], { env });
     assert.equal(setup.status, 0);
     const log = path.join(home, '.claude/projects/example/usage.jsonl');
-    fs.writeFileSync(log, fs.readFileSync(log, 'utf8').replaceAll('claude-sonnet-5-5','unlisted-model'));
+    const unlisted = fs.readFileSync(log, 'utf8').trim().split('\n').map(line => {
+      const row = JSON.parse(line);
+      row.message.model = 'unlisted-model';
+      row.message.usage.input_tokens = row.message.usage.output_tokens;
+      row.message.usage.output_tokens = 0;
+      return JSON.stringify(row);
+    });
+    fs.writeFileSync(log, unlisted.join('\n') + '\n');
     const seed = path.join(tmp, 'seed.db'), seedDb = new DatabaseSync(seed);
     seedDb.exec(oldSchema);
     seedDb.close();
@@ -73,7 +80,9 @@ scenario('failed migration rolls back and exits one', ({db, cli}) => {
   assert.ok(!db.prepare('PRAGMA table_info(day_provider)').all().some(c => c.name === 'has_unpriced'));
 });
 scenario('a meter with only unpriced usage is a zero-dollar floor', ({scan}) => {
-  const plan = scan().plans.find(p => p.key === 'claude');
+  const data = scan();
+  assert.equal(data.unpriced_models_output_tokens['unlisted-model'], 0);
+  const plan = data.plans.find(p => p.key === 'claude');
   assert.equal(plan.proof, 'floor');
   assert.equal(plan.has_unpriced, true);
   assert.equal(plan.usd_per_full_week, 0);

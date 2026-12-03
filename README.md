@@ -42,6 +42,20 @@ You do not have to read tables. Type a question in the bar at the bottom ("which
 
 A plan marked **measured** was read from its own meter with every machine accounted for. A plan marked **at least** is a value floor: use may be missing from an unread or left-out machine, or logs may have lost hours or days preserved in a saved scan even though the machine answered. Look for the named machine note, such as **kept N older days**; a floor is not compared week to week.
 
+Unlisted model usage keeps its requests and tokens. API-list dollars include priced usage only.
+When `plans[].has_unpriced` is true, read both the dollars and multiple as **at least**.
+A reader error lowers the plans that depend on that source. The run groups errors by machine, tool
+and class in `scan_errors`. Either a scan error or missing prices in a current allowance makes
+`weekly` unsafe. Exit 3 still saves and prints the checkpoint. `--allow-partial` changes only the exit.
+
+The first updating scan adds nullable pricing flags to the daily ledgers and allowance observations.
+Older saved days keep their dollars and unknown coverage on rescan. A monthly or daily flag of 1
+means **at least**. Monthly weekly limits and changes require measured observations with known
+complete pricing. Released older builds stop saving daily rows on the upgraded store. Use the
+updated CLI on every machine that writes to that store. A newer schema produces a warning.
+Invalid `--ai` or `--git` arguments exit 2. Store write failures exit 1.
+
+
 PR, feature and commit counts marked **at least** have incomplete Git source coverage for that count, separately from plan measurement. Sources include logged-in code-host accounts, the local usagemeter store and local `git log`; a failed source or a missing recent checkout can leave a count incomplete. Costs labelled **partial PR count** or **partial feature count** use that partial denominator and drop the comparison; the costs themselves are not lower bounds.
 
 ## Share a stat
@@ -315,7 +329,7 @@ After 14 days without an answer, machine notes suggest the command.
 A week can be measured when every active machine answers, none is left out, no saved
 retained unit overlaps the week, and its start is on or after every retirement time.
 Ledger weeks carry no machine check: `weeks[].proof` is present on week 0, or
-`floor` on a ledger week blocked by retirement or retained data; otherwise it is absent.
+`floor` on a ledger week with unpriced usage or blocked by retirement or retained data; otherwise it is absent.
 A pre-retirement week stays a floor; notes name the machine and the first possible
 measured week end. Week-over-week changes require two measured weeks.
 `--since YYYY-MM-DD` states nothing ran after that date (UTC midnight). It cannot precede

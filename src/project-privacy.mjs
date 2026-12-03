@@ -1,3 +1,5 @@
+import { diagnostics } from './evidence.mjs';
+
 // Project identities stay local, including text typed into an AI question/share request.
 const STATIC_KEYS = new Set([
   'plan', 'tool', 'proof', 'provider', 'model', 'models', 'key', 'color',
@@ -34,6 +36,7 @@ export function redactProjectValues(value, data, key = '', parentKey = '') {
   return value;
 }
 export function dataForAgent(data) {
-  const { projects, project_activity, heat, ...rest } = data;
+  const { projects, project_activity, heat, audit_log, warnings, scan_errors, ...rest } = data;
+  if (scan_errors) rest.scan_errors = scan_errors.map(row => diagnostics(row));
   return JSON.stringify(redactProjectValues({ ...rest, ...(heat ? { busiest: heat.note } : {}) }, data));
 }

@@ -175,7 +175,7 @@ check('#130: demo floor labels fit the limit trend box', () => {
   for (const plan of floors) {
     const line = lines.find(line => strip(line).includes(plan.plan.replace(' AI', '')));
     assert.equal(len(line), 39);
-    assert.match(strip(line), /\bfloor(?:[ :·]+not compared)?\s*│$/, 'floor label ends on a whole word');
+    assert.match(strip(line), /\bat least\s*│$/, 'floor label ends on a whole word');
     assert.doesNotMatch(strip(line), /[▲▼]|\d+%/);
   }
   save('floor-trend-dashboard.html', surfacesHtml(lines));

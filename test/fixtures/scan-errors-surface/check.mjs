@@ -59,10 +59,11 @@ try {
     assert.equal(dataA.plans.find(p => p.key === 'claude').proof, 'floor', 'scan error must force floor proof');
     assert.deepEqual(dataA.machines_missing, [], 'H2: scan error machine must NOT be falsely listed in machines_missing');
     assert.ok(Array.isArray(dataA.scan_errors) && dataA.scan_errors.length > 0, 'scan_errors must be populated');
-    assert.ok(dataA.scan_errors[0].errors.some(e => e.includes('unreadable.jsonl')), 'scan_errors names unreadable file');
+    assert.ok(dataA.scan_errors[0].errors.some(e => e.provider === 'claude' && e.class === 'permission_denied'), 'scan_errors names unreadable file');
     assert.ok(Array.isArray(dataA.warnings) && dataA.warnings.some(w => /scan error/i.test(w)), 'warnings discloses scan error');
+    assert.ok(!JSON.stringify(dataA.scan_errors).includes('unreadable.jsonl'));
     const auditText = fs.readFileSync(dataA.audit_log, 'utf8');
-    assert.match(auditText, /scan error.*unreadable\.jsonl/);
+    assert.match(auditText, /scan error.*permission_denied/);
 
     const weeklyA = invoke(['weekly', '--hosts', 'none', '--no-files'], { WORTHIT_HOME: path.join(tmp, 'store-a') });
     assert.equal(weeklyA.status, 3, `weekly must exit 3 on scan errors (got ${weeklyA.status})`);
@@ -71,7 +72,7 @@ try {
     assert.equal(wDataA.plans.find(p => p.plan === 'Claude Ultra').proof, 'floor');
     assert.deepEqual(wDataA.machines_missing, [], 'H2: weekly JSON must NOT falsely label scan-error machine as missing');
     assert.ok(Array.isArray(wDataA.scan_errors) && wDataA.scan_errors.length === 1, 'H2: weekly JSON surfaces scan_errors');
-    assert.ok(wDataA.reasons.some(r => /scan error.*unreadable\.jsonl/i.test(r)), 'H2: weekly reasons surfaces real scan error');
+    assert.ok(wDataA.reasons.some(r => /scan error.*permission_denied/i.test(r)), 'H2: weekly reasons surfaces real scan error');
     assert.ok(!wDataA.reasons.some(r => /no fresh answer/i.test(r)), 'H2: weekly reasons must not misreport as no fresh answer');
 
     fs.chmodSync(unreadable, 0o644);
@@ -91,7 +92,7 @@ try {
     const dataDirErr = JSON.parse(runDirErr.stdout);
     assert.equal(dataDirErr.plans.find(p => p.key === 'claude').proof, 'floor', 'H1: chmod 000 dir must drop proof from measured');
     assert.deepEqual(dataDirErr.machines_missing, [], 'H1+H2: chmod 000 dir must not mislabel machine missing');
-    assert.ok(dataDirErr.scan_errors.some(e => e.errors.some(msg => msg.includes('locked-sub'))), 'H1: scan_errors records unreadable subdir');
+    assert.ok(dataDirErr.scan_errors.some(e => e.errors.some(msg => msg.provider === 'claude' && msg.class === 'permission_denied')), 'H1: scan_errors records unreadable subdir');
 
     const weeklyDirErr = invoke(['weekly', '--hosts', 'none', '--no-files'], { WORTHIT_HOME: path.join(tmp, 'store-dir-err') });
     assert.equal(weeklyDirErr.status, 3, `H1: weekly must exit 3 on chmod 000 log dir (got ${weeklyDirErr.status})`);
@@ -99,8 +100,8 @@ try {
     assert.equal(wDirErr.safe_to_post, false, 'H1: chmod 000 log dir must set safe_to_post: false');
     assert.equal(wDirErr.plans.find(p => p.plan === 'Claude Ultra').proof, 'floor');
     assert.deepEqual(wDirErr.machines_missing, []);
-    assert.ok(wDirErr.scan_errors.some(e => e.errors.some(msg => msg.includes('locked-sub'))), 'H1: weekly JSON includes subdir scan_errors');
-    assert.ok(wDirErr.reasons.some(r => /scan error.*locked-sub/i.test(r)), 'H1: weekly reasons names unreadable subdir');
+    assert.ok(wDirErr.scan_errors.some(e => e.errors.some(msg => msg.provider === 'claude' && msg.class === 'permission_denied')), 'H1: weekly JSON includes subdir scan_errors');
+    assert.ok(wDirErr.reasons.some(r => /scan error.*permission_denied/i.test(r)), 'H1: weekly reasons names unreadable subdir');
 
     fs.chmodSync(lockedSub, 0o700);
     fs.rmSync(lockedSub, { recursive: true, force: true });
@@ -119,14 +120,14 @@ try {
     assert.equal(runCfgErr.status, 0, runCfgErr.stderr);
     const dataCfgErr = JSON.parse(runCfgErr.stdout);
     assert.equal(dataCfgErr.plans.find(p => p.key === 'claude').proof, 'floor', 'chmod 000 ~/.config must drop proof from measured to floor');
-    assert.ok(dataCfgErr.scan_errors.some(e => e.errors.some(msg => msg.includes('.config'))), 'scan_errors records unreadable ~/.config');
+    assert.ok(dataCfgErr.scan_errors.some(e => e.errors.some(msg => msg.provider === 'claude' && msg.class === 'permission_denied')), 'scan_errors records unreadable ~/.config');
 
     const weeklyCfgErr = invoke(['weekly', '--hosts', 'none', '--no-files'], { WORTHIT_HOME: path.join(tmp, 'store-cfg-err') });
     assert.equal(weeklyCfgErr.status, 3, `weekly must exit 3 on chmod 000 ~/.config (got ${weeklyCfgErr.status})`);
     const wCfgErr = JSON.parse(weeklyCfgErr.stdout);
     assert.equal(wCfgErr.safe_to_post, false, 'chmod 000 ~/.config must set safe_to_post: false');
     assert.equal(wCfgErr.plans.find(p => p.plan === 'Claude Ultra').proof, 'floor');
-    assert.ok(wCfgErr.scan_errors.some(e => e.errors.some(msg => msg.includes('.config'))), 'weekly scan_errors names unreadable ~/.config');
+    assert.ok(wCfgErr.scan_errors.some(e => e.errors.some(msg => msg.provider === 'claude' && msg.class === 'permission_denied')), 'weekly scan_errors names unreadable ~/.config');
 
     fs.chmodSync(cfgDir, 0o700);
     fs.rmSync(cfgDir, { recursive: true, force: true });
@@ -149,8 +150,8 @@ try {
     const wAltErr = JSON.parse(weeklyAltErr.stdout);
     assert.equal(wAltErr.safe_to_post, false, 'inaccessible CLAUDE_CONFIG_DIR/CODEX_HOME must set safe_to_post: false');
     assert.equal(wAltErr.plans.find(p => p.plan === 'Claude Ultra').proof, 'floor');
-    assert.ok(wAltErr.scan_errors.some(e => e.errors.some(msg => msg.includes('claude-alt'))), 'scan_errors names inaccessible CLAUDE_CONFIG_DIR');
-    assert.ok(wAltErr.scan_errors.some(e => e.errors.some(msg => msg.includes('codex-alt'))), 'scan_errors names inaccessible CODEX_HOME');
+    assert.ok(wAltErr.scan_errors.some(e => e.errors.some(msg => msg.provider === 'claude' && msg.class === 'permission_denied')), 'scan_errors names inaccessible CLAUDE_CONFIG_DIR');
+    assert.ok(wAltErr.scan_errors.some(e => e.errors.some(msg => msg.provider === 'codex' && msg.class === 'permission_denied')), 'scan_errors names inaccessible CODEX_HOME');
 
     fs.chmodSync(lockedParent, 0o700);
     fs.rmSync(lockedParent, { recursive: true, force: true });
@@ -167,7 +168,7 @@ try {
     const wCfgFileErr = JSON.parse(weeklyCfgFileErr.stdout);
     assert.equal(wCfgFileErr.safe_to_post, false);
     assert.equal(wCfgFileErr.plans.find(p => p.plan === 'Claude Ultra').proof, 'floor');
-    assert.ok(wCfgFileErr.scan_errors.some(e => e.errors.some(msg => msg.includes('.claude.json'))), 'scan_errors names unreadable .claude.json');
+    assert.ok(wCfgFileErr.scan_errors.some(e => e.errors.some(msg => msg.provider === 'claude' && msg.class === 'permission_denied')), 'scan_errors names unreadable .claude.json');
 
     fs.chmodSync(lockedCfgFile, 0o644);
     fs.unlinkSync(lockedCfgFile);
@@ -199,10 +200,10 @@ try {
   const scanB = spawnSync(python, [path.join(root, 'core/extract_usage.py'), '21'], { cwd: root, env: envB, encoding: 'utf8' });
   assert.equal(scanB.status, 0, scanB.stderr);
   const resB = JSON.parse(scanB.stdout);
-  assert.ok(resB.errors.some(e => e.includes('meter store')), 'extract_usage records meter.db error');
-  assert.ok(resB.errors.some(e => e.includes('agy db')), 'extract_usage records agy_gen_rows error');
+  assert.ok(resB.errors.some(e => e.provider === 'meter' && e.class === 'read_failed'), 'extract_usage records meter.db error');
+  assert.ok(resB.errors.some(e => e.provider === 'antigravity' && e.class === 'read_failed'), 'extract_usage records agy_gen_rows error');
   if (!process.getuid || process.getuid() !== 0) {
-    assert.ok(resB.errors.some(e => e.includes('agy log')), 'extract_usage records agy log OSError');
+    assert.ok(resB.errors.some(e => e.provider === 'antigravity' && e.class === 'permission_denied'), 'extract_usage records agy log OSError');
   }
   assert.ok(resB.error_count >= resB.errors.length);
 
@@ -232,7 +233,7 @@ c=sqlite3.connect(sys.argv[1], isolation_level=None);c.execute("BEGIN EXCLUSIVE"
     });
     assert.equal(lockScan.status, 0, lockScan.stderr);
     const lockRes = JSON.parse(lockScan.stdout);
-    assert.ok(lockRes.errors.some(e => /meter store.*locked/i.test(e)), `expected lock error in ${JSON.stringify(lockRes.errors)}`);
+    assert.ok(lockRes.errors.some(e => e.provider === 'meter' && e.class === 'database_locked'), `expected lock error in ${JSON.stringify(lockRes.errors)}`);
   } finally {
     locker.kill('SIGKILL');
   }
@@ -268,7 +269,7 @@ c=sqlite3.connect(sys.argv[1], isolation_level=None);c.execute("BEGIN EXCLUSIVE"
   });
   assert.equal(emptyMeterScan.status, 0, emptyMeterScan.stderr);
   const emptyMeterRes = JSON.parse(emptyMeterScan.stdout);
-  assert.ok(emptyMeterRes.errors.some(e => /meter store.*missing usage table/i.test(e)), `empty meter.db must record error, got ${JSON.stringify(emptyMeterRes.errors)}`);
+  assert.ok(emptyMeterRes.errors.some(e => e.provider === 'meter' && e.class === 'missing_table'), `empty meter.db must record error, got ${JSON.stringify(emptyMeterRes.errors)}`);
 
   // Case C: >5 errors are NOT truncated to [:5] in weekly.py or buildData(), and error_count preserves >50 total.
   const homeMany = path.join(tmp, 'home-many');
@@ -283,12 +284,12 @@ c=sqlite3.connect(sys.argv[1], isolation_level=None);c.execute("BEGIN EXCLUSIVE"
     const envMany = { ...env, HOME: homeMany, CLAUDE_CONFIG_DIR: path.join(homeMany, '.claude'), METER_STATE_DIR: path.join(homeMany, '.meter'), WORTHIT_HOME: path.join(tmp, 'store-many') };
     const manyScan = spawnSync(python, [path.join(root, 'core/extract_usage.py'), '21'], { cwd: root, env: envMany, encoding: 'utf8' });
     const manyRes = JSON.parse(manyScan.stdout);
-    assert.equal(manyRes.errors.length, 50);
+    assert.deepEqual(manyRes.errors, [{provider: 'claude', class: 'permission_denied', count: 55}]);
     assert.equal(manyRes.error_count, 55);
     const manyJson = invoke(['--json', '--no-files', '--git', 'no', '--ai', 'no', '--hosts', 'none'], envMany);
     assert.equal(manyJson.status, 0, manyJson.stderr);
     const manyData = JSON.parse(manyJson.stdout);
-    assert.equal(manyData.scan_errors[0].errors.length, 50, 'weekly.py/collect.mjs must not truncate errors to 5');
+    assert.deepEqual(manyData.scan_errors[0].errors, manyRes.errors);
     assert.equal(manyData.scan_errors[0].error_count, 55);
     for (const f of blockedFiles.splice(0)) fs.chmodSync(f, 0o644);
   }
@@ -315,13 +316,13 @@ c=sqlite3.connect(sys.argv[1], isolation_level=None);c.execute("BEGIN EXCLUSIVE"
   assert.equal(directRes.usd_per_merged_pr, null);
   assert.equal(directRes.proj_floor, true);
   assert.deepEqual(directRes.machines_missing, [], 'H2: remote scan error must not appear in machines_missing');
-  assert.equal(directRes.scan_errors[0].errors.length, 6);
+  assert.equal(directRes.scan_errors[0].errors[0].count, 6);
   assert.deepEqual(directRes.weekly_missing, [], 'H2: weekly JSON machines_missing stays empty');
-  assert.equal(directRes.weekly_scan_errors[0].errors.length, 6, 'H2: weekly JSON includes scan_errors');
-  assert.ok(directRes.weekly_reasons.some(r => /box-b: scan error \(6\): walk \/logs\/locked/.test(r)), 'H2: weekly reasons shows real scan error');
+  assert.equal(directRes.weekly_scan_errors[0].errors[0].count, 6, 'H2: weekly JSON includes scan_errors');
+  assert.ok(directRes.weekly_reasons.some(r => /box-b: scan error \(6\): unknown read_failed 6/.test(r)), 'H2: weekly reasons shows real scan error');
   assert.ok(!directRes.weekly_reasons.some(r => /no fresh answer/i.test(r)), 'H2: weekly reasons does not say no fresh answer');
   assert.equal(directRes.safe_to_post, false);
-  assert.ok(directRes.notes.some(n => /box-b: scan error \(6\): walk \/logs\/locked/.test(n)), 'H2: machineNotes shows real scan error');
+  assert.ok(directRes.notes.some(n => /box-b: scan error \(6\): unknown read_failed 6/.test(n)), 'H2: machineNotes shows real scan error');
   assert.ok(!directRes.notes.some(n => /no answer, not counted/i.test(n)), 'H2: machineNotes must not say no answer, not counted');
   assert.match(directRes.rendered, /box-b: scan error \(6\)/, 'H2: PlanRanking renders scan error');
   assert.doesNotMatch(directRes.rendered, /no answer, not counted/i, 'H2: PlanRanking must not render false no answer');
@@ -379,14 +380,14 @@ c=sqlite3.connect(sys.argv[1], isolation_level=None);c.execute("BEGIN EXCLUSIVE"
   const scanCorruptCfg = spawnSync(python, [path.join(root, 'core/extract_usage.py'), '21'], { cwd: root, env: envCorruptCfg, encoding: 'utf8' });
   assert.equal(scanCorruptCfg.status, 0, scanCorruptCfg.stderr);
   const resCorruptCfg = JSON.parse(scanCorruptCfg.stdout);
-  assert.ok(resCorruptCfg.errors.some(e => e.includes('settings.json') && /expecting value/i.test(e)),
+  assert.ok(resCorruptCfg.errors.some(e => e.provider === 'antigravity' && e.class === 'invalid_config'),
     `corrupt settings.json must record ValueError scan error, got ${JSON.stringify(resCorruptCfg.errors)}`);
   const weeklyCorruptCfg = invoke(['weekly', '--hosts', 'none', '--no-files'], envCorruptCfg);
   assert.equal(weeklyCorruptCfg.status, 3, `weekly must exit 3 on corrupt settings.json (got ${weeklyCorruptCfg.status})`);
   const wCorruptCfg = JSON.parse(weeklyCorruptCfg.stdout);
   assert.equal(wCorruptCfg.safe_to_post, false);
-  assert.equal(wCorruptCfg.plans.find(p => p.plan === 'Claude Ultra').proof, 'floor');
-  assert.ok(wCorruptCfg.scan_errors.some(e => e.errors.some(msg => msg.includes('settings.json'))), 'weekly scan_errors names corrupt settings.json');
+  assert.equal(wCorruptCfg.plans.find(p => p.plan === 'Claude Ultra').proof, 'measured');
+  assert.ok(wCorruptCfg.scan_errors.some(e => e.errors.some(msg => msg.provider === 'antigravity' && msg.class === 'invalid_config')), 'weekly scan_errors names corrupt settings.json');
 
   // Case E3 (W1 EACCES): Unreadable ~/.gemini/settings.json still records OSError scan error, floor, exit 3, safe_to_post: false.
   if (!process.getuid || process.getuid() !== 0) {
@@ -397,8 +398,8 @@ c=sqlite3.connect(sys.argv[1], isolation_level=None);c.execute("BEGIN EXCLUSIVE"
     assert.equal(weeklyLockedGemini.status, 3, `weekly must exit 3 on unreadable ~/.gemini/settings.json (got ${weeklyLockedGemini.status})`);
     const wLockedGemini = JSON.parse(weeklyLockedGemini.stdout);
     assert.equal(wLockedGemini.safe_to_post, false);
-    assert.equal(wLockedGemini.plans.find(p => p.plan === 'Claude Ultra').proof, 'floor');
-    assert.ok(wLockedGemini.scan_errors.some(e => e.errors.some(msg => msg.includes('settings.json'))), 'scan_errors names unreadable settings.json');
+    assert.equal(wLockedGemini.plans.find(p => p.plan === 'Claude Ultra').proof, 'measured');
+    assert.ok(wLockedGemini.scan_errors.some(e => e.errors.some(msg => msg.provider === 'antigravity' && msg.class === 'permission_denied')), 'scan_errors names unreadable settings.json');
     fs.chmodSync(lockedGeminiCfg, 0o644);
     blockedFiles.pop();
   }

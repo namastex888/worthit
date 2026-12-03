@@ -34,7 +34,7 @@ try {
         let row = rows.find(r => r.period === periods[i]);
         if (!row) {
           row = { period: periods[i], ...(by === 'model' ? { model: 'fixture-model' } : by === 'tool' ? { tool: 'codex' } : {}),
-            api_usd: 0, output_tokens: 0, ...(!utc ? { requests: 0 } : {}), days: 0 };
+            api_usd: 0, output_tokens: 0, ...(!utc ? { requests: 0 } : {}), days: 0, has_unpriced: null };
           rows.push(row);
         }
         row.api_usd += [7, 5][i]; row.output_tokens += [700, 500][i]; row.days++;

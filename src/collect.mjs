@@ -1,6 +1,7 @@
 // worthit collectors: scan local logs (bundled Python core), price and read the weekly meters, git activity
 // (GitHub search + the usagemeter store), then shape everything into the one DATA object the dashboard draws.
 // AUDIT records collector activity; exclusions are named in the README and audit header.
+import { comparisonReasons, diagnostics, errorDetail } from './evidence.mjs';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process'; import { createRequire } from 'node:module';
 const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');   // loaded here, after quiet.mjs, so its 'experimental' warning stays silent
@@ -182,6 +183,12 @@ export async function scan(cfg, on) {
       }
       audit('note', `${machine}: fresh answer discarded (identity_unknown); declared physical machine uses saved data only`);
     } else {
+      if (data.errors?.length || data.stats?.cache_error) {
+        const detail = diagnostics({ ...data, cache_error: data.stats?.cache_error });
+        data.errors = detail.errors;
+        data.error_count = detail.error_count;
+        if (detail.cache_error) (data.stats ||= {}).cache_error = detail.cache_error;
+      }
       data.machine_id = machineId; data.source_roots = [];
       writeFileAtomic(file, JSON.stringify(data));
     }
@@ -197,7 +204,7 @@ export async function scan(cfg, on) {
   const mergeArgs = [path.join(ROOT, 'core', 'merge_scans.py'), runDir, keepDir, HOSTS_FILE, String(startedAt), String(cfg.days), JSON.stringify([...(localState ? [] : ['local.json']), ...hosts.filter(x => x.ok && !x.saved_at && !x.identity_unknown).map(x => x.alias + '.json')])];
   audit('run', `${py} core/merge_scans.py ${mergeArgs.slice(1).map((a, i) => i < 3 ? tilde(a) : i === 5 ? "'" + a + "'" : a).join(' ')}   (merges saved scans into this run: kept days, retirements, conflicts)`);
   const merged = spawnSync(py, mergeArgs, { env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' }, encoding: 'utf8', maxBuffer: 64 << 20 });
-  if (merged.status) throw new Error('keeping saved scan days failed: ' + String(merged.stderr).trim().split('\n').pop());
+  if (merged.status !== 0) throw new Error('keeping saved scan days failed: ' + String(merged.stderr).trim().split('\n').pop());
   const { retained, retired, conflicts } = JSON.parse(merged.stdout);
   if (declared.size) for (const file of fs.readdirSync(runDir).filter(name => name.endsWith('.json') && withheld.has(name.slice(0, -5)))) {
     const target = path.join(runDir, file), data = readScan(target);
@@ -213,7 +220,7 @@ export async function scan(cfg, on) {
   fs.mkdirSync(keepDir, { recursive: true });
   for (const f of fs.readdirSync(runDir, { withFileTypes: true })) {
     if (!f.isFile() || !f.name.endsWith('.json') || retirement.some(r => f.name === r.machine + '.json')) continue;
-    if (!withheld.has(f.name.slice(0, -5))) copyFileAtomic(path.join(runDir, f.name), path.join(keepDir, f.name));
+    if ((f.name === 'local.json' || hosts.some(h => h.alias + '.json' === f.name && h.ok && !h.saved_at)) && !withheld.has(f.name.slice(0, -5))) copyFileAtomic(path.join(runDir, f.name), path.join(keepDir, f.name));
   }
   const sourceRoots = [];
   for (const machine of declared.keys()) {
@@ -232,7 +239,7 @@ export async function analyse(runDir) {
   const py = ['python3', 'python'].find(has);
   audit('run', `${py} core/weekly.py ${tilde(runDir)}   (prices requests at API list rates, reads the weekly meters)`);
   const r = spawnSync(py, [path.join(ROOT, 'core', 'weekly.py'), runDir], { env: { ...process.env, WORTHIT_OUT: HOME }, encoding: 'utf8', maxBuffer: 64 << 20 });
-  if (r.status) throw new Error('pricing failed: ' + String(r.stderr).trim().split('\n').pop());
+  if (r.status !== 0) throw new Error('pricing failed: ' + String(r.stderr).trim().split('\n').pop());
   const wk = path.join(HOME, 'weeks'), dir = fs.readdirSync(wk).filter(x => /^\d{4}-/.test(x)).sort().pop();
   const f = path.join(wk, dir, 'report.json'); audit('write', tilde(f));
   return JSON.parse(fs.readFileSync(f, 'utf8'));
@@ -327,11 +334,21 @@ export async function git(cfg, on) {
   answer('git log', storeOK && logsOK, ['commits']);
   // Merged pull requests, with what each one was, live in ~/.worthit/worthit.db (table pr_kind): each run only asks the forges for what is new.
   const histFrom = Date.now() - HIST, fresh = []; let db = null;
-  try { fs.mkdirSync(HOME, { recursive: true }); db = new DatabaseSync(path.join(HOME, 'worthit.db')); db.exec('CREATE TABLE IF NOT EXISTS pr_kind (key TEXT PRIMARY KEY, merged_ms INTEGER, kind TEXT); CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);'); } catch { db = null; }
-  const mv = k => { try { const r = db && db.prepare('SELECT v FROM meta WHERE k = ?').get(k); return r ? +r.v : null; } catch { return null; } };
-  const sv = (k, v) => { try { if (db) db.prepare('INSERT OR REPLACE INTO meta VALUES (?, ?)').run(k, String(v)); } catch { /* bookkeeping only */ } };
-  const dv = (...ks) => { try { if (db) { const del = db.prepare('DELETE FROM meta WHERE k = ?'); for (const k of ks) del.run(k); } } catch { /* bookkeeping only */ } };
-  const keep = rows => { fresh.push(...rows); if (!db || !rows.length) return; try { const up = db.prepare('INSERT OR REPLACE INTO pr_kind VALUES (?, ?, ?)'); db.exec('BEGIN'); for (const [k, t, kind] of rows) up.run(k, t, kind); db.exec('COMMIT'); } catch { /* the rows stay in memory for this run */ } };
+  fs.mkdirSync(HOME, { recursive: true });
+  db = new DatabaseSync(path.join(HOME, 'worthit.db'));
+  db.exec('CREATE TABLE IF NOT EXISTS pr_kind (key TEXT PRIMARY KEY, merged_ms INTEGER, kind TEXT); CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT)');
+  const mv = k => db.prepare('SELECT v FROM meta WHERE k = ?').get(k)?.v ?? null;
+  const sv = (k, v) => db.prepare('INSERT OR REPLACE INTO meta (k,v) VALUES (?,?)').run(k, String(v));
+  const dv = (...keys) => { for (const k of keys) db.prepare('DELETE FROM meta WHERE k = ?').run(k); };
+  const keep = rows => {
+    fresh.push(...rows);
+    const insert = db.prepare('INSERT OR REPLACE INTO pr_kind (key,merged_ms,kind) VALUES (?,?,?)');
+    db.exec('BEGIN');
+    try {
+      for (const row of rows) insert.run(...row);
+      db.exec('COMMIT');
+    } catch (e) { db.exec('ROLLBACK'); throw e; }
+  };
   const optional = cli => {
     if (has(cli)) return true;
     audit('note', `${cli} CLI not found: source skipped`); return false;
@@ -353,9 +370,9 @@ export async function git(cfg, on) {
     if (loggedOut) audit('note', 'gh has no logged-in account: source skipped');
     else if (st.status !== 0 || !authors.length) answer('gh discovery', false, ['prs']);
     if (authors.length) audit('net', 'api.github.com/search/issues (through your gh login)');
-    const hasLegacyGh = mv('gh_kind_from_ms') != null || mv('gh_kind_fetched_ms') != null;
+    const hasLegacyGh = mv('gh_kind_owner') != null || mv('gh_kind_from_ms') != null || mv('gh_kind_fetched_ms') != null;
     if (hasLegacyGh && authors.length) audit('note', 'legacy unscoped gh watermark has no recorded author: ignoring it and backfilling per-account watermarks');
-    let allGhAnswered = authors.length > 0;
+    let allGhAnswered = st.status === 0 && authors.length > 0;
     for (const [ai, au] of authors.entries()) { const kFrom = 'gh_kind_from_ms:' + au, kAt = 'gh_kind_fetched_ms:' + au;
     let answered = true;
     const range = async (a, b) => { audit('net', `gh api search/issues q="is:pr is:merged author:${au} merged:${iso(a)}..${iso(b)}" --paginate`);
@@ -365,7 +382,7 @@ export async function git(cfg, on) {
       if (rows.length >= 1000) { answered = false; return false; }
       if (o.code !== 0 || rows.some(r => !Number.isFinite(r[1]))) { answered = false; return false; } keep(rows); return true; };
     const slices = async (from, to) => { let done = to; for (let b = to; b > from; b -= 7 * DAY) { const a = Math.max(from, b - 7 * DAY); if (!await range(a, b)) break; done = a; } return done; };   // newest first; returns how far back it got
-    const cov = mv(kFrom), fetched = mv(kAt), now0 = Date.now();
+    const boundary = mv(kFrom), cov = boundary == null ? null : Number(boundary), fetched = Number(mv(kAt)), now0 = Date.now();
     const recentFrom = cov != null && fetched ? Math.max(cov, fetched - DAY) : since, got = await slices(recentFrom, now0);
     if (got <= recentFrom) { sv(kAt, now0); let from = cov != null && fetched ? cov : recentFrom;
       if (from > histFrom) { on({ pct: .8, detail: `GitHub · earlier weeks of merged pull requests${ai ? ' by ' + au : ''} (asked once, then kept)` }); from = await slices(histFrom, from); }   // an unanswered slice (rate limit) is asked again on the next run
@@ -516,28 +533,34 @@ export function buildData(report, g, cfg, scanInfo) {
     if (!info || typeof info !== 'object') continue;
     const rawAlias = info.ssh_alias || hostKey.replace(/\.json$/, '');
     const machine = rawAlias === 'local' ? 'this machine' : rawAlias;
-    if (info.cache_error && !seenCacheAlias.has(rawAlias)) {
+    const detail = diagnostics(info);
+    if (detail.cache_error && !seenCacheAlias.has(rawAlias)) {
       seenCacheAlias.add(rawAlias);
-      cacheErrors.push({ machine, error: String(info.cache_error) });
-      audit('note', `${machine} scan cache disabled: ${info.cache_error}`);
+      cacheErrors.push({ machine, error: detail.cache_error });
+      audit('note', `${machine} scan cache disabled: ${detail.cache_error}`);
     }
-    const errs = info.error ? [String(info.error)] : Array.isArray(info.errors) ? info.errors.map(String).filter(Boolean) : [];
-    const count = info.error_count ?? errs.length;
+    const { errors: errs, error_count: count } = detail;
     if (!errs.length && !(count > 0)) continue;
     if (seenErrAlias.has(rawAlias)) continue;
     seenErrAlias.add(rawAlias);
     scanErrors.push({ machine, errors: errs, error_count: count });
-    audit('note', `${machine} scan error (${count}): ${errs.slice(0, 3).join('; ')}`);
+    audit('note', `${machine} scan error (${count}): ${errorDetail(detail)}`);
   }
   const retired = scanInfo.retirement || [], retained = scanInfo.retained || [];
   const sourceRoots = scanInfo.source_roots || [];
   const rootsPresent = sourceRoots.length > 0;
-  const answered = !rootsPresent && !scanInfo.local_saved_only && !missing.length && !leftOut.length && !scanErrors.length && (hs.length > 0 || !activeHosts(HOME, sshHosts().map(h => h.alias)).length);
+  const answered = !rootsPresent && !scanInfo.local_saved_only && !missing.length && !leftOut.length && (hs.length > 0 || !activeHosts(HOME, sshHosts().map(h => h.alias)).length);
   // Evaluate each rolling week separately: a current measured week cannot certify an older floor.
   const measuredAt = end => answered && !retirementBlocks(retired, end).length &&
     !retained.some(x => x.units.some(u => retainedUnitOverlapsWeek(u, end)));
-  const allMachines = measuredAt(now);
+  const affects = provider => scanErrors.some(row => {
+    const known = row.errors.reduce((n, e) => n + e.count, 0);
+    return known < row.error_count || row.errors.some(e => !e.provider || e.provider === provider);
+  });
+  const allMachines = measuredAt(now) && !scanErrors.length;
   const usageCompared = allMachines && measuredAt(w1);
+  const pricedAt = end => measuredAt(end) && !scanErrors.length && !act.some(a => a.t >= end - 7 * DAY && a.t < end && a.has_unpriced);
+  const pricedNow = pricedAt(now), pricedBefore = pricedAt(w1);
   // Ledger weeks carry no machine check. Only known retirement/lost-log blockers
   // justify historical proof; today's answers never certify a ledger week.
   const ledgerProofAt = end => retirementBlocks(retired, end).length ||
@@ -559,28 +582,31 @@ export function buildData(report, g, cfg, scanInfo) {
   const day0 = new Date(w1).toISOString().slice(0, 10), events = loadEvents().filter(e => e.date_utc >= day0).map(e => ({ date: e.date_utc, provider: e.provider, type: e.type, title: e.title, confidence: e.confidence, source: e.source_url }));
   const plans = [];
   for (const key of ['claude', 'google', 'codex']) {
-    const w = report.this_week && report.this_week[key]; if (!w || !w.usd_per_full_week) continue;
-    const clean = ledger.filter(r => r.provider === key && r.quality === 'clean' && r.usd_per_full_week), inside = (a, b) => a !== b && a.reset === b.reset && String(a.start) >= String(b.start) && String(a.end) <= String(b.end) && (b.usd_measured || 0) >= (a.usd_measured || 0);
-    const acc = {}; for (const r of clean) { if (clean.some(o => inside(r, o))) continue;      // a stretch recorded before two machines' lines were joined sits inside the joined one
+    const w = report.this_week && report.this_week[key]; if (!w || w.usd_per_full_week == null) continue;
+    const clean = ledger.filter(r => r.provider === key && r.quality === 'clean' && r.usd_per_full_week != null && (!r.proof || ['measured','floor'].includes(r.proof))), inside = (a, b) => a !== b && a.reset === b.reset && String(a.start) >= String(b.start) && String(a.end) <= String(b.end) && (b.usd_measured || 0) >= (a.usd_measured || 0);
+    const acc = {}; for (const r of clean) {      // a stretch recorded before two machines' lines were joined sits inside the joined one
       // weeks are counted back from now in 7-day blocks, the same window "this week" uses: block 0 is this week, 1 the seven days before, and so on
       const k = Math.floor((now - (Date.parse(String(r.end).slice(0, 13).padEnd(13, '0') + ':00:00Z') || now)) / (7 * DAY)), pts = Array.isArray(r.meter) ? r.meter[1] - r.meter[0] : 0, a = acc[k] = acc[k] || { usd: 0, pts: 0, max: 0 };
-      if (pts > 0 && r.usd_measured) { a.usd += r.usd_measured; a.pts += pts; } a.max = Math.max(a.max, r.usd_per_full_week); }
+      if (r.has_unpriced) a.has_unpriced = true;
+      if (clean.some(o => inside(r, o))) continue;
+      if (pts > 0 && r.usd_measured != null) { a.usd += r.usd_measured; a.pts += pts; } a.max = Math.max(a.max, r.usd_per_full_week); }
     const byWeek = {}; for (const k in acc) if (+k >= 1) byWeek[String(99 - k).padStart(2, '0')] = acc[k].pts >= 15 ? Math.round(acc[k].usd / (acc[k].pts / 100)) : acc[k].max;
     const past = Object.keys(byWeek).sort().slice(-5).map(k => byWeek[k]), pl = (report.pooled || {})[key], v = pl ? pl.usd_per_full_week : w.usd_per_full_week, resets = events.filter(e => e.provider === key && e.type === 'reset' && e.confidence === 'high').length, from = Math.round(w.meter_start_pct), to = Math.round(w.meter_end_pct), per = report.prices.plan_usd_per_week[key];
     const planUnpriced = !!(pl ? pl.has_unpriced : w.measured?.has_unpriced);
-    const proofAt = end => key !== 'claude' || !measuredAt(end) ? 'floor' : planUnpriced ? 'estimate' : 'measured';
-    const previous = previousValues.find(p => p.provider === key && p.plan === PLAN[key].plan);
+    const proof = key !== 'claude' || !measuredAt(now) || affects(key === 'google' ? 'antigravity' : key) || planUnpriced ? 'floor' : 'measured';
+    const previous = previousValues.find(p => p.provider === key && p.plan === PLAN[key].plan && ['measured','floor'].includes(p.proof));
     let previousRoots = [];
     try { previousRoots = JSON.parse(previous?.source_roots || '[]'); } catch { previousRoots = []; }
     const rootComparison = rootsPresent || (Array.isArray(previousRoots) && previousRoots.length > 0);
-    const change = !rootComparison && proofAt(now) === 'measured' && previous?.proof === 'measured' && previous.usd_per_full_week > 0 && ledgerProofAt(w1).proof !== 'floor'
-      ? pctChange(v, previous.usd_per_full_week) : null;
+    const baseline = previous && { ...previous, has_unpriced: previous.has_unpriced == null ? null : previous.has_unpriced === 1 };
+    const reasons = comparisonReasons({ proof, has_unpriced: planUnpriced }, baseline, rootComparison, !!baseline && ledgerProofAt(w1).proof === 'floor');
+    const change = reasons.length ? null : pctChange(v, baseline.usd_per_full_week);
     const retirementNote = allMachines && key === 'claude' ? retirementStatement(retired) : '';
-    plans.push({ key, ...PLAN[key], usd_per_full_week: v, times_plan_price: Math.round(v / per), proof: proofAt(now), ...(planUnpriced ? { has_unpriced: true } : {}), ...(retirementNote ? { retirement_note: retirementNote } : {}), plan_usd_per_week: Math.round(per), meter_from: from, meter_to: to,
+    plans.push({ key, ...PLAN[key], usd_per_full_week: v, times_plan_price: Math.round(v / per), proof, has_unpriced: planUnpriced, ...(retirementNote ? { retirement_note: retirementNote } : {}), plan_usd_per_week: Math.round(per), meter_from: from, meter_to: to,
       meter: pl ? `${pl.stretches} stretches · ${pl.meter_points} points` : key === 'google' ? `no meter · cap after ${w.hours} h` : `meter ${from}% → ${to}% in ${w.hours} h`, priced_usd: pl ? pl.api_usd : w.measured.api_usd, fraction_of_week: pl ? +(pl.meter_points / 100).toFixed(2) : +((to - from) / 100).toFixed(2),
       other_machines_usd: pl && pl.other_machines_usd >= 1 ? Math.round(pl.other_machines_usd) : 0, usd_per_full_week_all_machines: pl && pl.other_machines_usd >= 1 ? pl.usd_per_full_week_all_machines : null,
       stretches: pl ? pl.stretches : 1, range_usd: report.this_week[key + '_range'] || null, resets_this_week: resets,
-      tokens: pl ? `${ft(pl.output_tokens)} out ${ft(pl.cached_input_tokens)} cached` : `${ft(w.measured.output_tokens)} out ${ft(w.measured.cached_input_tokens)} cached`, models: models(w.measured.model_mix_by_usd), history: [...past, v], weeks: [...Object.keys(byWeek).sort().slice(-11).map(k => ({ weeks_ago: 99 - +k, to: new Date(now - (99 - +k) * 7 * DAY).toISOString().slice(0, 10), usd: byWeek[k], ...(rootsPresent ? { proof: 'floor' } : ledgerProofAt(now - (99 - +k) * 7 * DAY)) })), { weeks_ago: 0, to: new Date(now).toISOString().slice(0, 10), usd: v, proof: proofAt(now) }], change_vs_last_week_pct: change, not_compared: [...(rootComparison ? ['roots_changed'] : []), ...(proofAt(now) === 'floor' || previous?.proof === 'floor' || previous?.proof === 'estimate' ? ['floor'] : []), ...(planUnpriced ? ['unpriced_model'] : []), ...(!previous ? ['no_baseline'] : !(previous.usd_per_full_week > 0) ? ['invalid_baseline'] : [])].sort() });
+      tokens: pl ? `${ft(pl.output_tokens)} out ${ft(pl.cached_input_tokens)} cached` : `${ft(w.measured.output_tokens)} out ${ft(w.measured.cached_input_tokens)} cached`, models: models(w.measured.model_mix_by_usd), history: [...past, v], weeks: [...Object.keys(byWeek).sort().slice(-11).map(k => ({ weeks_ago: 99 - +k, to: new Date(now - (99 - +k) * 7 * DAY).toISOString().slice(0, 10), usd: byWeek[k], ...(rootsPresent || acc[99 - +k].has_unpriced ? { proof: 'floor' } : ledgerProofAt(now - (99 - +k) * 7 * DAY)) })), { weeks_ago: 0, to: new Date(now).toISOString().slice(0, 10), usd: v, proof }], change_vs_last_week_pct: change, not_compared: reasons });
   }
 
   // waste: account-weeks that closed in the last 7 days (and ones still open, shown as at risk, never as waste)
@@ -601,28 +627,34 @@ export function buildData(report, g, cfg, scanInfo) {
     waste.push({ account: 'ChatGPT Pro 200' + (accounts > 1 ? ` (×${accounts})` : ''), accounts, account_weeks: ok.length, limit_usd: L, used_pct: used, unused_usd: un, at_risk_usd: risk, open: nOpen > 0, why }); }
   for (const p of plans) if (p.key !== 'codex') waste.unshift({ account: p.plan, limit_usd: p.usd_per_full_week, used_pct: 100, unused_usd: 0, why: 'hit the cap' });
 
-  const unpricedModels = report.unpriced_models_output_tokens || {};
+  const unpricedModels = Object.create(null);
+  for (const row of report.project_activity || []) {
+    const time = Date.parse(row.hour + ':00:00Z');
+    if (row.cost_complete !== false || time < w1 || time > now) continue;
+    const model = /^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$/.test(row.model || '') ? row.model : 'unknown';
+    unpricedModels[model] = (unpricedModels[model] || 0) + row.output;
+  }
   const warnings = [];
-  for (const e of scanErrors) warnings.push(`${e.machine}: ${e.error_count} scan error(s): ${e.errors[0] || 'unknown error'}`);
+  for (const e of scanErrors) warnings.push(`${e.machine}: ${e.error_count} scan error(s): ${errorDetail(e)}`);
   for (const c of cacheErrors) warnings.push(`${c.machine}: scan cache disabled (${c.error})`);
   if (Object.keys(unpricedModels).length) {
     const listStr = Object.entries(unpricedModels).map(([m, tok]) => `${m} (${tok} out)`).join(', ');
-    warnings.push(`unpriced models used fallback flagship rates: ${listStr}`);
-    audit('note', `unpriced models used fallback flagship rates: ${listStr}`);
+    warnings.push(`unpriced models excluded from API dollars: ${listStr}`);
+    audit('note', `unpriced models excluded from API dollars: ${listStr}`);
   }
   const tools = ['claude', 'codex', 'antigravity', 'omp', 'dsh'].filter(p => p !== 'omp' && p !== 'dsh' || (report.other_tools || {})[p]).map(p => { const r = cur.filter(a => a.provider === p), ot = (report.other_tools || {})[p];
     const sessions = (report.sessions_by_provider || {})[p] || 0, requests = sum(r, 'requests');
-    const unpricedOut = ot ? ot.unpriced_output_tokens : (r.some(a => Object.hasOwn(a, 'unpriced_output')) ? sum(r, 'unpriced_output') : (report.unpriced_by_provider || {})[p] || 0);
+    const unpricedOut = sum(r, 'unpriced_output');
     return { tool: TOOL[p], key: p, found: ot ? true : (scanInfo.counts[p] || 0) > 0 || requests > 0 || sessions > 0, files: scanInfo.counts[p] || 0, source: ot ? 'usagemeter store' : 'session logs', priced: ot ? (ot.usd_fitted ? 'cost reported by omp; dsh priced at the rates those costs imply' : 'cost reported by the tool') : 'API list price', unpriced_output_tokens: unpricedOut, sessions, requests, output: sum(r, 'output'), cached: sum(r, 'cache_read'), fresh: sum(r, 'input_uncached'), usd: Math.round(sum(r, 'usd')) }; });
   const D = { source_roots: sourceRoots, generated_at: new Date(now).toISOString(), week: { from: new Date(w1).toISOString().slice(0, 10), to: new Date(now).toISOString().slice(0, 10) }, machines: 1 + (scanInfo.hosts || []).filter(x => x.ok).length, machines_missing: missing, machines_left_out: leftOut, machines_retained: scanInfo.retained || [], machines_retired: scanInfo.retired || [], retirement_conflicts: scanInfo.retirement_conflicts || [], scan_errors: scanErrors, unpriced_models_output_tokens: unpricedModels, warnings, days_scanned: cfg.days,
-    plans, events, months: [], tools, waste, waste_hidden: hidden, totals: { output_tokens: sum(cur, 'output'), output_tokens_change_pct: usageCompared ? pctChange(sum(cur, 'output'), sum(prev, 'output')) : null, api_value_usd: Math.round(sum(cur, 'usd')), api_value_change_pct: usageCompared ? pctChange(sum(cur, 'usd'), sum(prev, 'usd')) : null,
+    plans, events, months: [], tools, waste, waste_hidden: hidden, totals: { output_tokens: sum(cur, 'output'), output_tokens_change_pct: usageCompared ? pctChange(sum(cur, 'output'), sum(prev, 'output')) : null, api_value_usd: Math.round(sum(cur, 'usd')), api_value_change_pct: pricedNow && pricedBefore ? pctChange(sum(cur, 'usd'), sum(prev, 'usd')) : null,
       tokens_per_day: perDay(act, 'output'), value_per_day: perDay(act, 'usd').map(Math.round) },
     heat: { days: names, rows: heat, note: pk[2] ? `peak ${names[pk[0]]} ${String(pk[1]).padStart(2, '0')}:00 · quiet ${names[quiet]}` : 'no activity' } };
   if (g) {
     const inw = (t, a, b) => t >= a && t < b, mc = g.prs.filter(t => inw(t, w1, now)).length, mp = g.prs.filter(t => inw(t, w0, w1)).length, per = Array(7).fill(0); for (const t of g.prs) { const i = di(t); if (i >= 0 && i < 7) per[i]++; }
-    const cost = allMachines && mc ? D.totals.api_value_usd / mc : null, costPrev = measuredAt(w1) && mp ? sum(prev, 'usd') / mp : null;
+    const cost = pricedNow && mc ? D.totals.api_value_usd / mc : null, costPrev = pricedBefore && mp ? sum(prev, 'usd') / mp : null;
     D.git = { merged_prs: mc, merged_prs_change_pct: g.coverage?.prs ? pctChange(mc, mp) : null, commits: g.commits.filter(t => t >= w1).length, repos: g.repos, usd_per_merged_pr: cost, usd_per_pr_change_pct: g.coverage?.prs && cost != null && costPrev ? pctChange(cost, costPrev) : null,
-      prs_per_day: per, usd_per_pr_per_day: per.map((k, i) => !allMachines ? null : k ? D.totals.value_per_day[i] / k : 0), sources: g.src, meter: g.meter, coverage: g.coverage };
+      prs_per_day: per, usd_per_pr_per_day: per.map((k, i) => !pricedNow ? null : k ? D.totals.value_per_day[i] / k : 0), sources: g.src, meter: g.meter, coverage: g.coverage };
   }
 
   let projectSettings = {};
@@ -654,13 +686,13 @@ export function buildData(report, g, cfg, scanInfo) {
     const shape = (c, usd, min) => ({ prs: c.prs, features: c.feat || 0, fixes: c.fix || 0, fix_share_pct: share(c), usd: usd == null ? null : Math.round(usd), usd_per_feature: each(usd, c, min) });
     const weeks = []; for (let a = 11; a >= 0; a--) { const end = now - a * 7 * DAY, c = count(between(end - 7 * DAY, end + (a ? 0 : 1))); if (!c.prs) continue;
       let usd = a === 0 ? D.totals.api_value_usd : a === 1 ? sum(prev, 'usd') : 0, n = a < 2 ? 7 : 0; if (a >= 2) for (let i = 0; i < 7; i++) { const v = dayUsd(dayKey(end - i * DAY)); if (v != null) { usd += v; n++; } }
-      weeks.push({ weeks_ago: a, to: new Date(end).toISOString().slice(0, 10), ...shape(c, measuredAt(end) && n >= 5 ? usd : null) }); }       // a floor or a week with fewer than 5 priced days has no trustworthy cost
+      weeks.push({ weeks_ago: a, to: new Date(end).toISOString().slice(0, 10), ...shape(c, pricedAt(end) && n >= 5 ? usd : null) }); }       // a floor or a week with fewer than 5 priced days has no trustworthy cost
     // Saved daily/monthly usage has no period proof. Withhold these cost series
     // when either source week is incomplete; keep independent delivery counts.
-    const days = []; for (let i = 13; i >= 0; i--) { const dk = dayKey(now - i * DAY); days.push({ day: dk, ...shape(count(byDay[dk] || []), usageCompared ? dayUsd(dk) : null, 3) }); }
+    const days = []; for (let i = 13; i >= 0; i--) { const dk = dayKey(now - i * DAY); days.push({ day: dk, ...shape(count(byDay[dk] || []), pricedNow && pricedBefore ? dayUsd(dk) : null, 3) }); }
     const months = Object.keys(byMonth).sort().map(mo => { let usd = 0, n = 0; for (const [dk, r] of Object.entries(hist.days)) if (dk.startsWith(mo) && r.usd) { usd += r.usd; n++; }
-      return { month: mo, days_with_cost: n, ...shape(count(byMonth[mo]), usageCompared && n ? usd : null) }; });
-    const f0 = each(allMachines ? D.totals.api_value_usd : null, cur7), f1 = each(measuredAt(w1) ? sum(prev, 'usd') : null, prev7);
+      return { month: mo, days_with_cost: n, ...shape(count(byMonth[mo]), pricedNow && pricedBefore && n ? usd : null) }; });
+    const f0 = each(pricedNow ? D.totals.api_value_usd : null, cur7), f1 = each(pricedBefore ? sum(prev, 'usd') : null, prev7);
     D.delivery = { source: 'title prefix of each merged pull request (feat:, fix:, docs: ...); a cost per feature needs 5 features in the week (3 in a day)', typed_pct: cur7.prs ? Math.round(100 * (cur7.prs - (cur7.other || 0)) / cur7.prs) : null,
       kinds: Object.keys(KINDS).filter(k => cur7[k] || prev7[k]).map(k => ({ kind: k, label: KINDS[k], prs: cur7[k] || 0, share_pct: cur7.prs ? Math.round(100 * (cur7[k] || 0) / cur7.prs) : 0, last_week: prev7[k] || 0, change_pct: g.coverage?.prs ? pctChange(cur7[k] || 0, prev7[k] || 0) : null })).sort((x, y) => y.prs - x.prs),
       features: cur7.feat || 0, features_change_pct: g.coverage?.prs ? pctChange(cur7.feat || 0, prev7.feat || 0) : null, usd_per_feature: f0, usd_per_feature_change_pct: g.coverage?.prs && f0 != null && f1 ? pctChange(f0, f1) : null,
@@ -672,37 +704,55 @@ export function buildData(report, g, cfg, scanInfo) {
   try {
     const dbf = path.join(HOME, 'worthit.db');
     db = new DatabaseSync(dbf);
-    db.exec(`CREATE TABLE IF NOT EXISTS day_provider (day TEXT, provider TEXT, api_usd REAL, output_tokens INTEGER, requests INTEGER, PRIMARY KEY (day, provider));
+    db.exec(`BEGIN IMMEDIATE;
+      CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
+      CREATE TABLE IF NOT EXISTS day_model (day TEXT, model TEXT, provider TEXT, output_tokens INTEGER, api_usd REAL, PRIMARY KEY (day,model,provider));
+      CREATE TABLE IF NOT EXISTS day_provider (day TEXT, provider TEXT, api_usd REAL, output_tokens INTEGER, requests INTEGER, PRIMARY KEY (day, provider));
       CREATE TABLE IF NOT EXISTS day (day TEXT PRIMARY KEY, prs INTEGER, commits INTEGER);
       CREATE TABLE IF NOT EXISTS plan_value (day TEXT, provider TEXT, plan TEXT, usd_per_full_week INTEGER, times_plan_price INTEGER, stretches INTEGER, proof TEXT, PRIMARY KEY (day, provider));
-      CREATE VIEW IF NOT EXISTS month AS SELECT substr(day, 1, 7) AS month, provider, ROUND(SUM(api_usd)) AS api_usd, SUM(output_tokens) AS output_tokens, SUM(requests) AS requests, COUNT(DISTINCT day) AS days FROM day_provider GROUP BY 1, 2;`);
-    if (!db.prepare('PRAGMA table_info(plan_value)').all().some(c => c.name === 'source_roots')) db.exec('ALTER TABLE plan_value ADD COLUMN source_roots TEXT');
-    const dp = {}; for (const a of act) { const k = dayKey(a.t) + '|' + (a.provider === 'antigravity' ? 'google' : a.provider), o = dp[k] = dp[k] || { usd: 0, out: 0, req: 0 }; o.usd += a.usd || 0; o.out += a.output || 0; o.req += a.requests || 0; }
+      `);
+    const version = Number(db.prepare("SELECT v FROM meta WHERE k='store_schema_version'").get()?.v || 0);
+    if (version > 1) {
+      const notice = `newer store schema (version ${version}, supported 1)`;
+      warnings.push(notice);
+      console.error('worthit: ' + notice);
+    }
+    for (const table of ['day_provider', 'day_model', 'plan_value']) {
+      const columns = db.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name);
+      if (!columns.includes('has_unpriced')) db.exec(`ALTER TABLE ${table} ADD COLUMN has_unpriced INTEGER`);
+      if (table === 'plan_value' && !columns.includes('source_roots')) db.exec('ALTER TABLE plan_value ADD COLUMN source_roots TEXT');
+    }
+    db.exec(`DROP VIEW IF EXISTS month;
+      CREATE VIEW month AS SELECT substr(day,1,7) AS month, provider, ROUND(SUM(api_usd)) AS api_usd,
+        SUM(output_tokens) AS output_tokens, SUM(requests) AS requests, COUNT(DISTINCT day) AS days,
+        MAX(has_unpriced) AS has_unpriced FROM day_provider GROUP BY 1,2;
+      INSERT INTO day_model (day,model,provider,output_tokens,api_usd,has_unpriced)
+        SELECT day,model,'google',output_tokens,api_usd,has_unpriced FROM day_model WHERE provider='antigravity'
+        ON CONFLICT(day,model,provider) DO UPDATE SET output_tokens=MAX(output_tokens,excluded.output_tokens),
+          api_usd=MAX(api_usd,excluded.api_usd), has_unpriced=MAX(has_unpriced,excluded.has_unpriced);
+      DELETE FROM day_model WHERE provider='antigravity';`);
+    if (version < 1) db.exec("INSERT OR REPLACE INTO meta (k,v) VALUES ('store_schema_version','1')");
+    const dp = {}; for (const a of act) { const k = dayKey(a.t) + '|' + (a.provider === 'antigravity' ? 'google' : a.provider), o = dp[k] = dp[k] || { usd: 0, out: 0, req: 0, flag: 0 }; o.flag = a.has_unpriced == null || o.flag == null ? null : Math.max(o.flag, +a.has_unpriced); o.usd += a.usd || 0; o.out += a.output || 0; o.req += a.requests || 0; }
     // Stored usage always keeps per-field maxima; Git has independent coverage.
-    const upP = db.prepare('INSERT INTO day_provider VALUES (?, ?, ?, ?, ?) ON CONFLICT (day, provider) DO UPDATE SET api_usd = MAX(api_usd, excluded.api_usd), output_tokens = MAX(output_tokens, excluded.output_tokens), requests = MAX(requests, excluded.requests)');
-    const upD = db.prepare('INSERT INTO day VALUES (?, ?, ?) ON CONFLICT (day) DO UPDATE SET prs = CASE WHEN ? THEN excluded.prs ELSE MAX(prs, excluded.prs) END, commits = CASE WHEN ? THEN excluded.commits ELSE MAX(commits, excluded.commits) END');
-    const upV = db.prepare('INSERT OR REPLACE INTO plan_value (day, provider, plan, usd_per_full_week, times_plan_price, stretches, proof, source_roots) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
-    db.exec('BEGIN');
-    for (const [k, o] of Object.entries(dp)) { const [day, provider] = k.split('|'); upP.run(day, provider, +o.usd.toFixed(2), Math.round(o.out), o.req); }
+    const upP = db.prepare('INSERT INTO day_provider (day, provider, api_usd, output_tokens, requests, has_unpriced) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (day, provider) DO UPDATE SET has_unpriced = MAX(has_unpriced, excluded.has_unpriced), api_usd = MAX(api_usd, excluded.api_usd), output_tokens = MAX(output_tokens, excluded.output_tokens), requests = MAX(requests, excluded.requests)');
+    const upD = db.prepare('INSERT INTO day (day, prs, commits) VALUES (?, ?, ?) ON CONFLICT (day) DO UPDATE SET prs = CASE WHEN ? THEN excluded.prs ELSE MAX(prs, excluded.prs) END, commits = CASE WHEN ? THEN excluded.commits ELSE MAX(commits, excluded.commits) END');
+    const upV = db.prepare('INSERT OR REPLACE INTO plan_value (day, provider, plan, usd_per_full_week, times_plan_price, stretches, proof, source_roots, has_unpriced) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    for (const [k, o] of Object.entries(dp)) { const [day, provider] = k.split('|'); upP.run(day, provider, +o.usd.toFixed(2), Math.round(o.out), o.req, o.flag); }
     for (const [k, o] of Object.entries(hist.days)) upD.run(k, o.prs || 0, o.commits || 0, +gitCovered(k, 'prs'), +gitCovered(k, 'commits'));
-    for (const p of plans) upV.run(dayKey(now), p.key, p.plan, p.usd_per_full_week, p.times_plan_price, p.stretches || 1, p.proof, JSON.stringify(sourceRoots));
+    for (const p of plans) upV.run(dayKey(now), p.key, p.plan, p.usd_per_full_week, p.times_plan_price, p.stretches || 1, p.proof, JSON.stringify(sourceRoots), +p.has_unpriced);
+    const upM = db.prepare(`INSERT INTO day_model (day,model,provider,output_tokens,api_usd,has_unpriced) VALUES (?,?,?,?,?,?)
+      ON CONFLICT(day,model,provider) DO UPDATE SET output_tokens=MAX(output_tokens,excluded.output_tokens),
+        api_usd=MAX(api_usd,excluded.api_usd), has_unpriced=MAX(has_unpriced,excluded.has_unpriced)`);
+    for (const r of report.model_days || []) upM.run(r.day, r.model, r.provider === 'antigravity' ? 'google' : r.provider,
+      r.output, r.usd, r.has_unpriced == null ? null : +r.has_unpriced);
     db.exec('COMMIT');
-    const lim = {}; for (const r of db.prepare("SELECT substr(day, 1, 7) AS month, provider, ROUND(AVG(usd_per_full_week)) AS v, COUNT(*) AS n FROM plan_value WHERE proof = 'measured' GROUP BY 1, 2").all()) lim[r.month + '|' + r.provider] = r;
+    const lim = {}; for (const r of db.prepare("SELECT substr(day, 1, 7) AS month, provider, ROUND(AVG(usd_per_full_week)) AS v, COUNT(*) AS n FROM plan_value WHERE proof = 'measured' AND has_unpriced = 0 GROUP BY 1, 2").all()) lim[r.month + '|' + r.provider] = r;
     const prd = {}; for (const r of db.prepare('SELECT substr(day, 1, 7) AS month, SUM(prs) AS prs, SUM(commits) AS commits FROM day GROUP BY 1').all()) prd[r.month] = r;
     months = db.prepare('SELECT * FROM month ORDER BY month DESC, api_usd DESC').all().filter(r => PLAN[r.provider]).map(r => { const perMonth = report.prices.plan_usd_per_week[r.provider] * 52 / 12, l = lim[r.month + '|' + r.provider];
-      return { month: r.month, key: r.provider, plan: PLAN[r.provider].plan, color: PLAN[r.provider].color, days_tracked: r.days, api_usd_used: r.api_usd, output_tokens: r.output_tokens, plan_usd_per_month: Math.round(perMonth), used_times_plan_price: +(r.api_usd / perMonth).toFixed(1),
+      return { month: r.month, key: r.provider, plan: PLAN[r.provider].plan, color: PLAN[r.provider].color, days_tracked: r.days, has_unpriced: r.has_unpriced, api_usd_used: r.api_usd, output_tokens: r.output_tokens, plan_usd_per_month: Math.round(perMonth), used_times_plan_price: +(r.api_usd / perMonth).toFixed(1),
         weekly_limit_usd: l ? l.v : null, weekly_limit_readings: l ? l.n : 0, merged_prs: (prd[r.month] || {}).prs || 0, commits: (prd[r.month] || {}).commits || 0 }; });
 
     // model mix: per day and model in the store, shown as rolling 7-day blocks ending today (UTC days)
-    db.exec(`CREATE TABLE IF NOT EXISTS day_model (day TEXT, model TEXT, provider TEXT, output_tokens INTEGER, api_usd REAL, PRIMARY KEY (day, model, provider));
-      INSERT INTO day_model (day, model, provider, output_tokens, api_usd)
-      SELECT day, model, 'google', output_tokens, api_usd FROM day_model WHERE provider = 'antigravity'
-      ON CONFLICT (day, model, provider) DO UPDATE SET
-        output_tokens = MAX(day_model.output_tokens, excluded.output_tokens),
-        api_usd = MAX(day_model.api_usd, excluded.api_usd);
-      DELETE FROM day_model WHERE provider = 'antigravity';`);
-    const upM = db.prepare('INSERT INTO day_model VALUES (?, ?, ?, ?, ?) ON CONFLICT (day, model, provider) DO UPDATE SET output_tokens = MAX(output_tokens, excluded.output_tokens), api_usd = MAX(api_usd, excluded.api_usd)');
-    db.exec('BEGIN'); for (const r of report.model_days || []) upM.run(r.day, r.model, r.provider === 'antigravity' ? 'google' : r.provider, r.output, r.usd); db.exec('COMMIT');
     const NW = 8, tdy = Date.parse(new Date(now).toISOString().slice(0, 10) + 'T00:00:00Z'), blk = {}, seenDays = {};
     const prov = {};
     for (const r of db.prepare('SELECT day, model, provider, output_tokens AS o, api_usd AS u FROM day_model WHERE day >= ?').all(new Date(tdy - (NW * 7 - 1) * DAY).toISOString().slice(0, 10))) {

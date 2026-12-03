@@ -18,6 +18,7 @@ export function buildProjects(activity, g, machines, start, end, options = {}) {
   const rows = new Map(), no = { api_value_usd: 0, output_tokens: 0, requests: 0, why_usd: Object.fromEntries(PROJECT_REASONS.map(k => [k, 0])) };
   const rowFor = id => { if (!rows.has(id)) rows.set(id, { project: id, name: id.split('/').at(-1), api_value_usd: 0, output_tokens: 0, requests: 0, merged_prs: g ? 0 : null, usd_per_merged_pr: null, models: new Map() }); return rows.get(id); };
   const add = (row, a) => { row.api_value_usd += a.usd || 0; row.output_tokens += a.output || 0; row.requests += a.requests || 0; };
+  const unpricedProjects = new Set();
   let unresolvedRows = 0, unresolvedUsd = 0;
   for (const a of activity) {
     // The usage window deliberately matches totals, including its hourly boundary.
@@ -27,6 +28,7 @@ export function buildProjects(activity, g, machines, start, end, options = {}) {
       add(no, a); no.why_usd[why] += a.usd || 0;
       if (unresolved.has(why)) { unresolvedRows++; unresolvedUsd += a.usd || 0; }
     } else {
+      if (a.cost_complete === false) unpricedProjects.add(a.project);
       const row = rowFor(a.project); add(row, a);
       const key = JSON.stringify([a.provider, a.model]);
       if (!row.models.has(key)) row.models.set(key, { model: a.model, tool: a.provider, api_value_usd: 0, output_tokens: 0, requests: 0, share_pct: null });
@@ -46,7 +48,7 @@ export function buildProjects(activity, g, machines, start, end, options = {}) {
     r.models = [...r.models.values()].sort((a, b) => b.api_value_usd - a.api_value_usd || a.model.localeCompare(b.model));
     for (const m of r.models) { m.share_pct = r.api_value_usd ? Math.round(100 * m.api_value_usd / r.api_value_usd) : null; m.api_value_usd = Math.round(m.api_value_usd); }
     r.api_value_usd = Math.round(r.api_value_usd);
-    r.usd_per_merged_pr = machines && r.merged_prs ? r.api_value_usd / r.merged_prs : null;
+    r.usd_per_merged_pr = machines && !unpricedProjects.has(r.project) && r.merged_prs ? r.api_value_usd / r.merged_prs : null;
   }
   no.api_value_usd = Math.round(no.api_value_usd);
   for (const k of PROJECT_REASONS) no.why_usd[k] = Math.round(no.why_usd[k]);

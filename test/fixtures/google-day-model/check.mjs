@@ -80,6 +80,10 @@ try {
   assert.equal(preMigrated[0].tool, 'google');
   assert.equal(preMigrated[0].output_tokens, 300000);
 
+  const overlap = cli(['days', '--tool', 'antigravity', '--by', 'model', '--since', '2026-11-10', '--until', '2026-11-10'], storeB);
+  assert.equal(overlap[0].output_tokens, 500000);
+  assert.equal(overlap[0].api_usd, 5.2);
+
   cli(['--json', '--no-files', '--git', 'no', '--ai', 'no', '--hosts', 'none'], storeB);
   const migratedRows = cli(['sql', "SELECT day, model, provider, output_tokens, api_usd FROM day_model WHERE day IN ('2026-11-09','2026-11-10') ORDER BY day"], storeB);
   assert.deepEqual(migratedRows, [

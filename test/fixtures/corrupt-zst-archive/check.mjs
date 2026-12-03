@@ -31,7 +31,7 @@ const assertNotPoisoned = (label, extraEnv) => {
   const store = path.join(tmp, 'store-' + label);
   const badZst = path.join(home, '.claude/session-archive/bad.jsonl.zst');
   const r1 = runExtractor({ WORTHIT_HOME: store, ...extraEnv });
-  assert.ok(r1.out.errors.some(e => e.includes('bad.jsonl.zst')), `${label} run1 records corrupt zst error`);
+  assert.ok(r1.out.errors.some(e => e.provider === 'claude' && e.class === 'corrupt_archive'), `${label} run1 records corrupt zst error`);
   assert.ok(r1.out.error_count >= 1);
 
   const cacheDb = new DatabaseSync(path.join(store, 'scan-cache.db'), { readOnly: true });
@@ -41,7 +41,7 @@ const assertNotPoisoned = (label, extraEnv) => {
 
   const r2 = runExtractor({ WORTHIT_HOME: store, ...extraEnv });
   assert.ok(!r2.stderr.split('\n').some(l => l.startsWith('@c\t') && l.includes('bad.jsonl.zst')), `${label} run2 must not emit @c cache hit for corrupt archive`);
-  assert.ok(r2.out.errors.some(e => e.includes('bad.jsonl.zst')), `${label} run2 still reports error`);
+  assert.ok(r2.out.errors.some(e => e.provider === 'claude' && e.class === 'corrupt_archive'), `${label} run2 still reports error`);
 };
 
 try {

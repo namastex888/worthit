@@ -250,7 +250,7 @@ sourceCase(folder, ({ expected, tmp, home, bin, env, python, root, run, query, t
   const seed = (store, at, weekTo, proof, value = 10, safe = true) => {
     const db = openWeekly(path.join(tmp, store));
     saveWeekly(db, { generated_at: at, week: { from: '2026-10-01', to: weekTo },
-      plans: [{ plan: first.plans[0].plan, usd_per_full_week: value, proof }], safe_to_post: safe });
+      plans: [{ plan: first.plans[0].plan, usd_per_full_week: value, proof, has_unpriced: false }], safe_to_post: safe });
     db.close();
   };
   seed('floor', '2026-10-31T12:00:00.000Z', '2026-10-31', 'measured');
@@ -270,7 +270,7 @@ sourceCase(folder, ({ expected, tmp, home, bin, env, python, root, run, query, t
 
   // Mixed endpoints and strict moved boundary. Deliberately preload a bogus
   // ledger change so even noncomparable plans must have it cleared before drawing.
-  const plan = (name, value, proof = 'measured') => ({ plan: name, usd_per_full_week: value, times_plan_price: 1, proof, color: '#ffeecc', change_vs_last_week_pct: 999 });
+  const plan = (name, value, proof = 'measured') => ({ plan: name, usd_per_full_week: value, times_plan_price: 1, proof, has_unpriced: false, color: '#ffeecc', change_vs_last_week_pct: 999 });
   const baseData = plans => ({ generated_at: '2026-11-14T12:00:00.000Z', week: first.week, plans,
     machines: 1, machines_missing: [], machines_left_out: [], machines_retained: [] });
   const mixedData = baseData([plan('Both', 120), plan('Before floor', 120), plan('Now floor', 120, 'floor'), plan('New plan', 120)]);

@@ -100,7 +100,7 @@ try {
     [['get', 'plans.0.usd_per_full_week'], 987654321],
     [['sql', "SELECT '--demo' AS value"], [{ value: '--demo' }]],
     [['sql', 'SELECT value FROM secret'], [{ value: 'PRIVATE-SYNTHETIC-SQL' }]],
-    [['days'], [{ period: '2001-02-03', api_usd: 876543219, output_tokens: 123, requests: 1, days: 1, merged_prs: 4, commits: 5 }]],
+    [['days'], [{ period: '2001-02-03', api_usd: 876543219, output_tokens: 123, requests: 1, days: 1, has_unpriced: null, merged_prs: 4, commits: 5 }]],
   ]) check('non-demo ' + args.join(' '), () => {
     const r = invoke(args, present); assert.equal(r.status, 0, r.stderr); assert.deepEqual(JSON.parse(r.stdout), expected);
   });

@@ -14,9 +14,9 @@ const folder = path.dirname(fileURLToPath(import.meta.url)), root = path.resolve
 const cases = JSON.parse(fs.readFileSync(path.join(folder, 'cases.json'), 'utf8')).slice(0, 3);
 const data = demoData(), labels = ['Example Zero', 'Example Rise', 'Example Drop'];
 data.week = { from: '2026-11-07', to: '2026-11-14' }; data.generated_at = '2026-11-14T12:00:00Z';
-data.plans = cases.map((c, i) => ({ ...data.plans[i], plan: labels[i], proof: 'measured',
+data.plans = cases.map((c, i) => ({ ...data.plans[i], plan: labels[i], proof: 'measured', has_unpriced: false,
   usd_per_full_week: c.to, history: [c.from, c.to] }));
-prepareWeekly(data, { plans: cases.map((c, i) => ({ plan: labels[i], proof: 'measured', usd_per_full_week: c.from })) });
+prepareWeekly(data, { plans: cases.map((c, i) => ({ plan: labels[i], proof: 'measured', has_unpriced: false, usd_per_full_week: c.from })) });
 const destination = path.join(root, 'docs/symmetric-percent-card.png');
 
 const esc = s => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');

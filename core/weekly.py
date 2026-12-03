@@ -14,7 +14,8 @@ Claude : no log names the account a request used, and switches swap accounts und
 import sys, os, json, glob, time, calendar, statistics
 from collections import defaultdict, Counter
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from pricing import price, agy_model, fit_meter_prices, meter_price
+from scan_result import read_scan, diagnostics
+from pricing import price, model_id, agy_model, fit_meter_prices, meter_price
 
 D = os.path.dirname(os.path.abspath(__file__))
 OUT = os.environ.get('WORTHIT_OUT') or D     # where weeks/<date>/report.json and the ledger go
@@ -30,31 +31,16 @@ def iso(e): return time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(e))
 def hr(e): return time.strftime('%Y-%m-%dT%H', time.gmtime(e))
 
 # ---------------------------------------------------------------- load, dedupe across hosts
-def valid_run_scan(r):
-    if not isinstance(r, dict) or not isinstance(r.get('buckets'), list) or 'host' not in r:
-        return False
-    if isinstance(r.get('source_roots'), list) and r.get('since') is None:
-        return r['host'] is None or isinstance(r['host'], str)
-    return isinstance(r.get('host'), str) and bool(r['host']) and isinstance(r.get('since'), str) and bool(r['since'])
 
 hosts, B, M, E, S, R, ACC, MU, single_login = {}, [], [], [], [], [], {}, {}, {}
 for p in sorted(glob.glob(os.path.join(RUN, '*.json'))):
-    try:
-        with open(p) as fh:
-            r = json.load(fh)
-    except (OSError, ValueError) as e:
-        sys.exit('corrupt scan file %s: %s' % (p, e))
-    if not valid_run_scan(r):
-        sys.exit('invalid scan file %s: missing required scan fields' % p)
+    r = read_scan(p, saved_only=True)
     h = r['host'] if r.get('host') is not None else os.path.basename(p)[:-5]
-    errs = r.get('errors') or []
     st = r.get('stats') or {}
-    hosts[h] = {'ssh_alias': os.path.basename(p)[:-5], 'since': r['since'], 'errors': errs,
-                'error_count': r.get('error_count', len(errs)),
+    hosts[h] = {'ssh_alias': os.path.basename(p)[:-5], 'since': r['since'], **diagnostics(r),
                 'meter_log_readings': len(r.get('meter_readings') or []),
                 'claude_messages': st.get('claude_messages', 0), 'codex_files': st.get('codex_files', 0),
-                'agy_files': st.get('agy_files', 0),
-                **({'cache_error': st['cache_error']} if st.get('cache_error') else {})}
+                'agy_files': st.get('agy_files', 0)}
     ACC[h] = r.get('accounts') or {}
     homes = ACC[h].get('claude_current_login') or []
     single_login[h] = isinstance(homes, list) and len([h_ for h_ in homes if h_.get('account') not in (None, 'unattributed')]) == 1
@@ -83,10 +69,10 @@ for b in B:
     if b['provider'] == 'antigravity': b['model'] = agy_model(b['model'])
     row_unpriced = Counter()
     b['usd'] = price(b, PR, row_unpriced)
-    unpriced += row_unpriced
+    unpriced.update(row_unpriced)
     b['unpriced'] = bool(row_unpriced)
     b['unpriced_output'] = sum(row_unpriced.values())
-    if b['unpriced_output']:
+    if b['unpriced']:
         unpriced_by_provider[b['provider']] += b['unpriced_output']
 
 def summ(rows):
@@ -276,7 +262,7 @@ for s in stints:
     claude_stints.append(st)
 claude_stints.sort(key=lambda s: s['start'])
 
-if not any('since' in v for v in hosts.values()): sys.exit('the scan returned no data (empty scan files in ' + sys.argv[1] + ')')
+if not any('since' in v for v in hosts.values()): sys.exit('no scan files: read_failed')
 # A B-stage saved-only envelope without a saved answer has unknown coverage.
 since = max((v['since'] for v in hosts.values() if isinstance(v.get('since'), str)), default=iso(NOW))
 # ---------------------------------------------------------------- Google (Antigravity): caps are the meter (a cap = 100%)
@@ -323,7 +309,7 @@ week_lo = NOW - WEEK
 def end_ep(w): return ep(w['meter_end_hour']) if w['provider'] == 'codex' else ep(w['end'])
 def finished(w): return w['status'] in ('capped', 'closed') if w['provider'] == 'codex' else w['capped']
 def pick(ws):
-    cand = [w for w in ws if w.get('usd_per_full_week') and w['quality'] == 'clean' and finished(w) and end_ep(w) >= week_lo]
+    cand = [w for w in ws if w.get('usd_per_full_week') is not None and w['quality'] == 'clean' and finished(w) and end_ep(w) >= week_lo]
     if not cand: return None, []
     cand.sort(key=lambda w: -w['usd_per_full_week'])
     return cand[0], cand
@@ -356,7 +342,7 @@ report = {'generated_at': iso(NOW), 'run_dir': RUN, 'history_since': since, 'hos
                         'google': go_pick, 'google_candidates': len(go_cands), 'google_range': [min(w['usd_per_full_week'] for w in go_cands), max(w['usd_per_full_week'] for w in go_cands)] if go_cands else None,
                         'codex': cx_pick, 'codex_candidates': len(cx_cands), 'codex_range': [min(w['usd_per_full_week'] for w in cx_cands), max(w['usd_per_full_week'] for w in cx_cands)] if cx_cands else None},
           'codex_weeks': codex_weeks, 'claude_stints': claude_stints, 'google_weeks': google_weeks}
-# Claude fleet estimate for weeks without a meter log: all Claude usage that ISO week / allowances in play (accounts + resets, owner's count)
+# Claude fleet calculation for weeks without a meter log: all Claude usage that ISO week / allowances in play (accounts + resets, owner's count)
 import datetime as _dt
 try: _acc = json.load(open(os.path.join(D, 'claude_accounts.json')))
 except Exception: _acc = None
@@ -389,30 +375,38 @@ for r in MU.values():
         usd_ = 0.0; o_['unpriced_output_tokens'] += r[7]
     a_ = _act[(time.strftime('%Y-%m-%dT%H', time.gmtime(r[1] / 1000.0)), p_)]
     a_['output'] += r[7]; a_['input_uncached'] += r[4]; a_['cache_read'] += r[5]; a_['requests'] += r[9]; a_['usd'] += usd_
-    if r[10] is None and r[3] not in fitted: a_['unpriced_output'] += r[7]
+    missing = r[10] is None and r[3] not in fitted
+    if missing:
+        a_['has_unpriced'] = 1
+        a_['unpriced_output'] += r[7]
+        unpriced[model_id(r[3])] += r[7]
+        unpriced_by_provider[p_] += r[7]
     pa_ = _project_act[(time.strftime('%Y-%m-%dT%H', time.gmtime(r[1] / 1000.0)), p_, r[3] or '?', '', 'no_folder_read', '', bool(r[10] is not None or r[3] in fitted))]
     pa_['output'] += r[7]; pa_['requests'] += r[9]; pa_['usd'] += usd_
-    _mm.append((time.strftime('%Y-%m-%d', time.gmtime(r[1] / 1000.0)), p_, r[3] or '?', r[7], usd_))
+    _mm.append((time.strftime('%Y-%m-%d', time.gmtime(r[1] / 1000.0)), p_, r[3] or '?', r[7], usd_, missing))
+report['unpriced_models_output_tokens'] = dict(unpriced)
+report['unpriced_by_provider'] = dict(unpriced_by_provider)
 report['other_tools'] = {k_: dict(v_, usd_reported=round(v_['usd_reported'], 2), usd_fitted=round(v_['usd_fitted'], 2), models=dict(v_['models'].most_common(6))) for k_, v_ in other.items()}
 # per day and model (UTC day): what the model-mix chart and its week-by-week history are built from
-_md = defaultdict(lambda: [0, 0.0])
+_md = defaultdict(lambda: [0, 0.0, False])
 for b in B:
     prov = 'google' if b['provider'] == 'antigravity' else b['provider']
-    x_ = _md[(b['hour'][:10], prov, b['model'] or '?')]; x_[0] += b.get('output', 0) + b.get('lc_output', 0); x_[1] += b['usd']
-for d_, p_, m_, o_, u_ in _mm:
-    x_ = _md[(d_, p_, m_)]; x_[0] += o_; x_[1] += u_
-report['model_days'] = [{'day': k_[0], 'provider': k_[1], 'model': k_[2], 'output': int(v_[0]), 'usd': round(v_[1], 2)} for k_, v_ in sorted(_md.items())]
+    x_ = _md[(b['hour'][:10], prov, b['model'] or '?')]; x_[0] += b.get('output', 0) + b.get('lc_output', 0); x_[1] += b['usd']; x_[2] |= b['unpriced']
+for d_, p_, m_, o_, u_, missing in _mm:
+    x_ = _md[(d_, p_, m_)]; x_[0] += o_; x_[1] += u_; x_[2] |= missing
+report['model_days'] = [{'day': k_[0], 'provider': k_[1], 'model': k_[2], 'output': int(v_[0]), 'usd': round(v_[1], 2), 'has_unpriced': v_[2]} for k_, v_ in sorted(_md.items())]
 report['fitted_prices'] = {m_: {'utc_%02d_%02d' % (b * 3, b * 3 + 3): f_ for b, f_ in bs_.items()} for m_, bs_ in fitted.items()}
 for b in B:
     a_ = _act[(b['hour'], b['provider'])]
     for f_ in ('output', 'input_uncached', 'cache_read', 'requests'): a_[f_] += b.get(f_, 0) + b.get('lc_' + f_, 0)
     a_['usd'] += b['usd']
+    if b['unpriced']: a_['has_unpriced'] = 1
     a_['unpriced_output'] += b.get('unpriced_output', 0)
     pa_ = _project_act[(b['hour'], b['provider'], b['model'] or '?', b.get('project') or '', (b.get('project_why') or '') if 'project' in b else 'saved_before_projects', b.get('branch') or '', not b.get('unpriced'))]
     for f_ in ('output', 'requests'): pa_[f_] += b.get(f_, 0) + b.get('lc_' + f_, 0)
     pa_['usd'] += b['usd']
 report['project_activity'] = [dict(hour=k[0], provider=k[1], model=k[2], project=k[3] or None, project_why=k[4] or None, branch=k[5] or None, cost_complete=k[6], output=int(v['output']), requests=int(v['requests']), usd=v['usd']) for k, v in sorted(_project_act.items())]
-report['activity'] = [{'hour': h_, 'provider': p_, 'unpriced_output': 0, **{k_: (round(v_, 2) if k_ == 'usd' else int(v_)) for k_, v_ in a_.items()}} for (h_, p_), a_ in sorted(_act.items())]
+report['activity'] = [{'hour': h_, 'provider': p_, 'has_unpriced': 0, 'unpriced_output': 0, **{k_: (round(v_, 2) if k_ == 'usd' else int(v_)) for k_, v_ in a_.items()}} for (h_, p_), a_ in sorted(_act.items())]
 report['sessions_by_provider'] = dict(Counter(s_['provider'] for s_ in best.values()))
 report['scan_stats'] = {h_: v_ for h_, v_ in hosts.items()}
 with open(os.path.join(outdir, 'report.json'), 'w') as fh:
@@ -429,13 +423,13 @@ added = 0
 with open(led, 'a') as fh:
     for w in codex_weeks + claude_stints + google_weeks:
         closed = (w['provider'] == 'codex' and w['status'] != 'open') or (w['provider'] == 'claude' and (w['capped'] or ep(w['end']) < NOW - 6 * 3600)) or (w['provider'] == 'google' and w['capped'])
-        if not closed or not w.get('usd_per_full_week') or w['quality'] != 'clean' or not finished(w): continue
+        if not closed or w.get('usd_per_full_week') is None or w['quality'] != 'clean' or not finished(w): continue
         key = '%s|%s' % (w['provider'], w['window_reset'] + '|' + ','.join(w.get('pool_models', [])) if w['provider'] != 'claude' else w['start'])
         if key in have: continue
         fh.write(json.dumps({'key': key, 'recorded': iso(NOW), 'provider': w['provider'], 'account': w.get('account') or w.get('login_label'),
                              'start': w.get('first_use') or w['start'], 'end': w.get('meter_end_hour') or w['end'], 'pool_models': w.get('pool_models'), 'reset': w['window_reset'],
                              'meter': [w['meter_start_pct'], w['meter_end_pct']], 'capped': w['capped'], 'quality': w['quality'],
-                             'usd_measured': w['measured']['api_usd'], 'usd_per_full_week': w['usd_per_full_week'], 'usd_per_full_week_low': w.get('usd_per_full_week_low'),
+                             'has_unpriced': w['measured']['has_unpriced'], 'usd_measured': w['measured']['api_usd'], 'usd_per_full_week': w['usd_per_full_week'], 'usd_per_full_week_low': w.get('usd_per_full_week_low'),
                              'output_tokens': w['measured']['output_tokens'], 'model_mix': w['measured']['model_mix_by_usd'],
                              'plan': w.get('plan'), 'hours': w['hours'], 'fresh_input_tokens': w['measured']['fresh_input_tokens'],
                              'cached_input_tokens': w['measured']['cached_input_tokens'], 'cache_write_tokens': w['measured']['cache_write_tokens'],

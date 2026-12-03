@@ -124,7 +124,8 @@ try {
   assert.equal(lost.data.since, lostFresh.since, 'retained units must keep the fresh sliding since');
   for (const side of ['saved', 'fresh']) {
     const old = copy(saved), next = copy(fresh); delete (side === 'saved' ? old : next).since;
-    assert.deepEqual(merge(old, next), { data: next, notes: [] }, 'missing ' + side + ' since skips retention');
+    if (side === 'fresh') assert.throws(() => merge(old, next), /invalid scan file/);
+    else assert.deepEqual(merge(old, next), { data: next, notes: [] });
   }
   assert.equal(merge(saved, fresh, { pythonArgs: ['-I'] }).notes[0].days_kept, 14, 'merge imports pricing under isolated Python');
   assert.equal(merge(saved, fresh, { env: { PYTHONSAFEPATH: '1' } }).notes[0].days_kept, 14, 'merge imports pricing under safe-path Python');
@@ -246,7 +247,7 @@ console.log(JSON.stringify(buildData(report,null,cfg,{counts:{},hosts:[{alias:'b
   // Restore the positive control: an intact sliding window must keep a saved measured comparison.
   run(python, ['-c', `import sqlite3,sys
 d=sqlite3.connect(sys.argv[1])
-d.execute("INSERT OR REPLACE INTO plan_value (day, provider, plan, usd_per_full_week, times_plan_price, stretches, proof) VALUES (?, 'claude', 'Claude Ultra', 10, 1, 1, 'measured')", ('2026-11-07',))
+d.execute("INSERT OR REPLACE INTO plan_value (day, provider, plan, usd_per_full_week, times_plan_price, stretches, proof, has_unpriced) VALUES (?, 'claude', 'Claude Ultra', 10, 1, 1, 'measured', 0)", ('2026-11-07',))
 d.commit(); d.close()`, path.join(env.WORTHIT_HOME, 'worthit.db')]);
   assert.equal(proof([]).plans[0].change_vs_last_week_pct, 100, 'saved measured baseline permits a change');
   const sevenProof = proof(seven.machines_retained, 7).plans[0];

@@ -52,8 +52,9 @@ try {
   // Free text, event titles, event sources, warnings, and scan_errors ARE redacted with token boundaries.
   assert.equal(agentPayload.events[0].title, 'check [repository] and [repository] daily with [repository] and [repository] my.report');
   assert.equal(agentPayload.events[0].source, 'https://example.com/[repository]/notes');
-  assert.ok(!agentPayload.warnings[0].includes('my.repo'));
-  assert.ok(!agentPayload.scan_errors[0].errors[0].includes('github.com/org/code'));
+  assert.equal(agentPayload.warnings, undefined);
+  assert.deepEqual(agentPayload.scan_errors[0].errors[0], { provider: null, class: 'read_failed', count: 1 });
+  assert.equal(agentPayload.scan_errors[0].machine, undefined);
 
   // Single-pass prevents double redaction for a repo named "repository".
   assert.equal(redactProjects('explain ai and github.com/org/code and repository', D),

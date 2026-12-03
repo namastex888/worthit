@@ -69,16 +69,16 @@ try {
     assert.match(sout.text, /at least/, `share ${topic} on floor run must say at least`);
   }
 
-  // Sub-case B: Mixed month (measured $600 + estimate $200 + floor $100) averages ONLY measured ($600, count 1).
+  // Sub-case B: Mixed month (measured $600 + legacy $200 + floor $100) averages ONLY measured ($600, count 1).
   const storeB = path.join(tmp, 'store-b'), outB = path.join(tmp, 'out-b');
   fs.mkdirSync(storeB, { recursive: true });
   fs.mkdirSync(outB, { recursive: true });
   const dbB = new DatabaseSync(path.join(storeB, 'worthit.db'));
   dbB.exec(`CREATE TABLE day_provider (day TEXT, provider TEXT, api_usd REAL, output_tokens INTEGER, requests INTEGER, PRIMARY KEY (day, provider));
     CREATE TABLE day (day TEXT PRIMARY KEY, prs INTEGER, commits INTEGER);
-    CREATE TABLE plan_value (day TEXT, provider TEXT, plan TEXT, usd_per_full_week INTEGER, times_plan_price INTEGER, stretches INTEGER, proof TEXT, source_roots TEXT, PRIMARY KEY (day, provider));
-    INSERT INTO plan_value VALUES ('2026-11-07', 'claude', 'Claude Ultra', 600, 13, 1, 'measured', '[]');
-    INSERT INTO plan_value VALUES ('2026-11-12', 'claude', 'Claude Ultra', 200, 4, 1, 'estimate', '[]');`);
+    CREATE TABLE plan_value (day TEXT, provider TEXT, plan TEXT, usd_per_full_week INTEGER, times_plan_price INTEGER, stretches INTEGER, proof TEXT, source_roots TEXT, has_unpriced INTEGER, PRIMARY KEY (day, provider));
+    INSERT INTO plan_value VALUES ('2026-11-07', 'claude', 'Claude Ultra', 600, 13, 1, 'measured', '[]', 0);
+    INSERT INTO plan_value VALUES ('2026-11-12', 'claude', 'Claude Ultra', 200, 4, 1, 'measured', '[]', NULL);`);
   dbB.close();
 
   const runJsonB = spawnSync(process.execPath, [path.join(root, 'bin/worthit.mjs'), '--json', '--no-files', '--git', 'no', '--ai', 'no', '--hosts', 'box-b'], {

@@ -1,4 +1,4 @@
-// M5.1 follow-ups: weekly.mjs estimate baseline handling & direct scan_errors support, draw.mjs scan_errors note, SCHEMA & SKILL.md docs.
+// M5.1 follow-ups: weekly.mjs floor baseline handling & direct scan_errors support, draw.mjs scan_errors note, SCHEMA & SKILL.md docs.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -9,7 +9,7 @@ import { SCHEMA } from '../../../src/query.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 
-// 1. prepareWeekly suppresses comparison and adds 'floor' when previous proof is 'estimate' (or any non-'measured').
+// 1. prepareWeekly suppresses comparison and adds 'floor' when previous proof is 'floor' (or any non-'measured').
 const baseData = {
   generated_at: '2026-11-14T12:00:00.000Z',
   week: { from: '2026-11-07', to: '2026-11-14' },
@@ -20,15 +20,15 @@ const baseData = {
   machines_retired: [],
   plans: [{ plan: 'Claude Ultra', usd_per_full_week: 600, times_plan_price: 13, proof: 'measured' }],
 };
-const baselineEstimate = {
+const baselineFloor = {
   generated_at: '2026-11-07T12:00:00.000Z',
   week_to: '2026-11-07',
   source_roots: [],
-  plans: [{ plan: 'Claude Ultra', usd_per_full_week: 500, proof: 'estimate' }],
+  plans: [{ plan: 'Claude Ultra', usd_per_full_week: 500, has_unpriced: true, proof: 'floor' }],
 };
-const wEst = prepareWeekly(structuredClone(baseData), baselineEstimate);
-assert.equal(wEst.plans[0].change_vs_last_week_pct, null);
-assert.ok(wEst.plans[0].not_compared.includes('floor'), 'previous estimate proof must include floor in not_compared');
+const weeklyFloor = prepareWeekly(structuredClone(baseData), baselineFloor);
+assert.equal(weeklyFloor.plans[0].change_vs_last_week_pct, null);
+assert.ok(weeklyFloor.plans[0].not_compared.includes('floor'), 'previous floor proof must include floor in not_compared');
 
 // 2. prepareWeekly and machineNotes handle direct scan_errors even if machines_missing was not mirrored.
 const errData = {
@@ -50,7 +50,7 @@ assert.ok(SCHEMA['scan.result'].fields.warnings);
 assert.match(SCHEMA.day_model.columns.provider, /google.*Antigravity/i);
 
 const skill = fs.readFileSync(path.join(root, 'skills/worthit/SKILL.md'), 'utf8');
-assert.match(skill, /estimate/);
+assert.match(skill, /months\[\]\.has_unpriced/);
 assert.match(skill, /unpriced_model/);
 assert.match(skill, /unpriced_output_tokens/);
 assert.match(skill, /scan_errors/);

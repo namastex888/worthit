@@ -386,10 +386,10 @@ add('unknown-copy-identity', C, '§4/8 unknown host/copy identity', 'copied DBs 
 const weeklyGuard = (h, currentRoots, previousRoots) => h.evaluate(`
   import {prepareWeekly} from ${JSON.stringify(pathToFileURL(path.join(repository, 'src/weekly.mjs')).href)};
   const data={generated_at:'2026-11-14T12:00:00Z',week:{from:'2026-11-07',to:'2026-11-14'},machines:['fixture-reader'],
-    source_roots:${JSON.stringify(currentRoots)}, plans:[{plan:'Synthetic Plan',proof:'measured',usd_per_full_week:20,times_plan_price:2}],
+    source_roots:${JSON.stringify(currentRoots)}, plans:[{plan:'Synthetic Plan',proof:'measured',has_unpriced:false,usd_per_full_week:20,times_plan_price:2}],
     machines_missing:[],machines_left_out:[],machines_retained:[],machines_retired:[]};
   const baseline={generated_at:'2026-11-07T12:00:00Z',week_to:'2026-11-07',${previousRoots === undefined ? '' : 'source_roots:' + JSON.stringify(previousRoots) + ','}
-    plans:[{plan:'Synthetic Plan',proof:'measured',usd_per_full_week:10}]};
+    plans:[{plan:'Synthetic Plan',proof:'measured',has_unpriced:false,usd_per_full_week:10}]};
   console.log(JSON.stringify(prepareWeekly(data,baseline)));
 `);
 for (const [name, current, previous] of [

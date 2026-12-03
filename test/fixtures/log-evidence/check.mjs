@@ -69,8 +69,8 @@ try {
   check('months', before.months);
   for (const day of recent) {
     assert.deepEqual(before.history[day], { out: 100000, usd: 1, prs: 0, commits: 0 });
-    assert.deepEqual(before.providers.filter(r => r.day === day), [{ day, provider: 'claude', api_usd: 1, output_tokens: 100000, requests: 1 }]);
-    assert.deepEqual(before.models.filter(r => r.day === day), [{ day, model: 'claude-sonnet-5-5', provider: 'claude', output_tokens: 100000, api_usd: 1 }]);
+    assert.deepEqual(before.providers.filter(r => r.day === day), [{ day, provider: 'claude', api_usd: 1, output_tokens: 100000, requests: 1, has_unpriced: 0 }]);
+    assert.deepEqual(before.models.filter(r => r.day === day), [{ day, model: 'claude-sonnet-5-5', provider: 'claude', output_tokens: 100000, api_usd: 1, has_unpriced: 0 }]);
   }
   check('older_history', Object.fromEntries(Object.entries(before.history).filter(([day]) => day < '2026-10-16')));
   scan(21); assert.deepEqual(snapshot(), before, 'narrow21 retains every stored field');

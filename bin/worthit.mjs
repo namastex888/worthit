@@ -30,6 +30,7 @@ import { activeHosts, readHosts, hostsCommand } from '../src/hosts.mjs';
 import { rootsCommand, sourceRootPolicy } from '../src/source-roots.mjs';
 import { query, runForAgent, QUERY_COMMANDS, normalizeDemoArgs } from '../src/query.mjs';
 import { projectsResult, projectsText } from '../src/projects.mjs';
+import { floorLabel } from '../src/evidence.mjs';
 import { dataForAgent, redactProjects } from '../src/project-privacy.mjs';
 import { deliveryText, cardSpec, customSpec, renderCardImage, barCells, validPng } from '../src/card.mjs';
 import { copyImageToClipboard } from '../src/clipboard.mjs';
@@ -105,7 +106,7 @@ const REPORT_FILE = path.join(HOME, 'report-cache.json');
 const reportKey = agent => { const D = DATA, t = D.totals || {}, g = D.git || {}, nums = { output_tokens: t.output_tokens, api_value_usd: t.api_value_usd, merged_prs: g.merged_prs, commits: g.commits, usd_per_merged_pr: g.usd_per_merged_pr };
   for (const p of D.plans) nums['plan_' + p.key] = p.usd_per_full_week;
   for (const x of D.waste) nums['unused_' + x.account] = x.unused_usd;
-  const exact = crypto.createHash('sha256').update(JSON.stringify([D.week.to, D.machines, D.machines_missing, D.machines_left_out, D.machines_retained, D.machines_retired, D.scan_errors, D.unpriced_models_output_tokens, D.plans.map(p => p.key + p.proof), g.coverage?.prs, g.coverage?.commits, (D.events || []).map(e => e.date + e.title), D.game && [D.game.level, D.game.streak_days], agent.id, agent.model, SYSTEM])).digest('hex');
+  const exact = crypto.createHash('sha256').update(JSON.stringify([D.week.to, D.machines, D.machines_missing, D.machines_left_out, D.machines_retained, D.machines_retired, D.scan_errors, D.unpriced_models_output_tokens, D.plans.map(p => [p.key, p.proof, p.has_unpriced]), g.coverage?.prs, g.coverage?.commits, (D.events || []).map(e => e.date + e.title), D.game && [D.game.level, D.game.streak_days], agent.id, agent.model, SYSTEM])).digest('hex');
   return { exact, nums }; };
 const sameReport = (a, b) => !!a && !!a.nums && a.exact === b.exact && Object.keys({ ...a.nums, ...b.nums }).every(k => { const x = +a.nums[k] || 0, y = +b.nums[k] || 0; return Math.abs(x - y) <= Math.max(1, 0.02 * Math.abs(x)); });
 const readReport = () => { try { return JSON.parse(fs.readFileSync(REPORT_FILE, 'utf8')); } catch { return null; } };
@@ -122,7 +123,11 @@ if (JSON_MODE && !SHARE && !WEEKLY) {
   try {
     cfg.rootPolicy = sourceRootPolicy(HOME, HOSTS);
     let meterDone; const waitForMeter = cfg.git ? new Promise(r => { meterDone = r; }) : null;
-    const gP = cfg.git ? git({ ...cfg, onMeterDone: meterDone }, () => {}) : null, s = await scan({ ...cfg, waitForMeter }, p => tick('scanning', p)), report = await analyse(s.runDir), g = gP ? await gP : null;
+    const [s, g] = await Promise.all([
+      scan({ ...cfg, waitForMeter }, p => tick('scanning', p)),
+      cfg.git ? git({ ...cfg, onMeterDone: meterDone }, () => {}) : null,
+    ]);
+    const report = await analyse(s.runDir);
     if (process.stderr.isTTY) process.stderr.write('\r\x1b[K');
     const data = buildData(report, g, cfg, s);
     if (auditFile) writeAudit(auditFile, VERSION);
@@ -163,7 +168,7 @@ const catalog = defineCatalog(schema, { actions: {}, components: {
   Note: def(text, 'One or two plain sentences of context or caveat.'),
 } });
 const GIT_RULE = 'Git counts use independent git.coverage.prs and git.coverage.commits: absent or false means at least, never a week-over-week comparison or personal best. PR-based cost ratios use partial denominators, not lower bounds; label them partial and do not compare. Usage has independent machine coverage: null usage changes mean not compared. Null git.usd_per_merged_pr with merged_prs > 0 means costs are withheld because usage is a floor. Never turn null costs into zero.';
-const PLAN_RULE = 'A plan whose proof is "floor" gave AT LEAST its number: say "at least" for it, and never present a week-over-week change for a floor.';
+const PLAN_RULE = 'When `proof` is `floor`, describe the value as “at least” and omit the week-over-week change. If `has_unpriced` is true, explain that some model prices are missing.';
 const COMMON = [
   'Output ONLY JSONL patches, one JSON object per line. No code fences, no prose, no blank lines.',
   'The first patch sets /root to a Stack. Then add elements in top-to-bottom order, a parent (with its full children list) before its children.',
@@ -289,16 +294,16 @@ function writeFiles(spec) {
   const out = [], dash = specLines(spec), head = [...LOGO, ' ' + m('what your AI coding subscription is really worth') + d(`  ·  7 days to ${DATA.week.to}  ·  ${DATA.machines} machine${DATA.machines > 1 ? 's' : ''}  ·  v${VERSION}`), ...machineNotes(DATA).map(t => ' ' + fg(C.gold, '! ') + m(t)), ''];
   const el = spec.elements || {}, txt = t => (Object.values(el).find(e => e.type === t) || { props: {} }).props.text || '';
   const md = [`# worthit · ${STAMP}`, '', ...(txt('Verdict') ? [`> ${txt('Verdict')}`, ''] : []), '## Which plan gave more', '', '| Plan | $ per full weekly limit | × plan price | Proof | How it was read |', '|---|---|---|---|---|',
-    ...DATA.plans.map(p => `| ${p.plan} | ${usd(p.usd_per_full_week)} | ${p.times_plan_price}× | ${p.proof}${p.proof === 'measured' && p.retirement_note ? '; ' + p.retirement_note : ''} | ${p.meter}; ${usd(p.priced_usd)} priced ÷ ${p.fraction_of_week} weekly limits; ${p.models} |`), ...(DATA.plans.length ? [] : ['| (no finished weekly limit in the scanned days) | | | | |']), '',
+    ...DATA.plans.map(p => `| ${p.plan} | ${usd(p.usd_per_full_week)} | ${p.times_plan_price}× | ${p.proof === 'floor' ? floorLabel(p) : p.proof}${p.proof === 'measured' && p.retirement_note ? '; ' + p.retirement_note : ''} | ${p.meter}; ${usd(p.priced_usd)} priced ÷ ${p.fraction_of_week} weekly limits; ${p.models} |`), ...(DATA.plans.length ? [] : ['| (no finished weekly limit in the scanned days) | | | | |']), '',
     '## Last 7 days', '', `- Output tokens: ${fmtTok(DATA.totals.output_tokens)}${DATA.totals.output_tokens_change_pct == null ? ' (not compared)' : ` (${DATA.totals.output_tokens_change_pct > 0 ? '+' : ''}${DATA.totals.output_tokens_change_pct}% vs the 7 days before)`}`, `- API value used: ${usd(DATA.totals.api_value_usd)}${DATA.totals.api_value_change_pct == null ? ' (not compared)' : ''}`,
     ...(DATA.git ? [`- Merged PRs: ${DATA.git.coverage?.prs ? '' : 'at least '}${DATA.git.merged_prs} · commits: ${DATA.git.coverage?.commits ? '' : 'at least '}${DATA.git.commits} · repos: ${DATA.git.repos}`, `- Cost per merged PR: ${DATA.git.usd_per_merged_pr == null ? 'n/a' : '$' + DATA.git.usd_per_merged_pr.toFixed(2)}${usageCostWithheld(DATA) ? ' (partial usage; not compared)' : DATA.git.coverage?.prs ? '' : ' (partial PR count; not compared)'}`] : []),
     `- Level ${DATA.game.level} (${DATA.game.title}), ${DATA.game.xp.toLocaleString('en-US')} XP, ${DATA.game.streak_days}-day streak`, '',
-    '## Month by month', '', '| Month | Plan | Days tracked | API value used | × monthly plan price | Measured weekly limit |', '|---|---|---|---|---|---|', ...(DATA.months || []).map(x => `| ${x.month} | ${x.plan} | ${x.days_tracked} | ${usd(x.api_usd_used)} | ${x.used_times_plan_price}× | ${x.weekly_limit_usd != null && x.weekly_limit_proof !== 'floor' ? usd(x.weekly_limit_usd) : ''} |`), '',
+    '## Month by month', '', '| Month | Plan | Days tracked | API value used | × monthly plan price | Measured weekly limit |', '|---|---|---|---|---|---|', ...(DATA.months || []).map(x => `| ${x.month} | ${x.plan} | ${x.days_tracked} | ${x.has_unpriced === 1 ? 'at least ' : ''}${usd(x.api_usd_used)} | ${x.has_unpriced === 1 ? 'at least ' : ''}${x.used_times_plan_price}× | ${x.weekly_limit_usd != null ? usd(x.weekly_limit_usd) : ''} |`), '',
     ...(DATA.model_mix ? ['## Model mix', '', `Share of output tokens per 7-day block (${DATA.model_mix.weeks.join(', ')}).`, '', '| Model | Weights | ' + DATA.model_mix.weeks.join(' | ') + ' | vs last week |', '|---|---|' + DATA.model_mix.weeks.map(() => '---|').join('') + '---|',
       ...[...DATA.model_mix.series, DATA.model_mix.open, DATA.model_mix.closed].map(s => `| ${s.model} | ${s.open == null ? '' : s.open ? 'open' : 'closed'} | ${s.share_pct.map(v => v + '%').join(' | ')} | ${s.change_pts == null ? '' : (s.change_pts > 0 ? '+' : '') + s.change_pts + ' pts'} |`), '', DATA.model_mix.open_rule + '.', ''] : []),
     '## Events this week', '', '| Date | Provider | Type | What happened | Source |', '|---|---|---|---|---|', ...(DATA.events || []).map(e => `| ${e.date} | ${e.provider} | ${e.type} | ${e.title} | ${e.source} |`), '',
     '## Subscription waste', '', '| Account | Limit | Used | Unused | Why |', '|---|---|---|---|---|', ...DATA.waste.map(x => `| ${x.account} | ${usd(x.limit_usd)} | ${x.used_pct}% | ${usd(x.unused_usd)} | ${x.why} |`), '', ...(txt('Summary') ? ['## Summary', '', txt('Summary'), ''] : []),
-    '## How it is measured', '', 'Every request in your local logs is priced at the provider\'s API list rate (input, cached input, cache writes, output with thinking). A plan\'s number is the priced usage inside one stretch of its weekly meter, scaled to 100% of the week. "Floor" means use of the same account on machines not scanned is missing, so the real value can only be higher. Unused allowance counts as waste only when the week closed without hitting the cap.', '',
+    '## How it is measured', '', 'Requests with a supported rate are priced at the provider\'s API list rate (input, cached input, cache writes, output with thinking). A plan\'s number is the priced usage inside one stretch of its weekly meter, scaled to 100% of the week. "Floor" means the value is at least the priced usage shown. Machine, source or price coverage can be incomplete. Unused allowance counts as waste only when the week closed without hitting the cap.', '',
     '```', ...dash.map(strip), '```', ''].join('\n');
   const f1 = `${STAMP}-worthit.md`; fs.writeFileSync(f1, md); audit('write', './' + f1); out.push(f1);
   const chrome = process.env.WORTHIT_TEST_CHROME || ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Chromium.app/Contents/MacOS/Chromium', '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'].find(c => fs.existsSync(c));
@@ -459,7 +464,7 @@ function Main({ cfg }) {
       fin(0, 0, [m(scanned), hd, ...T.map(x => x.found ? fg(C.cx, '✓') + ' ' + pad(fg(col[x.key], x.tool), 15) + lpad(x.sessions ? w(x.sessions.toLocaleString('en-US')) : d('·'), 9) + lpad(w(x.requests.toLocaleString('en-US')), 10) + lpad(w(fmtTok(x.output)), 9) + lpad(w(fmtTok(x.cached)), 11) + lpad(w(fmtTok(x.fresh)), 10) + lpad(w(usd(x.usd)), 11) : d('– ' + pad(x.tool, 15) + 'no logs found')),
         '  ' + pad(bold(w('Last 7 days')), 15) + lpad('', 9) + lpad(bold(w(tot('requests').toLocaleString('en-US'))), 10) + lpad(bold(fg(GOLD, fmtTok(tot('output')))), 9) + lpad(bold(w(fmtTok(tot('cached')))), 11) + lpad(bold(w(fmtTok(tot('fresh')))), 10) + lpad(bold(w(usd(tot('usd')))), 11)]);
       S(0, { secs: scanSecs });
-      fin(1, t1, DATA.plans.length ? DATA.plans.map(p => fg(C.cx, '✓') + ' ' + pad(fg(p.color, p.plan), 17) + m(pad(p.meter, 34)) + d('→ ') + bold(w(usd(p.usd_per_full_week))) + d(' per full week')) : [m('No weekly limit ran to its cap inside the scanned days: plans are ranked once one does.')]);
+      fin(1, t1, DATA.plans.length ? DATA.plans.map(p => fg(C.cx, '✓') + ' ' + pad(fg(p.color, p.plan), 17) + m(pad(p.meter, 34)) + d('→ ') + bold(w(usd(p.usd_per_full_week))) + d(' per full week' + (p.proof === 'floor' ? ' · ' + floorLabel(p) : ''))) : [m('No weekly limit ran to its cap inside the scanned days: plans are ranked once one does.')]);
       if (cfg.git) { fin(2, gT, [fg(C.cx, '✓') + ' ' + w((DATA.git.coverage?.prs ? '' : 'at least ') + DATA.git.merged_prs) + m(' merged PRs · ') + w((DATA.git.coverage?.commits ? '' : 'at least ') + DATA.git.commits.toLocaleString('en-US')) + m(' commits · ') + w(DATA.git.repos) + m(' repos') + d('  in the last 7 days'), d(`  sources, 14 days: GitHub ${g.src.github} PRs · usagemeter ${g.src.meter} PRs` + (g.src.gitea ? ` · Gitea ${g.src.gitea}` : '') + (g.src.gitlab ? ` · GitLab ${g.src.gitlab}` : '') + (g.meter ? ` (usagemeter ${g.meter.version}${g.meter.downloaded ? ', downloaded' : ''})` : ''))]); S(2, { secs: gSecs }); }
       setSteps(s => { setPast(p => [{ kind: 'steps', id: 'steps', steps: s }, ...p]); return s; });
       const finish = (x, done) => { endPet(); if (!DEMO) saveSettings({ last: { hosts: HOSTS, git: !!cfg.git, ai: !!cfg.ai, agent: cfg.agent ? cfg.agent.id : null } }); let files = []; try { files = writeFiles(x.spec); } catch (e) { audit('note', 'files not written: ' + e.message); } setSaved(files); setPast(p => [...p, { kind: 'panel', ...x, done, id: 'dash' }]); return { ...x, done, moved: true }; };
@@ -484,7 +489,7 @@ function Main({ cfg }) {
             done => { if (done.err) audit('note', `${agent.cli} could not write the report (${done.err}): falling back to built-in tables`);
               setDash(x => { const ok = !(done.err || !ready(x.spec)); if (ok) saveReport(key, agent, x.spec, x.n); else setWho('built-in, no AI'); return finish(ok ? { ...x, show: textOnly(x.spec) } : { ...x, spec: builtin(), show: false, who: 'built-in, no AI' }, ok ? done : { ...done, err: done.err || 'no valid layout' }); }); if (ASK) ask(ASK); else if (!TTY) setTimeout(exit, 300); });
         } }
-    } catch (e) { endPet(); setFail(e.message); setTimeout(exit, 200); } })();
+    } catch (e) { endPet(); process.exitCode = 1; setFail(e.message); setTimeout(exit, 200); } })();
     return () => clearInterval(t); }, []);
   const collected = past.some(p => p.kind === 'steps');
   return h(Box, { flexDirection: 'column', marginTop: 1 },
@@ -542,10 +547,10 @@ const SHARE_TOPICS = {
       return `my model mix this week, most used first: ${top.join(', ')}. whats yours? npx worthit`; } },
   value: { title: 'the receipt', hint: 'what your best plan gave for its price', alias: ['receipt', 'worth', 'plan'],
     text: D => { const p = D.plans.slice().sort((a, b) => b.times_plan_price - a.times_plan_price)[0], mo = Math.round(p.plan_usd_per_week * 52 / 12 / 10) * 10;
-      const qual = p.proof === 'estimate' ? 'an estimated ' : p.proof !== 'measured' ? 'at least ' : '';
-      return `i pay $${mo}/mo for ${p.plan.toLowerCase()}. last week one weekly limit gave me ${qual}${usd(p.usd_per_full_week)} of api-priced usage.. ${qual}${p.times_plan_price}× the price.${p.proof === 'measured' && p.retirement_note ? ' ' + p.retirement_note + '.' : ''} priced at API list rates, from my own local logs, not vibes. npx worthit`; } },
+      const qual = p.proof !== 'measured' ? 'at least ' : '';
+      return `i pay $${mo}/mo for ${p.plan.toLowerCase()}. last week one weekly limit gave me ${qual}${usd(p.usd_per_full_week)} of api-priced usage.. ${qual}${p.times_plan_price}× the price.${p.has_unpriced ? ' ' + floorLabel(p) + '.' : ''}${p.proof === 'measured' && p.retirement_note ? ' ' + p.retirement_note + '.' : ''} priced at API list rates, from my own local logs, not vibes. npx worthit`; } },
   ranking: { title: 'plan ranking', hint: 'which plan gave more', alias: ['plans', 'compare', 'comparison'],
-    text: D => `which ai plan actually gives more? priced from my local logs this week: ${D.plans.slice().sort((a, b) => b.times_plan_price - a.times_plan_price).map(p => `${p.plan.toLowerCase()} ${p.times_plan_price}×${p.proof === 'estimate' ? ' (estimate)' : p.proof !== 'measured' ? ' (at least)' : p.retirement_note ? ' (' + p.retirement_note + ')' : ''}`).join(', ')} the price. one command: npx worthit` },
+    text: D => `which ai plan actually gives more? priced from my local logs this week: ${D.plans.slice().sort((a, b) => b.times_plan_price - a.times_plan_price).map(p => `${p.plan.toLowerCase()} ${p.times_plan_price}×${p.proof !== 'measured' ? ' (' + floorLabel(p) + ')' : p.retirement_note ? ' (' + p.retirement_note + ')' : ''}`).join(', ')} the price. one command: npx worthit` },
   waste: { title: 'unused allowance', hint: 'what you paid for and did not use', alias: ['unused', 'wasted'],
     text: D => { const un = D.waste.reduce((a, x) => a + (x.unused_usd || 0), 0), risk = D.waste.reduce((a, x) => a + (x.at_risk_usd || 0), 0);
       return `ai allowance i paid for and left unused last week: ${usd(un)}${risk ? `.. another ${usd(risk)} still open before the reset` : ''}. check yours: npx worthit`; } },
@@ -564,8 +569,7 @@ async function makeShare(D, ask, { agent = null, clipOk = false, files = true, s
   ask = redactProjects(ask, D);
   const warnings = [], keys = Object.keys(SHARE_TOPICS);
   const ageH = Math.round((Date.now() - Date.parse(D.generated_at)) / 36e5); if (ageH >= 24) warnings.push(`the numbers are from a run ${ageH} hours ago: run worthit again for this week's figures`);
-  const floors = D.plans.filter(p => p.proof !== 'measured' && p.proof !== 'estimate').map(p => p.plan); if (floors.length) warnings.push(`${floors.join(' and ')}: a floor ("at least this much"), not a full measurement; the card says so`);
-  const estimates = D.plans.filter(p => p.proof === 'estimate').map(p => p.plan); if (estimates.length) warnings.push(`${estimates.join(' and ')}: an estimate (unpriced models used fallback flagship rates); the card says so`);
+  const floors = D.plans.filter(p => p.proof !== 'measured').map(p => p.plan); if (floors.length) warnings.push(`${floors.join(' and ')}: a floor ("at least this much"), not a full measurement; the card says so`);
   if (D.git && !D.git.coverage?.prs) warnings.push('merged PRs and features: at least (git source coverage is incomplete); costs use a partial count');
   if (usageCostWithheld(D)) warnings.push('usage is a floor: costs withheld for partial usage; not compared');
   const lc = ask.toLowerCase(); let key = keys.find(k => k === lc || SHARE_TOPICS[k].alias.includes(lc)), spec, text, by = 'built-in';
@@ -621,7 +625,7 @@ if (WEEKLY) {
     const cfg = { days: DAYS, hosts: HOSTS, git: false, fresh: true };
     const info = DEMO ? null : await scan(cfg, () => {});
     const D = DEMO ? demoData({ git: false }) : buildData(await analyse(info.runDir), null, cfg, info);
-    if (!D.plans.length || !(D.totals.output_tokens || D.totals.api_value_usd)) throw new Error('no allowance data for this week');
+    if (!D.plans.length || !(D.totals.output_tokens || D.totals.api_value_usd || D.plans.some(p => p.has_unpriced))) throw new Error('no allowance data for this week');
     if (!DEMO) {
       db = openWeekly(HOME);
       // Millisecond collisions must still record one row per successful invocation.

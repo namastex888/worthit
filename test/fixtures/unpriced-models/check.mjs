@@ -1,4 +1,4 @@
-// F5 regression: unpriced models (including Claude lc_output and Antigravity claude-*) must be tracked, warned, and downgrade measured -> estimate.
+// F5 regression: unpriced models (including Claude lc_output and Antigravity claude-*) must be tracked, warned, and downgrade measured -> floor.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -62,11 +62,11 @@ try {
   });
   assert.equal(D.tools.find(t => t.key === 'claude').unpriced_output_tokens, 1500000, 'Claude tool includes normal + lc_output unpriced tokens');
   assert.equal(D.tools.find(t => t.key === 'antigravity').unpriced_output_tokens, 500000, 'Antigravity tool includes unlisted claude-* + gemini-* tokens');
-  assert.ok(Array.isArray(D.warnings) && D.warnings.some(w => w.includes('claude-haiku-6-tiny') && w.includes('claude-sonnet-6-test') && w.includes('gemini-9-test')), 'warnings discloses unpriced fallback models');
+  assert.ok(Array.isArray(D.warnings) && D.warnings.some(w => w.includes('claude-haiku-6-tiny') && w.includes('claude-sonnet-6-test') && w.includes('gemini-9-test')), 'warnings discloses unpriced models');
 
   const claudePlan = D.plans.find(p => p.key === 'claude');
-  assert.equal(claudePlan.proof, 'estimate', 'unpriced model downgrades complete plan from measured to estimate');
-  assert.equal(claudePlan.change_vs_last_week_pct, null, 'estimate plan suppresses week-over-week comparison');
+  assert.equal(claudePlan.proof, 'floor', 'unpriced model downgrades complete plan from measured to floor');
+  assert.equal(claudePlan.change_vs_last_week_pct, null, 'floor plan suppresses week-over-week comparison');
   assert.ok(claudePlan.not_compared.includes('unpriced_model'), 'not_compared includes unpriced_model');
 
   const audit = fs.readFileSync(D.audit_log, 'utf8');
@@ -78,18 +78,18 @@ try {
   assert.equal(report.project_activity.find(a => a.model === 'claude-haiku-6-tiny').cost_complete, false);
   assert.equal(report.project_activity.find(a => a.model === 'claude-sonnet-5-5').cost_complete, true);
 
-  // Weekly output must keep unpriced_model, label estimate (not at least), surface unpriced_models_output_tokens, and fail safe_to_post (exit 3).
+  // Weekly output must keep unpriced_model, label the floor, surface unpriced_models_output_tokens, and fail safe_to_post (exit 3).
   const rw = spawnSync(process.execPath, [path.join(root, 'bin/worthit.mjs'), 'weekly', '--hosts', 'none', '--no-files'], {
     cwd: outDir, env: { ...env, WORTHIT_HOME: path.join(tmp, 'store-weekly') }, encoding: 'utf8', maxBuffer: 16 << 20, timeout: 30000,
   });
-  assert.equal(rw.status, 3, `weekly must exit 3 when plan uses unpriced fallback rates (got ${rw.status}): ${rw.stderr}`);
+  assert.equal(rw.status, 3, `weekly must exit 3 when plan uses unpriced rates (got ${rw.status}): ${rw.stderr}`);
   const W = JSON.parse(rw.stdout);
-  assert.equal(W.safe_to_post, false, 'unpriced fallback plan must not be safe_to_post');
-  assert.equal(W.plans[0].proof, 'estimate');
+  assert.equal(W.safe_to_post, false, 'unpriced plan must not be safe_to_post');
+  assert.equal(W.plans[0].proof, 'floor');
   assert.ok(W.plans[0].not_compared.includes('unpriced_model'), 'weekly plan keeps unpriced_model in not_compared');
-  assert.match(W.text, /\(estimate\)/, 'weekly allowance text labels estimate');
-  assert.doesNotMatch(W.text, /\(at least\)/, 'weekly allowance text must not mislabel estimate as at least');
-  assert.ok(W.reasons.some(r => /unpriced models.*claude-haiku-6-tiny/i.test(r)), 'weekly reasons discloses unpriced fallback rates');
+  assert.match(W.text, /at least.*prices missing/);
+  assert.equal(W.plans[0].has_unpriced, true);
+  assert.ok(W.reasons.some(r => /unpriced models.*claude-haiku-6-tiny/i.test(r)), 'weekly reasons discloses unpriced rates');
   assert.deepEqual(W.unpriced_models_output_tokens, D.unpriced_models_output_tokens, 'weekly JSON includes unpriced_models_output_tokens');
 
   // 3-week regression: unpriced_model in Week 1 must NOT stick onto Week 3 when Week 2 and Week 3 are both clean measured weeks.
@@ -106,24 +106,24 @@ try {
       machines_retired: [],
       scan_errors: [],
       unpriced_models_output_tokens: unpricedMap,
-      plans: [{ plan: 'Claude Ultra', usd_per_full_week: usd, times_plan_price: Math.round(usd / 46), proof, ...extraPlan }],
+      plans: [{ plan: 'Claude Ultra', usd_per_full_week: usd, times_plan_price: Math.round(usd / 46), proof, has_unpriced: false, ...extraPlan }],
     });
 
-    // Week 1: estimate (unpriced model) -> unpriced_model in not_compared, safe_to_post: false.
-    const d1 = mkWeek('2026-11-01T12:00:00.000Z', '2026-10-25', '2026-11-01', 500, 'estimate', { has_unpriced: true }, { 'claude-haiku-6-tiny': 1000 });
+    // Week 1: floor (unpriced model) -> unpriced_model in not_compared, safe_to_post: false.
+    const d1 = mkWeek('2026-11-01T12:00:00.000Z', '2026-10-25', '2026-11-01', 500, 'floor', { has_unpriced: true }, { 'claude-haiku-6-tiny': 1000 });
     const w1 = prepareWeekly(d1, weeklyBaseline(wdb, d1));
-    assert.equal(w1.safe_to_post, false, 'Week 1 (estimate) must not be safe_to_post');
-    assert.equal(w1.plans[0].proof, 'estimate');
+    assert.equal(w1.safe_to_post, false, 'Week 1 (floor) must not be safe_to_post');
+    assert.equal(w1.plans[0].proof, 'floor');
     assert.ok(w1.plans[0].not_compared.includes('unpriced_model'), 'Week 1 includes unpriced_model');
     saveWeekly(wdb, w1);
 
-    // Week 2: clean measured, compared against estimate Week 1 -> comparison skipped (unpriced_model in not_compared), safe_to_post: true, proof stays measured.
+    // Week 2: clean measured, compared against floor Week 1 -> comparison skipped (unpriced_model in not_compared), safe_to_post: true, proof stays measured.
     const d2 = mkWeek('2026-11-08T12:00:00.000Z', '2026-11-01', '2026-11-08', 600, 'measured');
     const w2 = prepareWeekly(d2, weeklyBaseline(wdb, d2));
-    assert.equal(w2.safe_to_post, true, 'Week 2 (clean measured vs estimate Week 1) must be safe_to_post');
+    assert.equal(w2.safe_to_post, true, 'Week 2 (clean measured vs floor Week 1) must be safe_to_post');
     assert.equal(w2.plans[0].proof, 'measured', 'Week 2 own proof stays measured');
-    assert.equal(w2.plans[0].change_vs_last_week_pct, null, 'Week 2 comparison skipped against estimate Week 1');
-    assert.ok(w2.plans[0].not_compared.includes('unpriced_model'), 'Week 2 records unpriced_model because baseline Week 1 was estimate');
+    assert.equal(w2.plans[0].change_vs_last_week_pct, null, 'Week 2 comparison skipped against floor Week 1');
+    assert.ok(w2.plans[0].not_compared.includes('unpriced_model'), 'Week 2 records unpriced_model because baseline Week 1 was floor');
     assert.ok(w2.plans[0].not_compared.includes('floor'), 'Week 2 records floor because baseline Week 1 was non-measured');
     saveWeekly(wdb, w2);
 

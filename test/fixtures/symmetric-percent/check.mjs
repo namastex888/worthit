@@ -33,7 +33,7 @@ const reportFor = c => ({
   ],
 });
 const baselineFor = (plan, from, proof = 'measured') => ({ generated_at: '2026-11-07T12:00:00Z',
-  week_to: '2026-11-07', plans: [{ plan, usd_per_full_week: from, proof }] });
+  week_to: '2026-11-07', plans: [{ plan, usd_per_full_week: from, proof, has_unpriced: false }] });
 const display = (data, c) => {
   const sign = c.pct > 0 ? '▲' : '▼', spec = cardSpec('allowance', data);
   const text = allowanceText(data), tui = blocks.LimitTrend(data).join('\n');
@@ -77,10 +77,10 @@ for (const c of cases) {
   // Test adaptation to PR 76: ordinary comparisons require a measured daily observation.
   const { DatabaseSync } = await import('node:sqlite');
   const baselineDb = new DatabaseSync(path.join(HOME, 'worthit.db'));
-  baselineDb.exec('CREATE TABLE IF NOT EXISTS plan_value (day TEXT, provider TEXT, plan TEXT, usd_per_full_week INTEGER, times_plan_price INTEGER, stretches INTEGER, proof TEXT, PRIMARY KEY (day, provider))');
+  baselineDb.exec('CREATE TABLE IF NOT EXISTS plan_value (day TEXT, provider TEXT, plan TEXT, usd_per_full_week INTEGER, times_plan_price INTEGER, stretches INTEGER, proof TEXT, has_unpriced INTEGER, PRIMARY KEY (day, provider))');
   const prior = new Date(); prior.setDate(prior.getDate() - 7);
   const baselineDay = [prior.getFullYear(), String(prior.getMonth() + 1).padStart(2, '0'), String(prior.getDate()).padStart(2, '0')].join('-');
-  baselineDb.prepare("INSERT OR REPLACE INTO plan_value (day, provider, plan, usd_per_full_week, proof) VALUES (?, 'claude', 'Claude Ultra', ?, 'measured')").run(baselineDay, c.from);
+  baselineDb.prepare("INSERT OR REPLACE INTO plan_value (day, provider, plan, usd_per_full_week, proof, has_unpriced) VALUES (?, 'claude', 'Claude Ultra', ?, 'measured', 0)").run(baselineDay, c.from);
   baselineDb.close();
   const ordinary = buildData(report, null, { days: 21 }, { hosts: [], counts: {} });
   const plan = ordinary.plans[0];

@@ -77,7 +77,7 @@ process.stdin.on('end', () => {
     const parsed = JSON.parse(badScan.stdout);
     assert.equal(parsed.stats.agy_files || 0, 0, 'unreadable transcript must not increment agy_files');
     assert.ok(!badScan.stderr.includes('transcript.jsonl'), 'unreadable transcript must not emit prog read');
-    assert.ok(parsed.errors.some(e => e.includes('transcript.jsonl')));
+    assert.ok(parsed.errors.some(e => e.provider === 'antigravity' && e.class === 'permission_denied'));
   }
 
   console.log('antigravity-transcript-audit: PASS');
