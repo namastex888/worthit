@@ -193,7 +193,7 @@ export function buildDelivery(activity, g, { machines, projectFloor, start, end,
   }
   coverage.forges = forgeProof([...records.values()]);
   const finish = map => [...map.values()].map(r => {
-    r.eligible = r.first_pass + r.not_first_pass; r.usd_per_pr_led = machines && r.prs_led ? r.api_value_usd / r.prs_led : null;
+    r.eligible = r.first_pass + r.not_first_pass; r.usd_per_pr_led = machines && r.prs_led && !r.cost_reasons.includes('unpriced_usage') ? r.api_value_usd / r.prs_led : null;
     r.first_pass_pct = r.eligible >= 5 ? 100 * r.first_pass / r.eligible : null; r.first_pass_reason = r.eligible >= 5 ? null : 'insufficient_sample';
     r.cost_reasons = [...new Set(r.cost_reasons)];
     const scoped = [...r._evidence];

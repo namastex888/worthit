@@ -69,8 +69,8 @@ try {
   check('months', before.months);
   for (const day of recent) {
     assert.deepEqual(before.history[day], { out: 100000, usd: 1, prs: 0, commits: 0 });
-    assert.deepEqual(before.providers.filter(r => r.day === day), [{ day, provider: 'claude', api_usd: 1, output_tokens: 100000, requests: 1 }]);
-    assert.deepEqual(before.models.filter(r => r.day === day), [{ day, model: 'claude-sonnet-5-5', provider: 'claude', output_tokens: 100000, api_usd: 1 }]);
+    assert.deepEqual(before.providers.filter(r => r.day === day), [{ day, provider: 'claude', api_usd: 1, output_tokens: 100000, requests: 1, has_unpriced: 0 }]);
+    assert.deepEqual(before.models.filter(r => r.day === day), [{ day, model: 'claude-sonnet-5-5', provider: 'claude', output_tokens: 100000, api_usd: 1, has_unpriced: 0 }]);
   }
   check('older_history', Object.fromEntries(Object.entries(before.history).filter(([day]) => day < '2026-10-16')));
   scan(21); assert.deepEqual(snapshot(), before, 'narrow21 retains every stored field');
@@ -94,8 +94,8 @@ try {
     claude(correction.HOME, '2026-11-10', 'corrected', 'claude-sonnet-5-5', outputs);
     scan(60, 'none', correction);
     return {
-      providers: sql("SELECT api_usd, output_tokens, requests FROM day_provider WHERE day='2026-11-10'", correction),
-      models: sql("SELECT output_tokens, api_usd FROM day_model WHERE day='2026-11-10'", correction),
+      providers: sql("SELECT api_usd, output_tokens, requests, has_unpriced FROM day_provider WHERE day='2026-11-10'", correction),
+      models: sql("SELECT output_tokens, api_usd, has_unpriced FROM day_model WHERE day='2026-11-10'", correction),
       history: JSON.parse(fs.readFileSync(path.join(correction.WORTHIT_HOME, 'history.json'))).days['2026-11-10'],
     };
   };
@@ -116,14 +116,14 @@ INSERT INTO usage VALUES('fixture-omp',1794409200000,'omp','fixture-meter',0,0,0
   scan(21, 'box-b', meter);
   const savedFile = path.join(meter.WORTHIT_HOME, 'run-keep/box-b.json'), savedBytes = fs.readFileSync(savedFile);
   const saved = JSON.parse(savedBytes); assert.deepEqual(saved.buckets, []); assert.equal(saved.meter_usage.length, 2);
-  check('meter_providers', sql("SELECT provider, api_usd, output_tokens, requests FROM day_provider ORDER BY provider", meter));
+  check('meter_providers', sql("SELECT provider, api_usd, output_tokens, requests, has_unpriced FROM day_provider ORDER BY provider", meter));
   check('meter_left_out', scan(21, 'none', meter).machines_left_out);
   // M3: actual removal from SSH config, not a hand-set machines_left_out field.
   fs.writeFileSync(config, '');
   check('removed_alias', scan(21, 'none', meter).machines_left_out);
   const later = { ...meter, FIXTURE_NOW: '2026-12-20T12:00:00Z' };
   check('removed_alias_old_scan', scan(21, 'none', later).machines_left_out);
-  check('meter_providers', sql("SELECT provider, api_usd, output_tokens, requests FROM day_provider ORDER BY provider", later));
+  check('meter_providers', sql("SELECT provider, api_usd, output_tokens, requests, has_unpriced FROM day_provider ORDER BY provider", later));
   fs.writeFileSync(savedFile, '{broken');
   check('unreadable_saved', scan(21, 'none', later).machines_left_out);
   fs.writeFileSync(savedFile, savedBytes);
@@ -160,7 +160,7 @@ INSERT INTO usage VALUES('fixture-omp',1794409200000,'omp','fixture-meter',0,0,0
   const frozen = path.join(meter.WORTHIT_HOME, 'run-keep/retired/box-b.json'), frozenBytes = fs.readFileSync(frozen);
   check('retired_alias', scan(90, 'none', later).machines_left_out);
   assert.deepEqual(fs.readFileSync(frozen), frozenBytes);
-  check('meter_providers', sql("SELECT provider, api_usd, output_tokens, requests FROM day_provider ORDER BY provider", later));
+  check('meter_providers', sql("SELECT provider, api_usd, output_tokens, requests, has_unpriced FROM day_provider ORDER BY provider", later));
   expected.done();
   assert.ok(!fs.readFileSync(env.FIXTURE_TRACE, 'utf8').includes('"unexpected"'));
 } finally { isolated.cleanup(); }

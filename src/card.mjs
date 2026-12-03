@@ -1,3 +1,4 @@
+import { floorLabel } from './evidence.mjs';
 // The share card: one image made to be read in a feed. One headline number, one caption, up to four rows.
 // cardSpec() turns the week's data into that shape per topic; cardHtml() draws it at 1600x900.
 import { C, usd, usageCostWithheld } from './draw.mjs';
@@ -13,7 +14,7 @@ export const barCells = (pct, w = 20) => Math.max(1, Math.round(Math.max(0, Math
 // Bound the output check to Chrome's card contract, without imposing a decoder
 // or color format. Walk chunk lengths so a truncated body cannot masquerade as
 // a complete PNG merely by containing the signature or the text "IEND".
-function validCardPng(bytes) {
+export function validPng(bytes, expectedWidth = null, expectedHeight = null) {
   if (bytes.length < 57 || !bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))) return false;
   let offset = 8, hasData = false;
   while (offset + 12 <= bytes.length) {
@@ -21,7 +22,11 @@ function validCardPng(bytes) {
     if (end > bytes.length) return false;
     const type = bytes.toString('ascii', offset + 4, offset + 8);
     if (offset === 8) {
-      if (type !== 'IHDR' || size !== 13 || bytes.readUInt32BE(offset + 8) !== 1600 || bytes.readUInt32BE(offset + 12) !== 900) return false;
+      if (type !== 'IHDR' || size !== 13) return false;
+      const w = bytes.readUInt32BE(offset + 8), h = bytes.readUInt32BE(offset + 12);
+      if (w <= 0 || h <= 0) return false;
+      if (expectedWidth != null && w !== expectedWidth) return false;
+      if (expectedHeight != null && h !== expectedHeight) return false;
     } else if (type === 'IHDR') return false;
     else if (type === 'IDAT' && size > 0) hasData = true;
     else if (type === 'IEND') return hasData && size === 0 && end === bytes.length;
@@ -29,6 +34,7 @@ function validCardPng(bytes) {
   }
   return false;
 }
+const validCardPng = bytes => validPng(bytes, 1600, 900);
 
 // A private headless profile never touches the person's browser session. Render
 // to scratch first: a stale destination image must not count as a successful run.
@@ -72,26 +78,27 @@ export async function renderCardImage(spec, destination) {
 const MONTHS = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
 const day = iso => { const t = new Date(iso + 'T00:00:00Z'); return `${t.getUTCDate()} ${MONTHS[t.getUTCMonth()]} ${t.getUTCFullYear()}`; };
 const measured = p => p.proof === 'measured';
-// what to say beside a plan's number: a floor is "at least" and is never compared week to week
-const moved = p => !measured(p) ? { t: 'at least', c: C.ink3 } : p.change_vs_last_week_pct == null ? { t: 'measured', c: C.ink3 }
+const moved = p => !measured(p) ? { t: floorLabel(p), c: C.ink3 } : p.change_vs_last_week_pct == null ? { t: 'measured', c: C.ink3 }
   : p.change_vs_last_week_pct === 0 ? { t: '0% vs last week', c: C.ink3 }
   : { t: `${p.change_vs_last_week_pct >= 0 ? '▲' : '▼'} ${Math.abs(p.change_vs_last_week_pct)}% vs last week`, c: p.change_vs_last_week_pct >= 0 ? C.cx : C.red };
 const proofLine = D => { const a = D.plans.filter(measured).map(p => p.plan), b = D.plans.filter(p => !measured(p)).map(p => p.plan);
-  return !b.length ? 'every plan measured' : !a.length ? 'every plan is a floor: at least this much' : `${a.join(', ')} measured · the others at least`; };
+  if (!b.length) return 'every plan measured';
+  if (!a.length) return 'every plan is a floor: at least this much';
+  return [...(a.length ? [a.join(', ') + ' measured'] : []), ...(b.length ? [b.join(', ') + ' at least'] : [])].join(' · '); };
 
 export const CARD_TOPICS = {
   allowance(D) { const ps = D.plans.slice().sort((a, b) => measured(b) - measured(a) || b.usd_per_full_week - a.usd_per_full_week), h = ps[0], mx = Math.max(...ps.map(p => p.usd_per_full_week)), mv = moved(h);
     return { eyebrow: 'Weekly AI allowance check', hero: usd(h.usd_per_full_week), color: h.color, cap: `of API-priced usage in one ${h.plan} weekly limit`, sub: mv.t, subColor: mv.c,
-      rows: ps.map(p => ({ label: p.plan, pct: p.usd_per_full_week / mx, color: p.color, value: usd(p.usd_per_full_week), note: moved(p).t, ...(measured(p) && p.retirement_note ? { retirement_note: p.retirement_note } : {}) })) }; },
+      rows: ps.map(p => ({ label: p.plan, pct: p.usd_per_full_week / (mx || 1), color: p.color, value: usd(p.usd_per_full_week), note: moved(p).t, ...(measured(p) && p.retirement_note ? { retirement_note: p.retirement_note } : {}) })) }; },
   value(D) { const p = D.plans.slice().sort((a, b) => b.times_plan_price - a.times_plan_price)[0];
-    return { eyebrow: 'The receipt', hero: p.times_plan_price + '×', color: p.color, cap: `what I pay for ${p.plan}, back in API-priced usage`, sub: measured(p) ? 'measured from the plan\'s own meter' : 'at least', subColor: C.ink3,
+    return { eyebrow: 'The receipt', hero: p.times_plan_price + '×', color: p.color, cap: `what I pay for ${p.plan}, back in API-priced usage`, sub: measured(p) ? 'measured from the plan\'s own meter' : floorLabel(p), subColor: C.ink3,
       rows: [{ label: 'one weekly limit', pct: 1, color: p.color, value: usd(p.usd_per_full_week), note: '', ...(measured(p) && p.retirement_note ? { retirement_note: p.retirement_note } : {}) }, { label: 'the plan, per week', pct: p.plan_usd_per_week / p.usd_per_full_week, color: C.ink3, value: usd(p.plan_usd_per_week), note: '' }] }; },
   ranking(D) { const ps = D.plans.slice().sort((a, b) => b.times_plan_price - a.times_plan_price), h = ps[0];
     return { eyebrow: 'Which AI plan gives more for its price', hero: h.times_plan_price + '×', color: h.color, cap: `${h.plan} gives the most for its price`, sub: 'API-priced usage in one weekly limit ÷ its price', subColor: C.ink3,
-      rows: ps.map(p => ({ label: p.plan, pct: p.times_plan_price / h.times_plan_price, color: p.color, value: p.times_plan_price + '×', note: usd(p.usd_per_full_week) + (measured(p) ? ' measured' : ' at least'), ...(measured(p) && p.retirement_note ? { retirement_note: p.retirement_note } : {}) })) }; },
+      rows: ps.map(p => ({ label: p.plan, pct: p.times_plan_price / (h.times_plan_price || 1), color: p.color, value: p.times_plan_price + '×', note: usd(p.usd_per_full_week) + (measured(p) ? ' measured' : ' ' + floorLabel(p)), ...(measured(p) && p.retirement_note ? { retirement_note: p.retirement_note } : {}) })) }; },
   open(D) { const o = D.model_mix.open, c = D.model_mix.closed, n = o.share_pct.length - 1, s = Math.round(o.share_pct[n]), ch = o.change_pts;
     return { eyebrow: 'Open vs closed models', hero: s + '%', color: C.cx, cap: 'of my AI coding output ran on open models', sub: ch == null || Math.abs(ch) < 0.5 ? 'this week' : `${ch > 0 ? '▲' : '▼'} ${Math.abs(Math.round(ch))} pts vs last week`, subColor: C.ink3,
-      rows: [{ label: 'open models', pct: s / 100, color: C.cx, value: s + '%', note: `$${o.usd_per_m_output} per M output` }, { label: 'closed models', pct: 1 - s / 100, color: C.cl, value: (100 - s) + '%', note: `$${c.usd_per_m_output} per M output` }] }; },
+      rows: [{ label: 'open models', pct: s / 100, color: C.cx, value: s + '%', note: o.usd_per_m_output == null ? '' : `$${o.usd_per_m_output} per M output` }, { label: 'closed models', pct: 1 - s / 100, color: C.cl, value: (100 - s) + '%', note: c.usd_per_m_output == null ? '' : `$${c.usd_per_m_output} per M output` }] }; },
   models(D) { const n = D.model_mix.weeks.length - 1, top = D.model_mix.series.filter(x => !x.models).sort((a, b) => b.share_pct[n] - a.share_pct[n]).slice(0, 4), h = top[0], col = x => x.open ? C.cx : C.cl;
     return { eyebrow: 'My model mix this week', hero: Math.round(h.share_pct[n]) + '%', color: col(h), cap: `of my output tokens came from ${h.model}`, sub: 'most used first', subColor: C.ink3,
       rows: top.map(x => ({ label: x.model, pct: x.share_pct[n] / h.share_pct[n], color: col(x), value: Math.round(x.share_pct[n]) + '%', note: x.open ? 'open' : 'closed' })) }; },
@@ -147,7 +154,7 @@ body{display:flex;flex-direction:column;padding:60px 76px 56px}
 .fill{display:block;height:100%;border-radius:7px}
 .dots{border-bottom:3px dotted ${C.line};height:20px}
 .value{font-weight:800;text-align:right;white-space:nowrap}
-.note{font-size:30px;color:${C.ink3};white-space:nowrap;overflow:hidden}
+.note{font-size:30px;color:${C.ink3};line-height:1.15;overflow-wrap:anywhere}
 .retirement{grid-column:1/-1;font-size:26px;line-height:1.3;color:${C.ink3};overflow-wrap:anywhere}
 .foot{margin-top:36px;padding-top:28px;border-top:2px solid ${C.line};display:flex;justify-content:space-between;align-items:center}
 .src{font-size:27px;color:${C.ink3};line-height:1.4}

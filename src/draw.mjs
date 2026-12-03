@@ -1,3 +1,4 @@
+import { floorLabel, errorDetail } from './evidence.mjs';
 import { retirementBlocks, firstMeasuredAt } from './hosts.mjs';
 // worthit blocks: each function takes the week's data (and a few agent-written props) and returns ANSI lines.
 // The agent never draws: it names a block, the harness draws it the same way every time.
@@ -61,6 +62,10 @@ export const machineNotes = D => { const out = [], few = a => a[0].slice(0, 16) 
   for (const p of D.plans || []) if (p.proof === 'measured' && p.retirement_note) out.push(`${p.plan}: ${p.retirement_note}`);
   for (const r of miss) if (r.saved_scan_at && Date.parse(D.generated_at) - Date.parse(r.saved_scan_at) >= 14 * 864e5)
     out.push(`${r.machine}: gone for good? worthit hosts retire ${r.machine}`);
+  for (const row of D.scan_errors || []) {
+    const first = row.errors?.[0] ? `: ${errorDetail(row)}` : '';
+    out.push(`${row.machine}: scan error (${row.error_count ?? row.errors?.length ?? 1})${first}`);
+  }
   return out; };
 
 export const blocks = {
@@ -69,7 +74,7 @@ export const blocks = {
   Tiles(D) {
     const withheld = usageCostWithheld(D);
     const t = [{ title: 'TOKENS OUT', color: C.pink, v: fmtTok(D.totals.output_tokens), dl: usageDelta(D.totals.output_tokens_change_pct), sp: spark(D.totals.tokens_per_day, C.pink) },
-               { title: 'VALUE USED', color: C.gold, v: usd(D.totals.api_value_usd), dl: usageDelta(D.totals.api_value_change_pct), sp: spark(D.totals.value_per_day, C.gold) }];
+               { title: 'VALUE USED', color: C.gold, v: (Object.keys(D.unpriced_models_output_tokens || {}).length ? 'at least ' : '') + usd(D.totals.api_value_usd), dl: usageDelta(D.totals.api_value_change_pct), sp: spark(D.totals.value_per_day, C.gold) }];
     if (D.git) t.push({ title: 'SHIPPED', color: C.cx, v: (D.git.coverage?.prs ? '' : 'at least ') + D.git.merged_prs + ' PRs', dl: D.git.coverage?.prs ? delta(D.git.merged_prs_change_pct) + d(' vs prev 7 d') : d('floor · not compared'), sp: spark(D.git.prs_per_day, C.cx), note: (D.git.coverage?.commits ? '' : 'at least ') + fmtTok(D.git.commits) + ' commits' },
                       { title: 'COST PER PR', color: C.cl, v: D.git.usd_per_merged_pr == null ? 'n/a' : '$' + D.git.usd_per_merged_pr.toFixed(2), dl: withheld ? d('not compared') : D.git.coverage?.prs ? usageDelta(D.git.usd_per_pr_change_pct, false) : d('partial PR count'), sp: withheld ? d('n/a') : spark(D.git.usd_per_pr_per_day, C.cl), note: withheld ? 'partial usage' : '' });
     const wd = t.length === 4 ? 24 : 48;
@@ -91,11 +96,12 @@ export const blocks = {
 
   PlanRanking(D) {
     const ps = [...D.plans].sort((a, b) => b.usd_per_full_week - a.usd_per_full_week), mx = ps[0]?.usd_per_full_week;
-    const l = ps.length ? ps.map((p, i) => bold(w(String(i + 1))) + ' ' + pad(fg(p.color, p.plan), 16) + lpad(bold(w(usd(p.usd_per_full_week))), 7) + ' ' + bar(p.usd_per_full_week, mx, 13, dark(p.color), p.color, false) + lpad(w(p.times_plan_price + '×'), 4) + ' ' + d(p.proof))
+    const l = ps.length ? ps.map((p, i) => bold(w(String(i + 1))) + ' ' + pad(fg(p.color, p.plan), 16) + lpad(bold(w(usd(p.usd_per_full_week))), 7) + ' ' + bar(p.usd_per_full_week, mx, 13, dark(p.color), p.color, false) + lpad(w(p.times_plan_price + '×'), 4) + ' ' + d(p.proof === 'floor' ? 'at least' : p.proof))
       : [m('No finished weekly limit in your logs yet.'), ...wrap('A plan is ranked once its weekly meter runs to the cap, or closes, inside the scanned days.', 52).map(d)];
+    for (const p of ps.filter(p => p.has_unpriced)) l.push(m(p.plan + ' · ' + floorLabel(p)));
     l.push(...machineNotes(D).flatMap(t => wrap(t, 50).map((line, i) => (i ? '  ' : fg(C.gold, '! ')) + m(line))));
     while (l.length < (ps.length ? 7 : 9)) l.push('');
-    if (ps.length) l.push(d('measured  meter + every machine on the account'), d('floor     use elsewhere not counted: value ≥ shown'));
+    if (ps.length) l.push(d('measured  meter + every machine on the account'), d('at least  gaps in machine, source or price coverage'));
     return box('WHICH PLAN GAVE MORE', l, 56, C.ink, '$ per full weekly limit');
   },
 
@@ -103,9 +109,13 @@ export const blocks = {
     if (!D.plans.length) return [];
     const k = D.plans.length, wd = Math.floor((W - (k - 1)) / k), n = wd - 4;
     return row(D.plans.map((p, i) => { const a = p.meter_from ?? 0, b = p.meter_to ?? 100, pre = Math.round(a / 100 * n), mid = Math.round((b - a) / 100 * n);
-      return { title: p.plan, color: p.color, right: p.proof, w: i === k - 1 ? W - (wd + 1) * (k - 1) : wd, lines: [
+      const width = i === k - 1 ? W - (wd + 1) * (k - 1) : wd;
+      const label = p.proof === 'floor' ? floorLabel(p) : p.proof;
+      const [shortLabel, detail] = label.split(' · ');
+      const fits = len(p.plan) + len(label) + 8 <= width;
+      return { title: p.plan, color: p.color, right: fits ? label : shortLabel, w: width, lines: [
         fg(C.track, '█'.repeat(pre)) + bar(1, 1, mid, dark(p.color), p.color) + fg(C.track, '█'.repeat(Math.max(0, n - pre - mid))),
-        m(p.meter), d('tokens ') + m(p.tokens), d('priced ') + w(usd(p.priced_usd)), d('scaled ') + m('÷ ' + p.fraction_of_week + ' weekly limits'),
+        m(p.meter), ...(!fits && detail ? wrap(detail, width - 4).map(m) : []), d('tokens ') + m(p.tokens), d('priced ') + w(usd(p.priced_usd)), d('scaled ') + m('÷ ' + p.fraction_of_week + ' weekly limits'),
         d('     = ') + bold(fg(p.color, usd(p.usd_per_full_week))) + d(' per week'), d('price  ') + m('÷ $' + p.plan_usd_per_week + ' plan') + d(' = ') + bold(w(p.times_plan_price + '×')),
         ...(D.plans.some(q => q.usd_per_full_week_all_machines) ? [p.usd_per_full_week_all_machines ? d('up to  ') + m(usd(p.usd_per_full_week_all_machines)) + d(' with unmetered') : '', p.usd_per_full_week_all_machines ? d('        machines (+' + usd(p.other_machines_usd) + ')') : ''] : [])] }; }));
   },
@@ -121,10 +131,10 @@ export const blocks = {
 
   LimitTrend(D) {
     if (!D.plans.length) return box('DID THE LIMIT MOVE', [d('needs one finished week')], 39, C.cx, '', 9);
-    const p = D.plans.find(x => (x.history || []).length > 1) || D.plans[0], cv = p.history, mx = Math.max(...cv), l = [];
+    const p = D.plans.find(x => (x.history || []).length > 1) || D.plans[0], cv = p.history, mx = Math.max(1, ...cv), l = [];
     for (let r = 4; r >= 0; r--) l.push(d(r === 4 ? lpad(usd(mx), 6) + ' ' : r === 0 ? '    $0 ' : '       ') + cv.map((v, i) => fg(i === cv.length - 1 ? p.color : mix(C.track, p.color, .6), ' ▁▂▃▄▅▆▇█'[Math.round(Math.max(0, Math.min(1, v / mx * 5 - r)) * 8)].repeat(3))).join(' '));
     l.push('');
-    for (const q of D.plans) l.push(pad(fg(q.color, q.plan.replace(' AI', '')), 13) + bold(w(usd(q.usd_per_full_week))) + '  ' + (q.proof !== 'measured' ? d('floor') : q.change_vs_last_week_pct != null ? (q.change_vs_last_week_pct === 0 ? d('0%') : delta(q.change_vs_last_week_pct)) + d(' vs last') : d('no baseline')));
+    for (const q of D.plans) l.push(pad(fg(q.color, q.plan.replace(' AI', '')), 13) + bold(w(usd(q.usd_per_full_week))) + '  ' + (q.proof !== 'measured' ? d(floorLabel(q)) : q.change_vs_last_week_pct != null ? (q.change_vs_last_week_pct === 0 ? d('0%') : delta(q.change_vs_last_week_pct)) + d(' vs last') : d('no baseline')));
     return box('DID THE LIMIT MOVE', l, 39, C.cx, cv.length + ' weeks');
   },
 
@@ -135,10 +145,10 @@ export const blocks = {
     for (const p of D.plans) { const wk = p.weeks || (p.history || []).map((usd, i, a) => ({ weeks_ago: a.length - 1 - i, usd })), at = {}; for (const x of wk) if (x.weeks_ago < N) at[x.weeks_ago] = x.usd;
       const floors = new Set(wk.filter(x => x.proof === 'floor').map(x => x.weeks_ago));
       const mx = Math.max(1, ...Object.values(at)), n = Object.keys(at).length, floor = p.proof !== 'measured';
-      l.push(fg(p.color, p.plan.replace(' AI', '')) + '  ' + d(floor ? 'this week: at least (floor)' : 'this week: measured'));
+      l.push(fg(p.color, p.plan.replace(' AI', '')) + '  ' + d(floor ? 'this week: ' + floorLabel(p) + ' (floor)' : 'this week: measured'));
       const left = [d(n + (n === 1 ? ' week' : ' weeks')), '', ''];
       for (let r = 2; r >= 0; r--) { let row = pad(left[2 - r], LEFT); for (let a = N - 1; a >= 0; a--) { const v = at[a]; row += v == null ? d(r === 0 ? ' ·     ' : '       ') : fg(a === 0 ? p.color : mix(C.track, p.color, .6), ' ▁▂▃▄▅▆▇█'[Math.round(Math.max(0, Math.min(1, v / mx * 3 - r)) * 8)].repeat(4)) + '   '; } l.push(row); }
-      let vals = pad('', LEFT); for (let a = N - 1; a >= 0; a--) vals += at[a] == null ? ' '.repeat(SL) : (a === 0 ? bold(w(pad(kk(at[a]), SL))) : m(pad((floors.has(a) ? '≥' : '') + kk(at[a]), SL))); l.push(vals, ''); }
+      let vals = pad('', LEFT); for (let a = N - 1; a >= 0; a--) vals += at[a] == null ? ' '.repeat(SL) : (a === 0 ? bold(w(pad((floor ? '≥' : '') + kk(at[a]), SL))) : m(pad((floors.has(a) ? '≥' : '') + kk(at[a]), SL))); l.push(vals, ''); }
     let ax = pad(d('week to'), LEFT); for (let a = N - 1; a >= 0; a--) ax += d(pad(new Date(today - a * 7 * 864e5).toISOString().slice(5, 10), SL)); l.push(ax);
     l.push(d('≥  at least (floor); ledger weeks carry no machine check'));
     l.push(d('·  no meter reading that week, so no weekly limit could be measured'));
@@ -191,13 +201,14 @@ export const blocks = {
         for (const k of keys) { const x = at(mo, k), v = x ? x.api_usd_used : 0, e = Math.max(x ? 1 : 0, Math.round(v / max * H * 8)), full = Math.floor(e / 8), rem = e % 8, top = full + (rem ? 1 : 0);
           if (r < full) cell += fg(color(k), '█'.repeat(bw)) + ' ';
           else if (r === full && rem) cell += fg(color(k), part[rem].repeat(bw)) + ' ';
-          else if (r === top && x) cell += bold(w(mid(short(v), slot)));
+          else if (r === top && x) cell += bold(w(mid((x.has_unpriced === 1 ? '≥' : '') + short(v), slot)));
           else cell += ' '.repeat(slot); }
         line += cell + ' '.repeat(g - slot * keys.length); }
       lines.push(line);
     }
-    lines.push(' '.repeat(axis) + months.map(mo => keys.map(k => { const x = at(mo, k); return x ? bold(fg(color(k), mid((x.used_times_plan_price >= 100 ? Math.round(x.used_times_plan_price) : x.used_times_plan_price) + '×', slot))) : ' '.repeat(slot); }).join('') + ' '.repeat(g - slot * keys.length)).join(''));
+    lines.push(' '.repeat(axis) + months.map(mo => keys.map(k => { const x = at(mo, k); return x ? bold(fg(color(k), mid((x.has_unpriced === 1 ? '≥' : '') + (x.used_times_plan_price >= 100 ? Math.round(x.used_times_plan_price) : x.used_times_plan_price) + '×', slot))) : ' '.repeat(slot); }).join('') + ' '.repeat(g - slot * keys.length)).join(''));
     lines.push(' '.repeat(axis) + months.map(mo => { const days = Math.max(...keys.map(k => (at(mo, k) || {}).days_tracked || 0)); return w(mo) + d(' · ' + days + ' days') + ' '.repeat(Math.max(0, g - mo.length - (' · ' + days + ' days').length)); }).join(''));
+    if (ms.some(x => x.has_unpriced === 1)) lines.push(d('≥  at least · some model prices missing'));
     return box('MONTH BY MONTH', lines, W, C.cx, 'API value used · under each bar: × one $' + ms[0].plan_usd_per_month + ' plan');
   },
   ModelMix(D) {                     // one row of bars per model, one bar per week, all on the same scale: no crossing lines
@@ -222,7 +233,7 @@ export const blocks = {
     const cr = Math.max(1, Math.min(4, Math.floor((wr - 4 - 7 - 5) / n))), right = [dates(cr, 7)];
     for (const [label, s, color] of [['open', X.open, C.pink], ['closed', X.closed, C.cl]]) { const [t, b] = bars(s.share_pct, 100, color, cr, 0); if (t) right.push('', ' '.repeat(7) + t); right.push(pad(fg(color, label), 7) + b + bold(w(lpad(Math.round(s.share_pct[n - 1]) + '%', 5)))); }
     const colW = 9, rowOf = (label, f) => d(pad(label, 13)) + lpad(f(X.open), colW) + lpad(f(X.closed), colW);
-    right.push('', pad('', 13) + lpad(fg(C.pink, 'open'), colW) + lpad(fg(C.cl, 'closed'), colW), rowOf('vs last week', s => chg(s)), rowOf('output', s => m(fmtTok(s.output_tokens))), rowOf('API value', s => m(usd(s.api_usd))),
+    right.push('', pad('', 13) + lpad(fg(C.pink, 'open'), colW) + lpad(fg(C.cl, 'closed'), colW), rowOf('vs last week', s => chg(s)), rowOf('output', s => m(fmtTok(s.output_tokens))), rowOf('API value', s => m(s.usd_per_m_output == null ? '·' : usd(s.api_usd))),
       rowOf('$ per M out', s => m(s.usd_per_m_output == null ? '·' : '$' + (s.usd_per_m_output >= 100 ? Math.round(s.usd_per_m_output) : s.usd_per_m_output))), '', d('open = open-weight models'), d('(DeepSeek, GLM, Kimi, Qwen…)'));
     return row([{ title: 'MODEL MIX', color: C.pink, right: 'most used first', w: wl, lines: left }, { title: 'OPEN vs CLOSED', color: C.pink, right: 'model weights', w: wr, lines: right }]);
   },

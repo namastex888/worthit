@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
+import { floorLabel } from '../../../src/evidence.mjs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { isolatedEnvironment } from '../../support/environment.mjs';
@@ -33,7 +34,7 @@ const writers = section('function specLines(spec)', 'function builtin()')
 const spec = { root: 'row', elements: { row: { type: 'Row', children: ['you', 'ranking'] },
   you: { type: 'LevelCard', props: {} }, ranking: { type: 'PlanRanking', props: {} } } };
 const markdown = data => {
-  const files = new Map(), context = vm.createContext({ ...draw, DATA: data, NO_FILES: false,
+  const files = new Map(), context = vm.createContext({ ...draw, floorLabel, DATA: data, NO_FILES: false,
     VERSION: 'synthetic', STAMP: '2026-11-14', LOGO: [], process: { env: {} },
     ready: value => value, safe: (type, props) => draw.blocks[type](data, props),
     audit() {}, writeAudit() {}, fs: { existsSync: () => false, writeFileSync: (name, value) => files.set(name, value) } });
@@ -81,7 +82,7 @@ try {
   check('#130 floor and empty ranking controls', () => {
     const trend = draw.blocks.LimitTrend(data).map(draw.strip).join('\n');
     for (const plan of data.plans.filter(plan => plan.proof === 'floor'))
-      assert.ok(trend.includes(plan.plan.replace(' AI', '').padEnd(13) + draw.usd(plan.usd_per_full_week) + '  floor'));
+      assert.ok(trend.includes(plan.plan.replace(' AI', '').padEnd(13) + draw.usd(plan.usd_per_full_week) + '  at least'));
     const ranking = draw.blocks.PlanRanking({ ...data, plans: [] }).map(draw.strip);
     const text = ranking.slice(1, -1).map(line => line.slice(2, -2).trim()).join(' ').replace(/\s+/g, ' ');
     assert.ok(text.includes('A plan is ranked once its weekly meter runs to the cap, or closes, inside the scanned days.'));

@@ -8,7 +8,7 @@ v2 (accounts): every session/bucket carries a salted-hash account tag ('acct-xxx
   codex  : session_meta.creator_account_id (per session) + login of the CODEX_HOME the file lives in (auth.json tokens.account_id)
   agy    : login timeline from 'applyAuthResult: email=' log lines; each step gets the login active at its timestamp
 Set USAGE_ACCT_SALT to the same value on every host so tags match across machines."""
-import sys, os, json, glob, time, socket, hashlib, re
+import sys, os, stat, errno, json, time, socket, hashlib, re
 from collections import defaultdict, Counter
 
 import zlib
@@ -35,43 +35,175 @@ def tag(x):
     if not x or x in ('unknown', 'unattributed'): return x or 'unknown'
     return 'acct-' + hashlib.blake2b((SALT + '|' + str(x).strip().lower()).encode(), digest_size=5).hexdigest()
 
-def jload(p):
+def error_class(error):
+    if isinstance(error, PermissionError): return 'permission_denied'
+    if 'locked' in str(error).lower(): return 'database_locked'
+    if 'no such table' in str(error).lower(): return 'missing_table'
+    return 'read_failed'
+
+
+def failed(error=None, kind=None):
+    errors[(reader, kind or error_class(error))] += 1
+
+
+def _is_absent(e):
+    return e.errno in (errno.ENOENT, errno.ENOTDIR)
+
+def dir_prefix(d, prefix):
     try:
-        with open(p) as fh: return json.load(fh)
-    except Exception:
+        with os.scandir(d) as it:
+            return sorted(e.path for e in it if e.name.startswith(prefix))
+    except OSError as e:
+        if not _is_absent(e):
+            failed(e)
+        return []
+
+def is_dir_checked(p, label):
+    try:
+        return stat.S_ISDIR(os.stat(p).st_mode)
+    except OSError as e:
+        if not _is_absent(e):
+            failed(e)
+        return False
+
+def _strip_jsonc(text):
+    """Strip // line comments, /* */ block comments, and trailing commas while preserving strings."""
+    out = []
+    i, n = 0, len(text)
+    in_str = False
+    while i < n:
+        ch = text[i]
+        if in_str:
+            out.append(ch)
+            if ch == '\\' and i + 1 < n:
+                out.append(text[i + 1])
+                i += 2
+                continue
+            if ch == '"':
+                in_str = False
+            i += 1
+        elif ch == '"':
+            in_str = True
+            out.append(ch)
+            i += 1
+        elif ch == '/' and i + 1 < n and text[i + 1] == '/':
+            i += 2
+            while i < n and text[i] not in '\r\n':
+                i += 1
+            out.append(' ')
+        elif ch == '/' and i + 1 < n and text[i + 1] == '*':
+            end = text.find('*/', i + 2)
+            if end == -1:
+                out.append(text[i:])
+                break
+            nl = text.count('\n', i + 2, end)
+            out.append('\n' * nl if nl else ' ')
+            i = end + 2
+        else:
+            out.append(ch)
+            i += 1
+    s = ''.join(out)
+    res = []
+    i, n = 0, len(s)
+    in_str = False
+    prev = ''
+    while i < n:
+        ch = s[i]
+        if in_str:
+            res.append(ch)
+            if ch == '\\' and i + 1 < n:
+                res.append(s[i + 1])
+                i += 2
+                continue
+            if ch == '"':
+                in_str = False
+                prev = '"'
+            i += 1
+        elif ch == '"':
+            in_str = True
+            res.append(ch)
+            i += 1
+        elif ch == ',':
+            j = i + 1
+            while j < n and s[j] in ' \t\r\n':
+                j += 1
+            if j < n and s[j] in '}]' and prev not in ('', '[', '{', ','):
+                i += 1
+                continue
+            res.append(ch)
+            prev = ','
+            i += 1
+        else:
+            res.append(ch)
+            if ch not in ' \t\r\n':
+                prev = ch
+            i += 1
+    return ''.join(res)
+
+def jload(p, on_error=failed):
+    try:
+        with open(p) as fh:
+            return json.loads(_strip_jsonc(fh.read()))
+    except OSError as e:
+        if not _is_absent(e):
+            on_error(e)
+        return None
+    except ValueError as e:
+        on_error(kind='invalid_config')
         return None
 
+_claude_homes_cache = None
 def claude_homes():
     """(config_dir, account_tag, meta) for each Claude Code config dir on this host."""
-    dirs = [os.path.join(H, '.claude')] + sorted(glob.glob(os.path.join(H, '.claude-*'))) + sorted(glob.glob(os.path.join(H, '.config', 'claude*')))
+    global _claude_homes_cache
+    if _claude_homes_cache is not None:
+        return _claude_homes_cache
+    dirs = [os.path.join(H, '.claude')] + dir_prefix(H, '.claude-') + dir_prefix(os.path.join(H, '.config'), 'claude')
     if os.environ.get('CLAUDE_CONFIG_DIR'): dirs.append(os.path.expanduser(os.environ['CLAUDE_CONFIG_DIR']))
-    out, seen_d = [], set()
-    for d in dirs:
-        d = os.path.realpath(d)
-        if d in seen_d or not os.path.isdir(d) or d.endswith('.json'): continue
+    out, seen_raw, seen_d = [], set(), set()
+    default_dir = os.path.realpath(os.path.join(H, '.claude'))
+    for raw_d in dirs:
+        norm_d = os.path.abspath(raw_d)
+        if norm_d in seen_raw or raw_d.endswith('.json'): continue
+        seen_raw.add(norm_d)
+        if not is_dir_checked(raw_d, 'claude home'): continue
+        d = os.path.realpath(raw_d)
+        if d in seen_d or d.endswith('.json'): continue
         seen_d.add(d)
         # default dir keeps its config at ~/.claude.json; a CLAUDE_CONFIG_DIR keeps it inside the dir
-        cfg = jload(os.path.join(d, '.claude.json')) or (jload(os.path.join(H, '.claude.json')) if d == os.path.realpath(os.path.join(H, '.claude')) else None) or {}
+        cfg = jload(os.path.join(d, '.claude.json')) or (jload(os.path.join(H, '.claude.json')) if d == default_dir else None) or {}
+        if not isinstance(cfg, dict): cfg = {}
         oa = cfg.get('oauthAccount') or {}
         meta = {k: oa.get(k) for k in ('planDisplayName', 'seatTier', 'organizationRateLimitTier', 'userRateLimitTier', 'organizationType', 'billingType')}
         meta['account'] = tag(oa.get('accountUuid')) if oa.get('accountUuid') else 'unattributed'
         meta['org'] = tag(oa.get('organizationUuid')) if oa.get('organizationUuid') else None
         meta['config_dir'] = os.path.basename(d)
         out.append((d, meta['account'], meta))
+    _claude_homes_cache = out
     return out
 
+_codex_homes_cache = None
 def codex_homes():
     """(codex_home, login_tag) for ~/.codex, ~/.codex-*, $CODEX_HOME. Reads ONLY tokens.account_id from auth.json."""
-    dirs = [os.path.join(H, '.codex')] + sorted(glob.glob(os.path.join(H, '.codex-*')))
+    global _codex_homes_cache
+    if _codex_homes_cache is not None:
+        return _codex_homes_cache
+    dirs = [os.path.join(H, '.codex')] + dir_prefix(H, '.codex-')
     if os.environ.get('CODEX_HOME'): dirs.append(os.path.expanduser(os.environ['CODEX_HOME']))
-    out, seen_d = [], set()
-    for d in dirs:
-        d = os.path.realpath(d)
-        if d in seen_d or not os.path.isdir(d): continue
+    out, seen_raw, seen_d = [], set(), set()
+    for raw_d in dirs:
+        norm_d = os.path.abspath(raw_d)
+        if norm_d in seen_raw: continue
+        seen_raw.add(norm_d)
+        if not is_dir_checked(raw_d, 'codex home'): continue
+        d = os.path.realpath(raw_d)
+        if d in seen_d: continue
         seen_d.add(d)
         a = jload(os.path.join(d, 'auth.json')) or {}
+        if not isinstance(a, dict): a = {}
         acc = (a.get('tokens') or {}).get('account_id')
         out.append((d, tag(acc) if acc else 'unknown'))
+    _codex_homes_cache = out
     return out
 
 def recent(paths):
@@ -80,8 +212,9 @@ def recent(paths):
         try:
             if os.path.getmtime(p) >= CUT_M:
                 out.append(p)
-        except OSError:
-            pass
+        except OSError as e:
+            if not _is_absent(e):
+                failed(e)
     return out
 
 def zopen(f):
@@ -91,20 +224,74 @@ def zopen(f):
     import subprocess, io, shutil
     z = shutil.which('zstd') or shutil.which('unzstd')
     if z:
-        pr = subprocess.Popen([z, '-dc', f], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        return io.TextIOWrapper(pr.stdout, errors='replace')
+        class _ZstdProc:
+            def __init__(self):
+                self._pr = subprocess.Popen([z, '-dc', f], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                self._fh = io.TextIOWrapper(self._pr.stdout, errors='replace')
+            def __enter__(self):
+                return self._fh
+            def __exit__(self, exc_type, exc_val, exc_tb):
+                try:
+                    self._fh.close()
+                finally:
+                    err = self._pr.stderr.read().decode('utf-8', 'replace').strip()
+                    self._pr.stderr.close()
+                    rc = self._pr.wait()
+                if exc_type is None and rc != 0:
+                    raise RuntimeError('zstd exited %d%s' % (rc, ': ' + err if err else ''))
+                return False
+        return _ZstdProc()
     try:
         from compression import zstd as _z
         return _z.open(f, 'rt', errors='replace')
     except ImportError:
         import zstandard
-        return io.TextIOWrapper(zstandard.ZstdDecompressor().stream_reader(open(f, 'rb')), errors='replace')
+        class _ZstdStream:
+            def __init__(self):
+                self._raw = open(f, 'rb')
+                self._fh = io.TextIOWrapper(zstandard.ZstdDecompressor().stream_reader(self._raw), errors='replace')
+            def __enter__(self):
+                return self._fh
+            def __exit__(self, exc_type, exc_val, exc_tb):
+                try:
+                    self._fh.close()
+                finally:
+                    self._raw.close()
+                return False
+        return _ZstdStream()
 
 def walk(root, suffix):
-    for d, _, fs in os.walk(root):
+    try:
+        os.stat(root)
+    except OSError as e:
+        if not _is_absent(e):
+            failed(e)
+        return
+    def onerr(e):
+        if not _is_absent(e):
+            failed(e)
+    for d, _, fs in os.walk(root, onerror=onerr):
         for f in fs:
             if f.endswith(suffix) or (suffix == '.jsonl' and f.endswith('.jsonl.zst')):
                 yield os.path.join(d, f)
+
+def dir_entries(d, suffix=None):
+    try:
+        with os.scandir(d) as it:
+            return sorted(e.path for e in it if not e.name.startswith('.') and (suffix is None or e.name.endswith(suffix)))
+    except OSError as e:
+        if not _is_absent(e):
+            failed(e)
+        return []
+
+def file_present(p, label):
+    try:
+        os.stat(p)
+        return True
+    except OSError as e:
+        if not _is_absent(e):
+            failed(e)
+        return False
 
 # ---------------- per-file cache: a log file that has not changed is not read again ----------------
 # The selected store's scan-cache.db keeps, per log file, only the few fields the scanner uses from each relevant line (no prompts, no code).
@@ -127,7 +314,7 @@ def cache_db():
         c.execute('DELETE FROM files WHERE ver != ?', (CACHE_VER,))
         _cdb = c
     except Exception as e:
-        errors.append('cache off: %s' % e)
+        stats['cache_error'] = error_class(e)
     return _cdb or None
 
 def cache_put(f, tool, size, mtime, tail, objs):
@@ -135,11 +322,11 @@ def cache_put(f, tool, size, mtime, tail, objs):
     db = cache_db()
     if not db: return
     try:
-        db.execute('INSERT OR REPLACE INTO files VALUES (?,?,?,?,?,?,?)', (f, tool, CACHE_VER, size, mtime, hashlib.sha256(tail).digest(), zlib.compress(json.dumps(objs, separators=(',', ':')).encode(), 3)))
+        db.execute('INSERT OR REPLACE INTO files (path,tool,ver,size,mtime,tail,data) VALUES (?,?,?,?,?,?,?)', (f, tool, CACHE_VER, size, mtime, hashlib.sha256(tail).digest(), zlib.compress(json.dumps(objs, separators=(',', ':')).encode(), 3)))
         _cput += 1
         if _cput % 200 == 0: db.commit()
     except Exception as e:
-        errors.append('cache write %s: %s' % (f, e))
+        stats['cache_error'] = error_class(e)
 
 def cache_close():
     db = cache_db()
@@ -223,7 +410,7 @@ def resolve_project(folder, logged_id=None):
     if result[0]:
         db = cache_db()
         if db:
-            try: db.execute('INSERT OR REPLACE INTO folder_project VALUES (?,?,?,?)', (folder, result[0], time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(NOW)), PROJECT_VER))
+            try: db.execute('INSERT OR REPLACE INTO folder_project (path,project,resolved_at,ver) VALUES (?,?,?,?)', (folder, result[0], time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(NOW)), PROJECT_VER))
             except Exception: pass
     return result
 
@@ -323,7 +510,7 @@ sessions = {}                                     # (provider, sid) -> info
 events = []                                       # cap hits
 meters = {}                                       # codex meter snapshots per (account, limit, slot, hour)
 stats = defaultdict(int)
-errors = []
+errors = Counter()
 
 def sess(provider, sid, ts, tok, **kw):
     s = sessions.get((provider, sid))
@@ -342,15 +529,15 @@ def claude():
         for root in ('projects', 'session-archive'):
             for f in walk(os.path.join(home, root), '.jsonl'):
                 files.setdefault(os.path.realpath(f), acct_tag)   # ~/.claude-2/projects is often a symlink to ~/.claude/projects
-    stats['claude_files'] = len(recent(files))
-    seen, seen_ev = {}, set()
     _fl = list(recent(files))
+    stats['claude_files'] = len(_fl)
+    seen, seen_ev = {}, set()
     for _i, f in enumerate(_fl):
         acct = files[f]
         try:
             objs, how = file_objs('claude', f)
         except Exception as e:
-            errors.append('claude %s: %s' % (f, e)); continue
+            failed(e, 'corrupt_archive' if f.endswith('.zst') and not isinstance(e, PermissionError) else None); continue
         prog('claude', _i + 1, len(_fl), f, how)
         if True:
             for o in objs:
@@ -402,7 +589,8 @@ def claude_account():
     try:
         return [m for _, _, m in claude_homes()]
     except Exception as e:
-        return {'error': str(e)}
+        failed(e)
+        return []
 
 # ---------------- Codex ----------------
 def codex():
@@ -422,7 +610,7 @@ def codex():
         try:
             objs, how = file_objs('codex', f)
         except Exception as e:
-            errors.append('codex %s: %s' % (f, e)); continue
+            failed(e, 'corrupt_archive' if f.endswith('.zst') and not isinstance(e, PermissionError) else None); continue
         prog('codex', _i + 1, len(_fl), f, how)
         if True:
             for o in objs:
@@ -518,11 +706,13 @@ AGY_RESET = re.compile(r'Resets in (?:(\d+)h)?(?:(\d+)m)?(?:([\d.]+)s)?')
 
 def agy_gen_rows(dbp):
     """Generation records of one conversation: (last_step_index, model enum, model names in the record). Read-only."""
-    import sqlite3
+    import contextlib, sqlite3
     try:
-        c = sqlite3.connect('file:%s?mode=ro' % dbp, uri=True)
-        rows = c.execute('select data from gen_metadata').fetchall(); c.close()
-    except Exception:
+        with contextlib.closing(sqlite3.connect('file:%s?mode=ro' % dbp, uri=True, timeout=10)) as c:
+            rows = c.execute('select data from gen_metadata').fetchall()
+    except Exception as e:
+        if error_class(e) == 'missing_table': return None
+        failed(e)
         return []
     out = []
     for (d,) in rows:
@@ -538,20 +728,25 @@ def agy_gen_rows(dbp):
 def antigravity():
     import bisect
     model = ''
+    config_errors = Counter()
+    def config_error(error=None, kind=None):
+        config_errors[kind or error_class(error)] += 1
     for sp in ('.gemini/antigravity-cli/settings.json', '.gemini/antigravity/settings.json', '.gemini/settings.json'):
-        try:
-            mv = json.load(open(os.path.join(H, sp))).get('model')
+        cfg = jload(os.path.join(H, sp), config_error)
+        if isinstance(cfg, dict):
+            mv = cfg.get('model')
             if isinstance(mv, dict): mv = mv.get('name')
             if mv: model = str(mv); break
-        except Exception:
-            pass
     stats_models = defaultdict(int)
     enum_names, conv_models = {}, defaultdict(list)
     logins, model_tl, step_keys = [], [], defaultdict(int)
     yr = int(time.strftime('%Y', time.gmtime(NOW)))
+    log_files_by_root = {}
+    unreadable_logs = set()
     for root in ('antigravity-cli', 'antigravity'):
         base = os.path.join(H, '.gemini', root)
-        for f in sorted(recent(glob.glob(os.path.join(base, 'log', '*.log')) + glob.glob(os.path.join(base, '*.log')))):
+        log_files_by_root[root] = sorted(recent(dir_entries(os.path.join(base, 'log'), '.log') + dir_entries(base, '.log')))
+        for f in log_files_by_root[root]:
             prog('antigravity', 0, 0, f)
             try:
                 with open(f, errors='replace') as fh:
@@ -563,8 +758,9 @@ def antigravity():
                         for mm in MRE.findall(l):
                             t = glog_utc(l, yr)
                             if t and len(model_tl) < 50000: model_tl.append((t, mm.strip(), os.path.basename(f)))
-            except OSError:
-                pass
+            except OSError as e:
+                unreadable_logs.add(f)
+                failed(e)
     logins.sort(); lt = [t for t, _ in logins]
     def login_at(ts):
         i = bisect.bisect_right(lt, ts[:19]) - 1
@@ -572,9 +768,11 @@ def antigravity():
     for root in ('antigravity-cli', 'antigravity'):
         base = os.path.join(H, '.gemini', root)
         gens = {}
-        for dbp in recent(glob.glob(os.path.join(base, 'conversations', '*.db'))):
+        for dbp in recent(dir_entries(os.path.join(base, 'conversations'), '.db')):
             prog('antigravity', 0, 0, dbp)
             gens[os.path.basename(dbp)[:-3]] = agy_gen_rows(dbp)
+        missing_metadata = {sid for sid, rows in gens.items() if rows is None}
+        gens = {sid: rows for sid, rows in gens.items() if rows is not None}
         co = defaultdict(Counter)
         for rows in gens.values():
             for _, en, names in rows:
@@ -582,29 +780,42 @@ def antigravity():
                     for n in set(names): co[en][n] += 1
         enum_name = {en: c.most_common(1)[0][0] for en, c in co.items() if c}
         enum_names.update(enum_name)
-        for conv in glob.glob(os.path.join(base, 'brain', '*')):
+        for conv in dir_entries(os.path.join(base, 'brain')):
+            if not is_dir_checked(conv, 'agy brain'): continue
             lg = os.path.join(conv, '.system_generated', 'logs')
             f = os.path.join(lg, 'transcript_full.jsonl')
-            if not os.path.exists(f): f = os.path.join(lg, 'transcript.jsonl')
+            try:
+                os.stat(f)
+            except OSError as e:
+                if _is_absent(e):
+                    f = os.path.join(lg, 'transcript.jsonl')
+                else:
+                    failed(e)
+                    continue
             if not recent([f]): continue
             step_model_of = {}
             for lsi, en, names in gens.get(os.path.basename(conv), []):
                 step_model_of[lsi + 1] = enum_name.get(en) or (names[0] if names else '')
             tl_conv = conv_models[os.path.basename(conv)]
-            stats['agy_files'] += 1
             sid = os.path.basename(conv)
             try:
-                fh = open(f, errors='replace')
+                with open(f, errors='replace') as fh:
+                    lines = fh.readlines()
             except OSError as e:
-                errors.append('agy %s: %s' % (f, e)); continue
-            with fh:
-                for l in fh:
+                failed(e); continue
+            stats['agy_files'] += 1
+            prog('antigravity', 0, 0, f)
+            complete_models = True
+            observed_usage = False
+            if lines:
+                for l in lines:
                     has_tok = '"input_tokens"' in l
                     if not has_tok and not ('"SYSTEM_MESSAGE"' in l[:200] or '"ERROR' in l[:200]):
                         continue
                     try:
                         o = json.loads(l)
                     except ValueError:
+                        complete_models = False
                         continue
                     ts = (o.get('created_at') or '')
                     if ts < CUT_TS: continue
@@ -622,6 +833,8 @@ def antigravity():
                     md = o.get('metadata') if isinstance(o.get('metadata'), dict) else {}
                     step_model = (o.get('model') or o.get('model_name') or o.get('modelName') or o.get('generator_model')
                                   or md.get('model') or md.get('model_name') or step_model_of.get(o.get('step_index')) or '')
+                    observed_usage = True
+                    complete_models &= bool(step_model)
                     if step_model and (not tl_conv or tl_conv[-1][1] != step_model): tl_conv.append([ts[:19], step_model])
                     stats['agy_steps_with_model' if step_model else 'agy_steps_without_model'] += 1
                     b = buckets[('antigravity', root, step_model or model, '' if step_model else 'settings_label', ts[:13], sid, login_at(ts), None, 'no_folder_read', '')]
@@ -629,12 +842,17 @@ def antigravity():
                     b['reasoning'] += o.get('thinking_tokens') or 0
                     b['requests'] += 1
                     sess('antigravity', sid, ts, i + cr + out)
+            if sid in missing_metadata and not (observed_usage and complete_models):
+                failed(kind='missing_table')
         # log files: model names and quota messages
-        logs = recent(glob.glob(os.path.join(base, 'log', '*.log')) + glob.glob(os.path.join(base, '*.log')))
+        logs = log_files_by_root[root]
         for f in logs:
+            if f in unreadable_logs: continue
             try:
-                txt = open(f, errors='replace').read()
-            except OSError:
+                with open(f, errors='replace') as fh:
+                    txt = fh.read()
+            except OSError as e:
+                failed(e)
                 continue
             for mm in MRE.findall(txt): stats_models[mm.strip()] += 1
             if 'RESOURCE_EXHAUSTED' not in txt: continue
@@ -651,6 +869,12 @@ def antigravity():
                 events.append({'provider': 'antigravity', 'kind': 'cap', 'ts': t, 'session': cid, 'file': os.path.basename(f),
                                'resets_at': int(ep_ + left), 'resets_in_hours': round(left / 3600, 2),
                                'text': l[l.find('RESOURCE_EXHAUSTED'):][:160], 'account': login_at(t)})
+    if config_errors:
+        if not model and stats['agy_steps_without_model']:
+            for kind, count in config_errors.items():
+                errors[(reader, kind)] += count
+        else:
+            stats['optional_config_errors'] = dict(config_errors)
     return {'settings_model': model, 'log_model_mentions': dict(stats_models),
             'logins': sorted(set(a for _, a in logins)), 'login_timeline': [{'ts': t, 'account': a} for t, a in logins if True][:2000],
             'model_timeline': [{'ts': t, 'model': m, 'file': fl} for t, m, fl in model_tl], 'step_keys': dict(step_keys),
@@ -658,12 +882,18 @@ def antigravity():
 
 def meter_log():
     out = []
-    for f in (os.environ.get('METER_STATE_DIR', ''), os.path.join(H, '.worthit'), os.path.join(H, '.automagik', 'meter'), os.path.join(H, 'Library/Application Support/automagik'),
+    for d in (os.environ.get('METER_STATE_DIR', ''), os.path.join(H, '.worthit'), os.path.join(H, '.automagik', 'meter'), os.path.join(H, 'Library/Application Support/automagik'),
               os.path.join(os.environ.get('XDG_STATE_HOME', os.path.join(H, '.local/state')), 'automagik')):
-        f = os.path.join(f, 'claude-limits.jsonl')
-        if not f or not os.path.exists(f): continue
-        with open(f, errors='replace') as fh:
-            for l in fh:
+        if not d: continue
+        f = os.path.join(d, 'claude-limits.jsonl')
+        if not file_present(f, 'meter log'): continue
+        try:
+            with open(f, errors='replace') as fh:
+                lines = fh.readlines()
+        except OSError as e:
+            failed(e); continue
+        if lines:
+            for l in lines:
                 try: r = json.loads(l)
                 except ValueError: continue
                 if (r.get('ts') or '') < CUT_TS: continue
@@ -679,31 +909,37 @@ def meter_usage():
     out = []
     for d in (os.environ.get('METER_STATE_DIR', ''), os.path.join(H, '.automagik', 'meter'), os.path.join(H, 'Library/Application Support/automagik'),
               os.path.join(os.environ.get('XDG_STATE_HOME', os.path.join(H, '.local/state')), 'automagik')):
+        if not d: continue
         f = os.path.join(d, 'meter.db')
-        if not d or not os.path.exists(f): continue
+        if not file_present(f, 'meter store'): continue
         prog('meter', 0, 0, f)
         try:
-            import sqlite3
-            c = sqlite3.connect('file:' + f + '?mode=ro', uri=True, timeout=3)
-            for r in c.execute("SELECT id, hour_ms, harness, model, input_uncached, cache_read, cache_write_5m + cache_write_1h, output, reasoning, events, reported_usd "
-                               "FROM usage WHERE harness IN ('omp', 'dsh-tui') AND hour_ms >= ?", (int(CUT_M * 1000),)):
-                out.append(list(r))
-            c.close()
+            import contextlib, sqlite3
+            with contextlib.closing(sqlite3.connect('file:' + f + '?mode=ro', uri=True, timeout=10)) as c:
+                tables = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                if 'usage' in tables:
+                    for r in c.execute("SELECT id, hour_ms, harness, model, input_uncached, cache_read, cache_write_5m + cache_write_1h, output, reasoning, events, reported_usd "
+                                       "FROM usage WHERE harness IN ('omp', 'dsh-tui') AND hour_ms >= ?", (int(CUT_M * 1000),)):
+                        out.append(list(r))
+                elif not ({'repo', 'pr', 'merged_ms'} <= {row[1] for row in c.execute('PRAGMA table_info(pr)')}):
+                    failed(kind='missing_table')
         except Exception as e:
-            errors.append('meter store %s: %s' % (f, e))
+            failed(e)
     return out
 
 res = {'host': HOST, 'generated_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(NOW)), 'days': DAYS, 'since': CUT_TS}
 agy_info = {}
 for name, fn in (('claude', claude), ('codex', codex), ('antigravity', antigravity)):
+    reader = name
     t0 = time.time()
     try:
         r = fn()
         if name == 'antigravity': agy_info = r or {}
     except Exception as e:
-        errors.append('%s failed: %r' % (name, e))
+        failed(e)
     stats[name + '_seconds'] = round(time.time() - t0, 1)
 
+reader = 'claude'
 res['accounts'] = {'claude_current_login': claude_account(), 'antigravity': agy_info}
 res['token_semantics'] = {
     'input_uncached': 'fresh input, excludes cached (codex: input_tokens - cached_input_tokens)',
@@ -716,10 +952,12 @@ res['meters'] = sorted(meters.values(), key=lambda m: (str(m['resets_at']), m['s
 res['events'] = sorted(events, key=lambda e: str(e.get('ts')))
 res['sessions'] = sorted(sessions.values(), key=lambda s: s['first'])
 res['meter_readings'] = meter_log()
+reader = 'meter'
 res['meter_usage'] = meter_usage()
 res['meter_usage_fields'] = ['id', 'hour_ms', 'harness', 'model', 'input_uncached', 'cache_read', 'cache_write', 'output', 'reasoning', 'events', 'reported_usd']
 res['meter_fields'] = ['ts', 'session', 'label', 'model', 'week_pct', 'week_reset', 'five_h_pct', 'five_h_reset']
 cache_close()
 res['stats'] = dict(stats)
-res['errors'] = errors[:50]
+res['errors'] = [{'provider': p, 'class': c, 'count': n} for (p, c), n in sorted(errors.items())]
+res['error_count'] = sum(errors.values())
 json.dump(res, sys.stdout, separators=(',', ':'))

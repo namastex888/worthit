@@ -1,13 +1,25 @@
 """Shared API-list pricing for scan retention and weekly reports."""
 from collections import Counter, defaultdict
 import time
+import re
+
+def model_id(model):
+    return model if isinstance(model, str) and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,95}(?:\[1[mM]\])?', model) else 'unknown'
+
 
 def price(b, PR, unpriced=None):
-    if unpriced is None: unpriced = Counter()
+    def missing(model):
+        if unpriced is not None:
+            unpriced[model_id(model)] += b.get('output', 0) + b.get('lc_output', 0)
+        return 0.0
     if b['provider'] == 'claude':
-        t = PR['claude'].get(b['model'])
-        if not t:
-            unpriced[b['model']] += b.get('output', 0); t = PR['claude']['claude-opus-5-5']
+        model = b['model'] if isinstance(b['model'], str) else ''
+        context_1m = model.lower().endswith('[1m]')
+        base = model[:-4] if context_1m else model
+        base = re.sub(r'-(?:\d{8}|\d{4}-\d{2}-\d{2})$', '', base)
+        t = PR['claude'].get(base)
+        if not t or (context_1m and not t.get('context_1m')):
+            return missing(b['model'])
         v = 0.0
         for pre in ('', 'lc_'):
             g = lambda k: t.get(pre + k, t[k])
@@ -17,9 +29,9 @@ def price(b, PR, unpriced=None):
         return v / 1e6
     if b['provider'] == 'codex':
         m = b['model'] or ''
-        t = PR['codex'].get(m) or next((v for k, v in PR['codex'].items() if not k.startswith('_') and m.startswith(k)), None)
+        t = PR['codex'].get(m) or PR['codex'].get(re.sub(r'-\d{4}-\d{2}-\d{2}$', '', m))
         if not t:
-            unpriced[m] += b.get('output', 0) + b.get('lc_output', 0); t = PR['codex']['gpt-6.1-sol']
+            return missing(m)
         v = 0.0
         for pre in ('', 'lc_'):
             v += (b.get(pre + 'input_uncached', 0) * t[pre + 'in'] + b.get(pre + 'cache_read', 0) * t[pre + 'cache_read']
@@ -28,10 +40,12 @@ def price(b, PR, unpriced=None):
     if b['provider'] == 'antigravity':
         m = agy_model(b['model'])
         if m.startswith('claude-'):
-            t = PR['claude'].get(m, PR['claude']['claude-opus-5-5'])
+            t = PR['claude'].get(m)
+            if not t:
+                return missing(m)
         else:
             t = PR['google'].get(m)
-            if not t: unpriced[m] += b.get('output', 0); t = PR['google']['gemini-4-carbon']
+            if not t: return missing(m)
         return (b.get('input_uncached', 0) * t['in'] + b.get('cache_read', 0) * t['cache_read'] + b.get('output', 0) * t['out']) / 1e6
     return 0.0
 def agy_model(m):

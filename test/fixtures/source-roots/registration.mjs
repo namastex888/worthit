@@ -48,8 +48,8 @@ export function legacyStoreMigration(h) {
   `);
   const oldColumns = ['day', 'provider', 'plan', 'usd_per_full_week', 'times_plan_price', 'stretches', 'proof'];
   assert.deepEqual(result.beforeColumns, oldColumns, 'an actual unmigrated seven-column store exists before the first B invocation');
-  assert.deepEqual(result.afterColumns, [...oldColumns, 'source_roots'], 'B adds the nullable coverage column');
-  assert.deepEqual(result.oldRow, { ...result.before, source_roots: null }, 'all old values survive; old coverage remains NULL/unknown, never []');
+  assert.deepEqual(result.afterColumns, [...oldColumns, 'has_unpriced', 'source_roots'], 'B adds the nullable coverage column');
+  assert.deepEqual(result.oldRow, { ...result.before, has_unpriced: null, source_roots: null }, 'all old values survive; old coverage remains NULL/unknown, never []');
   assert.equal(result.newRow.day, '2026-11-14');
   assert.equal(result.newRow.source_roots, '[]', 'new default-only observation persists an explicit empty array');
   assert.deepEqual(result.source_roots, []);

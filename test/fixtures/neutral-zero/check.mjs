@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
+import { floorLabel } from '../../../src/evidence.mjs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import '../../support/clock.mjs';
@@ -42,7 +43,7 @@ const check = (label, fn) => {
 const surfaces = data => {
   const lines = [...blocks.Tiles(data), '', ...blocks.Delivery(data)];
   const files = new Map();
-  const context = vm.createContext({ ...draw, DATA: data, NO_FILES: false,
+  const context = vm.createContext({ ...draw, floorLabel, DATA: data, NO_FILES: false,
     VERSION: 'synthetic', STAMP: '2026-11-14', LOGO: [], process: { env: {} },
     specLines: () => lines, audit() {}, writeAudit() {},
     fs: { existsSync: () => false, writeFileSync: (name, value) => files.set(name, value) } });
@@ -175,7 +176,7 @@ check('#130: demo floor labels fit the limit trend box', () => {
   for (const plan of floors) {
     const line = lines.find(line => strip(line).includes(plan.plan.replace(' AI', '')));
     assert.equal(len(line), 39);
-    assert.match(strip(line), /\bfloor(?:[ :·]+not compared)?\s*│$/, 'floor label ends on a whole word');
+    assert.match(strip(line), /\bat least\s*│$/, 'floor label ends on a whole word');
     assert.doesNotMatch(strip(line), /[▲▼]|\d+%/);
   }
   save('floor-trend-dashboard.html', surfacesHtml(lines));

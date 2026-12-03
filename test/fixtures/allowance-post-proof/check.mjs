@@ -61,7 +61,7 @@ sample.machines_missing = []; sample.machines_left_out = [];
 sample.machines_retained = []; sample.machines_retired = [];
 const plan = (name, proof) => ({ plan: name, key: name.toLowerCase().replaceAll(' ', '-'),
   color: '#4c94f0', usd_per_full_week: 125, times_plan_price: 5, plan_usd_per_week: 25,
-  proof, change_vs_last_week_pct: 25, retirement_note: 'sample-old retired before this week' });
+  proof, has_unpriced: false, change_vs_last_week_pct: 25, retirement_note: 'sample-old retired before this week' });
 const measured = plan('Sample Meter', 'measured'), floor = plan('Sample Floor', 'floor');
 try {
   fs.mkdirSync(env.WORTHIT_HOME, { recursive: true });

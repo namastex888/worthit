@@ -30,8 +30,10 @@ import { activeHosts, readHosts, hostsCommand } from '../src/hosts.mjs';
 import { rootsCommand, sourceRootPolicy } from '../src/source-roots.mjs';
 import { query, runForAgent, QUERY_COMMANDS, normalizeDemoArgs } from '../src/query.mjs';
 import { projectsResult, projectsText } from '../src/projects.mjs';
+import { floorLabel } from '../src/evidence.mjs';
 import { dataForAgent, redactProjects } from '../src/project-privacy.mjs';
-import { deliveryText, cardSpec, customSpec, renderCardImage, barCells } from '../src/card.mjs';
+import { deliveryText, cardSpec, customSpec, renderCardImage, barCells, validPng } from '../src/card.mjs';
+import { copyImageToClipboard } from '../src/clipboard.mjs';
 import { screenshotArgs } from '../src/screenshot.mjs';
 import { allowanceText, openWeekly, weeklyBaseline, prepareWeekly, saveWeekly } from '../src/weekly.mjs';
 import { startPet, petLines, petSummary, PET_W } from '../src/pet.mjs';
@@ -77,6 +79,11 @@ process.env.WORTHIT_RUNNING = '1';        // inherited by every program this run
 if (flag('--help') || flag('-h')) { console.log(fs.readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(1, 13).map(l => l.replace(/^\/\/ ?/, '')).join('\n')); await finish(); }
 const WEEKLY = argv[0] === 'weekly';
 const JSON_MODE = WEEKLY || flag('--json'), ASK = arg('--ask'), F_GIT = arg('--git'), F_AI = arg('--ai'), DAYS = +arg('--days', 21), F_HOSTS = arg('--hosts', WEEKLY ? 'all' : undefined), DEMO = flag('--demo'), NO_FILES = flag('--no-files') || DEMO, FRESH = flag('--fresh');
+const VALID_AI = ['claude', 'codex', 'omp', 'dsh', 'no'], VALID_GIT = ['yes', 'no'];
+if (argv.some(a => a.startsWith('--ai='))) { console.error('worthit: --ai requires a space-separated value: claude, codex, omp, dsh, or no.'); process.exit(2); }
+if (argv.some(a => a.startsWith('--git='))) { console.error('worthit: --git requires a space-separated value: yes or no.'); process.exit(2); }
+if (argv.includes('--ai') && !VALID_AI.includes(F_AI)) { console.error(`worthit: invalid --ai value "${F_AI ?? ''}". Use: ${VALID_AI.join(', ')}.`); process.exit(2); }
+if (argv.includes('--git') && !VALID_GIT.includes(F_GIT)) { console.error(`worthit: invalid --git value "${F_GIT ?? ''}". Use: ${VALID_GIT.join(', ')}.`); process.exit(2); }
 // the agent skill (skills/worthit/SKILL.md in this package and in the repo): installed into the person's coding agents with the skills CLI
 const SKILL_CMD = ['npx', '-y', 'skills', 'add', 'namastex888/worthit', '-s', 'worthit', '-g', '-y'], SETTINGS_FILE = path.join(HOME, 'settings.json');
 const settings = () => { try { return JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); } catch { return {}; } };
@@ -85,6 +92,7 @@ if (argv[0] === 'install-skill') { const r = spawnSync(SKILL_CMD[0], SKILL_CMD.s
 const TTY = !!process.stdin.isTTY && !JSON_MODE;
 const AGENTS = [{ id: 'claude', cli: 'claude', label: 'Claude Sonnet 5.5', model: 'claude-sonnet-5-5' }, { id: 'codex', cli: 'codex', label: 'GPT-6.1 Sol', model: 'gpt-6.1-sol' },
   { id: 'omp', cli: 'omp', label: 'omp', model: 'omp · your default model', via: 'omp -p, your default model' }, { id: 'dsh', cli: 'dsh', label: 'dsh', model: 'dsh headless', via: 'dsh headless, your DeepSeek profile' }].filter(a => has(a.cli));
+if (F_AI && F_AI !== 'no' && !AGENTS.some(a => a.id === F_AI)) { console.error(`worthit: requested AI agent "${F_AI}" is not installed on PATH.`); process.exit(2); }
 const STAMP = (() => { const t = new Date(); return t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0'); })();
 let DATA = null;
 const RETIRED = hostState.retired;
@@ -98,7 +106,7 @@ const REPORT_FILE = path.join(HOME, 'report-cache.json');
 const reportKey = agent => { const D = DATA, t = D.totals || {}, g = D.git || {}, nums = { output_tokens: t.output_tokens, api_value_usd: t.api_value_usd, merged_prs: g.merged_prs, commits: g.commits, usd_per_merged_pr: g.usd_per_merged_pr };
   for (const p of D.plans) nums['plan_' + p.key] = p.usd_per_full_week;
   for (const x of D.waste) nums['unused_' + x.account] = x.unused_usd;
-  const exact = crypto.createHash('sha256').update(JSON.stringify([D.week.to, D.machines, D.machines_missing, D.machines_left_out, D.machines_retained, D.machines_retired, D.plans.map(p => p.key + p.proof), g.coverage?.prs, g.coverage?.commits, (D.events || []).map(e => e.date + e.title), D.game && [D.game.level, D.game.streak_days], agent.id, agent.model, SYSTEM])).digest('hex');
+  const exact = crypto.createHash('sha256').update(JSON.stringify([D.week.to, D.machines, D.machines_missing, D.machines_left_out, D.machines_retained, D.machines_retired, D.scan_errors, D.unpriced_models_output_tokens, D.plans.map(p => [p.key, p.proof, p.has_unpriced]), g.coverage?.prs, g.coverage?.commits, (D.events || []).map(e => e.date + e.title), D.game && [D.game.level, D.game.streak_days], agent.id, agent.model, SYSTEM])).digest('hex');
   return { exact, nums }; };
 const sameReport = (a, b) => !!a && !!a.nums && a.exact === b.exact && Object.keys({ ...a.nums, ...b.nums }).every(k => { const x = +a.nums[k] || 0, y = +b.nums[k] || 0; return Math.abs(x - y) <= Math.max(1, 0.02 * Math.abs(x)); });
 const readReport = () => { try { return JSON.parse(fs.readFileSync(REPORT_FILE, 'utf8')); } catch { return null; } };
@@ -114,7 +122,12 @@ if (JSON_MODE && !SHARE && !WEEKLY) {
   const tick = (label, p) => { if (process.stderr.isTTY) process.stderr.write(`\r\x1b[K${label} ${p.pct == null ? '' : Math.round(p.pct * 100) + '%'} ${String(p.detail || '').slice(0, 90)}`); };
   try {
     cfg.rootPolicy = sourceRootPolicy(HOME, HOSTS);
-    const gP = cfg.git ? git(cfg, () => {}) : null, s = await scan(cfg, p => tick('scanning', p)), report = await analyse(s.runDir), g = gP ? await gP : null;
+    let meterDone; const waitForMeter = cfg.git ? new Promise(r => { meterDone = r; }) : null;
+    const [s, g] = await Promise.all([
+      scan({ ...cfg, waitForMeter }, p => tick('scanning', p)),
+      cfg.git ? git({ ...cfg, onMeterDone: meterDone }, () => {}) : null,
+    ]);
+    const report = await analyse(s.runDir);
     if (process.stderr.isTTY) process.stderr.write('\r\x1b[K');
     const data = buildData(report, g, cfg, s);
     if (auditFile) writeAudit(auditFile, VERSION);
@@ -155,7 +168,7 @@ const catalog = defineCatalog(schema, { actions: {}, components: {
   Note: def(text, 'One or two plain sentences of context or caveat.'),
 } });
 const GIT_RULE = 'Git counts use independent git.coverage.prs and git.coverage.commits: absent or false means at least, never a week-over-week comparison or personal best. PR-based cost ratios use partial denominators, not lower bounds; label them partial and do not compare. Usage has independent machine coverage: null usage changes mean not compared. Null git.usd_per_merged_pr with merged_prs > 0 means costs are withheld because usage is a floor. Never turn null costs into zero.';
-const PLAN_RULE = 'A plan whose proof is "floor" gave AT LEAST its number: say "at least" for it, and never present a week-over-week change for a floor.';
+const PLAN_RULE = 'When `proof` is `floor`, describe the value as “at least” and omit the week-over-week change. If `has_unpriced` is true, explain that some model prices are missing.';
 const COMMON = [
   'Output ONLY JSONL patches, one JSON object per line. No code fences, no prose, no blank lines.',
   'The first patch sets /root to a Stack. Then add elements in top-to-bottom order, a parent (with its full children list) before its children.',
@@ -281,26 +294,39 @@ function writeFiles(spec) {
   const out = [], dash = specLines(spec), head = [...LOGO, ' ' + m('what your AI coding subscription is really worth') + d(`  ·  7 days to ${DATA.week.to}  ·  ${DATA.machines} machine${DATA.machines > 1 ? 's' : ''}  ·  v${VERSION}`), ...machineNotes(DATA).map(t => ' ' + fg(C.gold, '! ') + m(t)), ''];
   const el = spec.elements || {}, txt = t => (Object.values(el).find(e => e.type === t) || { props: {} }).props.text || '';
   const md = [`# worthit · ${STAMP}`, '', ...(txt('Verdict') ? [`> ${txt('Verdict')}`, ''] : []), '## Which plan gave more', '', '| Plan | $ per full weekly limit | × plan price | Proof | How it was read |', '|---|---|---|---|---|',
-    ...DATA.plans.map(p => `| ${p.plan} | ${usd(p.usd_per_full_week)} | ${p.times_plan_price}× | ${p.proof}${p.proof === 'measured' && p.retirement_note ? '; ' + p.retirement_note : ''} | ${p.meter}; ${usd(p.priced_usd)} priced ÷ ${p.fraction_of_week} weekly limits; ${p.models} |`), ...(DATA.plans.length ? [] : ['| (no finished weekly limit in the scanned days) | | | | |']), '',
-    '## Last 7 days', '', `- Output tokens: ${fmtTok(DATA.totals.output_tokens)}${DATA.totals.output_tokens_change_pct == null ? ' (not compared)' : ` (${DATA.totals.output_tokens_change_pct > 0 ? '+' : ''}${DATA.totals.output_tokens_change_pct}% vs the 7 days before)`}`, `- API value used: ${usd(DATA.totals.api_value_usd)}${DATA.totals.api_value_change_pct == null ? ' (not compared)' : ''}`,
+    ...DATA.plans.map(p => `| ${p.plan} | ${usd(p.usd_per_full_week)} | ${p.times_plan_price}× | ${p.proof === 'floor' ? floorLabel(p) : p.proof}${p.proof === 'measured' && p.retirement_note ? '; ' + p.retirement_note : ''} | ${p.meter}; ${usd(p.priced_usd)} priced ÷ ${p.fraction_of_week} weekly limits; ${p.models} |`), ...(DATA.plans.length ? [] : ['| (no finished weekly limit in the scanned days) | | | | |']), '',
+    '## Last 7 days', '', `- Output tokens: ${fmtTok(DATA.totals.output_tokens)}${DATA.totals.output_tokens_change_pct == null ? ' (not compared)' : ` (${DATA.totals.output_tokens_change_pct > 0 ? '+' : ''}${DATA.totals.output_tokens_change_pct}% vs the 7 days before)`}`, `- API value used: ${Object.keys(DATA.unpriced_models_output_tokens || {}).length ? 'at least ' : ''}${usd(DATA.totals.api_value_usd)}${DATA.totals.api_value_change_pct == null ? ' (not compared)' : ''}`,
     ...(DATA.git ? [`- Merged PRs: ${DATA.git.coverage?.prs ? '' : 'at least '}${DATA.git.merged_prs} · commits: ${DATA.git.coverage?.commits ? '' : 'at least '}${DATA.git.commits} · repos: ${DATA.git.repos}`, `- Cost per merged PR: ${DATA.git.usd_per_merged_pr == null ? 'n/a' : '$' + DATA.git.usd_per_merged_pr.toFixed(2)}${usageCostWithheld(DATA) ? ' (partial usage; not compared)' : DATA.git.coverage?.prs ? '' : ' (partial PR count; not compared)'}`] : []),
     `- Level ${DATA.game.level} (${DATA.game.title}), ${DATA.game.xp.toLocaleString('en-US')} XP, ${DATA.game.streak_days}-day streak`, '',
-    '## Month by month', '', '| Month | Plan | Days tracked | API value used | × monthly plan price | Measured weekly limit |', '|---|---|---|---|---|---|', ...(DATA.months || []).map(x => `| ${x.month} | ${x.plan} | ${x.days_tracked} | ${usd(x.api_usd_used)} | ${x.used_times_plan_price}× | ${x.weekly_limit_usd ? usd(x.weekly_limit_usd) : ''} |`), '',
+    '## Month by month', '', '| Month | Plan | Days tracked | API value used | × monthly plan price | Measured weekly limit |', '|---|---|---|---|---|---|', ...(DATA.months || []).map(x => `| ${x.month} | ${x.plan} | ${x.days_tracked} | ${x.has_unpriced === 1 ? 'at least ' : ''}${usd(x.api_usd_used)} | ${x.has_unpriced === 1 ? 'at least ' : ''}${x.used_times_plan_price}× | ${x.weekly_limit_usd != null ? usd(x.weekly_limit_usd) : ''} |`), '',
     ...(DATA.model_mix ? ['## Model mix', '', `Share of output tokens per 7-day block (${DATA.model_mix.weeks.join(', ')}).`, '', '| Model | Weights | ' + DATA.model_mix.weeks.join(' | ') + ' | vs last week |', '|---|---|' + DATA.model_mix.weeks.map(() => '---|').join('') + '---|',
       ...[...DATA.model_mix.series, DATA.model_mix.open, DATA.model_mix.closed].map(s => `| ${s.model} | ${s.open == null ? '' : s.open ? 'open' : 'closed'} | ${s.share_pct.map(v => v + '%').join(' | ')} | ${s.change_pts == null ? '' : (s.change_pts > 0 ? '+' : '') + s.change_pts + ' pts'} |`), '', DATA.model_mix.open_rule + '.', ''] : []),
     '## Events this week', '', '| Date | Provider | Type | What happened | Source |', '|---|---|---|---|---|', ...(DATA.events || []).map(e => `| ${e.date} | ${e.provider} | ${e.type} | ${e.title} | ${e.source} |`), '',
     '## Subscription waste', '', '| Account | Limit | Used | Unused | Why |', '|---|---|---|---|---|', ...DATA.waste.map(x => `| ${x.account} | ${usd(x.limit_usd)} | ${x.used_pct}% | ${usd(x.unused_usd)} | ${x.why} |`), '', ...(txt('Summary') ? ['## Summary', '', txt('Summary'), ''] : []),
-    '## How it is measured', '', 'Every request in your local logs is priced at the provider\'s API list rate (input, cached input, cache writes, output with thinking). A plan\'s number is the priced usage inside one stretch of its weekly meter, scaled to 100% of the week. "Floor" means use of the same account on machines not scanned is missing, so the real value can only be higher. Unused allowance counts as waste only when the week closed without hitting the cap.', '',
+    '## How it is measured', '', 'Requests with a supported rate are priced at the provider\'s API list rate (input, cached input, cache writes, output with thinking). A plan\'s number is the priced usage inside one stretch of its weekly meter, scaled to 100% of the week. "Floor" means the value is at least the priced usage shown. Machine, source or price coverage can be incomplete. Unused allowance counts as waste only when the week closed without hitting the cap.', '',
     '```', ...dash.map(strip), '```', ''].join('\n');
   const f1 = `${STAMP}-worthit.md`; fs.writeFileSync(f1, md); audit('write', './' + f1); out.push(f1);
   const chrome = process.env.WORTHIT_TEST_CHROME || ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Chromium.app/Contents/MacOS/Chromium', '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'].find(c => fs.existsSync(c));
-  if (chrome) { const all = [...head, ...dash], scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'worthit-dashboard-')), hp = path.join(scratch, 'dashboard.html'), f2 = `${STAMP}-worthit.png`;
+  if (chrome) { const all = [...head, ...dash], scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'worthit-dashboard-')), hp = path.join(scratch, 'dashboard.html'), png = path.join(scratch, 'dashboard.png'), f2 = `${STAMP}-worthit.png`;
+    let written = false, why = '';
     try {
       fs.writeFileSync(hp, ansiHtml(all));
+      const started = fs.statSync(hp).mtimeMs;
       audit('run', 'headless Chrome screenshot of the dashboard (local file, no network)');
-      spawnSync(chrome, [...screenshotArgs(path.join(scratch, 'profile')), '--force-device-scale-factor=2', `--window-size=${Math.round(W * 9.05 + 64)},${Math.round(all.length * 18.6 + 60)}`, '--screenshot=' + path.resolve(f2), 'file://' + hp], { stdio: 'ignore', timeout: 60000 });
+      const res = spawnSync(chrome, [...screenshotArgs(path.join(scratch, 'profile')), '--force-device-scale-factor=2', `--window-size=${Math.round(W * 9.05 + 64)},${Math.round(all.length * 18.6 + 60)}`, '--screenshot=' + png, 'file://' + hp], { stdio: 'ignore', timeout: 60000 });
+      if (res.error) why = res.error.code === 'ENOENT' ? 'Chrome not found (ENOENT)' : `Chrome could not start (${res.error.code || res.error.message})`;
+      else if (res.signal) why = `Chrome terminated by ${res.signal}`;
+      else if (res.status !== 0) why = `Chrome exited ${res.status}`;
+      else if (!fs.existsSync(png)) why = 'no PNG was written';
+      else {
+        const stat = fs.lstatSync(png);
+        if (!stat.isFile() || stat.mtimeMs < started || stat.size > 32 * 1024 * 1024 || !validPng(fs.readFileSync(png)))
+          why = 'render did not produce a fresh valid PNG';
+        else { fs.copyFileSync(png, f2); written = true; }
+      }
     } finally { fs.rmSync(scratch, { recursive: true, force: true }); }
-    if (fs.existsSync(f2)) { audit('write', './' + f2); out.push(f2); } }
+    if (written) { audit('write', './' + f2); out.push(f2); }
+    else audit('note', 'dashboard PNG not written: ' + (why || 'render failed')); }
   const f3 = `${STAMP}-worthit-audit.log`; writeAudit('./' + f3, VERSION); out.push(f3);
   return out;
 }
@@ -387,7 +413,7 @@ const answerText = spec => { const out = []; for (const e of Object.values((spec
   return out.filter(x => !/^(Row|Column|Stack|Box)$/.test(x)).join(' | ').slice(0, 900) || '(no answer)'; };
 
 function Main({ cfg }) {
-  const { exit } = useApp(); const [f, setF] = useState(0); const agent = cfg.ai ? (cfg.agent || AGENTS[0]) : null, [whoNow, setWho] = useState(null), who = whoNow || (agent ? agent.model : 'built-in, no AI');
+  const { exit } = useApp(); const [f, setF] = useState(0); const agent = cfg.ai ? (cfg.agent || null) : null, [whoNow, setWho] = useState(null), who = whoNow || (agent ? agent.model : 'built-in, no AI');
   const [steps, setSteps] = useState(() => [{ title: 'Scanning your logs' }, { title: 'Pricing every request, reading the weekly meters' }, ...(cfg.git ? [{ title: 'Git activity' }] : [])].map(s => ({ ...s, state: 'wait', pct: 0, detail: '', lines: [] })));
   const [dash, setDash] = useState(null), [cur, setCur] = useState(null), [past, setPast] = useState([]), [fail, setFail] = useState(null), [saved, setSaved] = useState(null); const last = useRef(0);
   // the hardware pet: lives in the right corner while the run works, then reports what the run cost this machine
@@ -423,20 +449,30 @@ function Main({ cfg }) {
     const fin = (i, t0, lines) => S(i, { state: 'done', secs: ((Date.now() - t0) / 1000).toFixed(0), lines });
     (async () => { try {
       const scanCfg = { days: DAYS, hosts: HOSTS, ...(!DEMO ? { rootPolicy: sourceRootPolicy(HOME, HOSTS) } : {}) };
-      const gT = Date.now(); let gSecs = '0'; const gP = cfg.git ? (DEMO ? demoGit(live(2)) : git({ ...cfg, ...scanCfg }, live(2))).then(x => { gSecs = ((Date.now() - gT) / 1000).toFixed(0); return x; }) : null; if (gP) S(2, { state: 'run', t0: gT });   // git runs while the logs are scanned
-      let t0 = Date.now(); S(0, { state: 'run', t0 }); const info = DEMO ? await demoScan(HOSTS, live(0)) : await scan(scanCfg, live(0));
+      const gT = Date.now(); let gSecs = '0';
+      let meterDone; const waitForMeter = cfg.git && !DEMO ? new Promise(r => { meterDone = r; }) : null;
+      const gP = cfg.git ? (DEMO ? demoGit(live(2)) : git({ ...cfg, ...scanCfg, onMeterDone: meterDone }, live(2))).then(x => { gSecs = ((Date.now() - gT) / 1000).toFixed(0); return x; }) : null; if (gP) S(2, { state: 'run', t0: gT });   // git runs while the logs are scanned
+      let t0 = Date.now(); S(0, { state: 'run', t0 }); const info = DEMO ? await demoScan(HOSTS, live(0)) : await scan({ ...scanCfg, waitForMeter }, live(0));
       const scanned = `${Object.values(info.counts).reduce((a, b) => a + b, 0).toLocaleString('en-US')} files on this machine` + (info.cached ? ` (${info.cached.toLocaleString('en-US')} unchanged, from cache)` : '') + (info.hosts.length ? ` · ${info.hosts.filter(x => x.ok).length} other machine${info.hosts.filter(x => x.ok).length === 1 ? '' : 's'} read in parallel` : '') + ` · last ${DAYS} days`;
       const hl = info.hosts.map(x => x.saved_at ? fg(C.gold, '~ ') + w(x.alias) + d(' no answer · saved scan used') : x.ok ? fg(C.cx, '✓ ') + w(x.alias) + d(' ' + x.files.toLocaleString('en-US') + ' files' + (x.cached ? ', ' + x.cached.toLocaleString('en-US') + ' cached' : '')) : x.same_as ? d('= ' + x.alias + ' same as ' + x.same_as) : fg(C.bad || C.go, '✗ ') + m(x.alias) + d(' no answer')), hrows = []; for (let k = 0; k < hl.length; k += 4) hrows.push('  ' + hl.slice(k, k + 4).join(d('  ·  ')));
       const scanSecs = ((Date.now() - t0) / 1000).toFixed(0); fin(0, t0, [m(scanned), ...hrows]);
       t0 = Date.now(); S(1, { state: 'run', t0, pct: null, detail: 'each request = its tokens × that model\'s API list price' }); const report = DEMO ? await demoPricing() : await analyse(info.runDir); const t1 = t0;
       const g = gP ? await gP : null;
       DATA = DEMO ? demoData({ git: cfg.git }) : buildData(report, g, { days: DAYS, hosts: HOSTS }, info);
-      const hd = d(pad('  Tool', 17) + lpad('Sessions', 9) + lpad('Requests', 10) + lpad('Output', 9) + lpad('Cached in', 11) + lpad('Fresh in', 10) + lpad('API value', 11));
       const col = { claude: C.cl, codex: C.cx, antigravity: C.go, omp: C.pink, dsh: C.gold }, T = DATA.tools, tot = k => T.reduce((s, x) => s + x[k], 0);
-      fin(0, 0, [m(scanned), hd, ...T.map(x => x.found ? fg(C.cx, '✓') + ' ' + pad(fg(col[x.key], x.tool), 15) + lpad(x.sessions ? w(x.sessions.toLocaleString('en-US')) : d('·'), 9) + lpad(w(x.requests.toLocaleString('en-US')), 10) + lpad(w(fmtTok(x.output)), 9) + lpad(w(fmtTok(x.cached)), 11) + lpad(w(fmtTok(x.fresh)), 10) + lpad(w(usd(x.usd)), 11) : d('– ' + pad(x.tool, 15) + 'no logs found')),
-        '  ' + pad(bold(w('Last 7 days')), 15) + lpad('', 9) + lpad(bold(w(tot('requests').toLocaleString('en-US'))), 10) + lpad(bold(fg(GOLD, fmtTok(tot('output')))), 9) + lpad(bold(w(fmtTok(tot('cached')))), 11) + lpad(bold(w(fmtTok(tot('fresh')))), 10) + lpad(bold(w(usd(tot('usd')))), 11)]);
+      const end = Date.parse(DATA.generated_at);
+      const unpricedTools = new Set((report?.activity || []).filter(row => {
+        const time = Date.parse(row.hour + ':00:00Z');
+        return row.has_unpriced && time >= end - 7 * 864e5 && time <= end;
+      }).map(row => row.provider));
+      const apiValue = (value, partial) => (partial ? 'at least ' : '') + usd(value);
+      const totalValue = apiValue(tot('usd'), Object.keys(DATA.unpriced_models_output_tokens || {}).length);
+      const valueWidth = Math.max(11, totalValue.length + 1);
+      const hd = d(pad('  Tool', 17) + lpad('Sessions', 9) + lpad('Requests', 10) + lpad('Output', 9) + lpad('Cached in', 11) + lpad('Fresh in', 10) + lpad('API value', valueWidth));
+      fin(0, 0, [m(scanned), hd, ...T.map(x => x.found ? fg(C.cx, '✓') + ' ' + pad(fg(col[x.key], x.tool), 15) + lpad(x.sessions ? w(x.sessions.toLocaleString('en-US')) : d('·'), 9) + lpad(w(x.requests.toLocaleString('en-US')), 10) + lpad(w(fmtTok(x.output)), 9) + lpad(w(fmtTok(x.cached)), 11) + lpad(w(fmtTok(x.fresh)), 10) + lpad(w(apiValue(x.usd, x.unpriced_output_tokens > 0 || unpricedTools.has(x.key))), valueWidth) : d('– ' + pad(x.tool, 15) + 'no logs found')),
+        '  ' + pad(bold(w('Last 7 days')), 15) + lpad('', 9) + lpad(bold(w(tot('requests').toLocaleString('en-US'))), 10) + lpad(bold(fg(GOLD, fmtTok(tot('output')))), 9) + lpad(bold(w(fmtTok(tot('cached')))), 11) + lpad(bold(w(fmtTok(tot('fresh')))), 10) + lpad(bold(w(totalValue)), valueWidth)]);
       S(0, { secs: scanSecs });
-      fin(1, t1, DATA.plans.length ? DATA.plans.map(p => fg(C.cx, '✓') + ' ' + pad(fg(p.color, p.plan), 17) + m(pad(p.meter, 34)) + d('→ ') + bold(w(usd(p.usd_per_full_week))) + d(' per full week')) : [m('No weekly limit ran to its cap inside the scanned days: plans are ranked once one does.')]);
+      fin(1, t1, DATA.plans.length ? DATA.plans.map(p => fg(C.cx, '✓') + ' ' + pad(fg(p.color, p.plan), 17) + m(pad(p.meter, 34)) + d('→ ') + bold(w(usd(p.usd_per_full_week))) + d(' per full week' + (p.proof === 'floor' ? ' · ' + floorLabel(p) : ''))) : [m('No weekly limit ran to its cap inside the scanned days: plans are ranked once one does.')]);
       if (cfg.git) { fin(2, gT, [fg(C.cx, '✓') + ' ' + w((DATA.git.coverage?.prs ? '' : 'at least ') + DATA.git.merged_prs) + m(' merged PRs · ') + w((DATA.git.coverage?.commits ? '' : 'at least ') + DATA.git.commits.toLocaleString('en-US')) + m(' commits · ') + w(DATA.git.repos) + m(' repos') + d('  in the last 7 days'), d(`  sources, 14 days: GitHub ${g.src.github} PRs · usagemeter ${g.src.meter} PRs` + (g.src.gitea ? ` · Gitea ${g.src.gitea}` : '') + (g.src.gitlab ? ` · GitLab ${g.src.gitlab}` : '') + (g.meter ? ` (usagemeter ${g.meter.version}${g.meter.downloaded ? ', downloaded' : ''})` : ''))]); S(2, { secs: gSecs }); }
       setSteps(s => { setPast(p => [{ kind: 'steps', id: 'steps', steps: s }, ...p]); return s; });
       const finish = (x, done) => { endPet(); if (!DEMO) saveSettings({ last: { hosts: HOSTS, git: !!cfg.git, ai: !!cfg.ai, agent: cfg.agent ? cfg.agent.id : null } }); let files = []; try { files = writeFiles(x.spec); } catch (e) { audit('note', 'files not written: ' + e.message); } setSaved(files); setPast(p => [...p, { kind: 'panel', ...x, done, id: 'dash' }]); return { ...x, done, moved: true }; };
@@ -451,20 +487,21 @@ function Main({ cfg }) {
       else if (!agent) setTimeout(() => { setDash(finish({ ...blank(), spec: builtin() }, { secs: null })); setTimeout(exit, 300); }, 120);
       else { const key = reportKey(agent), rc = FRESH ? null : readReport();
         if (rc && sameReport(rc.key, key) && ready(rc.spec)) {        // nothing material changed since the saved report: show it, do not call the model
-          audit('agent', `no headline number moved more than 2% since ${rc.at}: the saved report is shown, ${agent.cli} is not called (--fresh forces a new one)`);
-          setTimeout(() => { setDash(finish({ ...blank(), spec: rc.spec, n: rc.n }, { secs: null, cached: rc.at.slice(0, 16).replace('T', ' ') })); if (ASK) ask(ASK); else if (!TTY) setTimeout(exit, 300); }, 120); }   // let the step lines paint first
+          const cachedWho = rc.agent || agent.model;
+          setWho(cachedWho);
+          audit('agent', `no headline number moved more than 2% since ${rc.at}: the saved report is shown (${cachedWho}), ${agent.cli} is not called (--fresh forces a new one)`);
+          setTimeout(() => { setDash(finish({ ...blank(), spec: rc.spec, n: rc.n, who: cachedWho }, { secs: null, cached: rc.at.slice(0, 16).replace('T', ' ') })); if (ASK) ask(ASK); else if (!TTY) setTimeout(exit, 300); }, 120); }   // let the step lines paint first
         else { tablesNow(); setDash(writing());
-          // the chosen agent writes the report; if it cannot (not logged in, no credit, model missing), the next installed one tries, and the built-in tables are the last resort
-          const order = [agent, ...AGENTS.filter(a => a.id !== agent.id)];
-          const compose = k => feed({ system: SYSTEM, user: 'Here is this week\'s data as JSON. Compose the dashboard now.\n\n' + forModel(), agent: order[k] }, (spec, n) => setDash(x => ({ ...x, spec, n })), st(setDash),
-            done => { if (done.err && order[k + 1]) { audit('note', `${order[k].cli} could not write the report (${done.err}): trying ${order[k + 1].cli}`); setWho(order[k + 1].model); setDash({ ...writing(), status: `${order[k].cli} failed, trying ${order[k + 1].cli}`, trace: String(done.err).slice(0, 80) }); return compose(k + 1); }
-              setDash(x => { const ok = !(done.err || !ready(x.spec)); if (ok) saveReport(key, order[k], x.spec, x.n); return finish(ok ? { ...x, show: textOnly(x.spec) } : { ...x, spec: builtin(), show: false }, done); }); if (ASK) ask(ASK); else if (!TTY) setTimeout(exit, 300); });
-          compose(0); } }
-    } catch (e) { endPet(); setFail(e.message); setTimeout(exit, 200); } })();
+          // the chosen agent writes the report; if it cannot, fall back to built-in tables (never silently cross vendors)
+          feed({ system: SYSTEM, user: 'Here is this week\'s data as JSON. Compose the dashboard now.\n\n' + forModel(), agent }, (spec, n) => setDash(x => ({ ...x, spec, n })), st(setDash),
+            done => { if (done.err) audit('note', `${agent.cli} could not write the report (${done.err}): falling back to built-in tables`);
+              setDash(x => { const ok = !(done.err || !ready(x.spec)); if (ok) saveReport(key, agent, x.spec, x.n); else setWho('built-in, no AI'); return finish(ok ? { ...x, show: textOnly(x.spec) } : { ...x, spec: builtin(), show: false, who: 'built-in, no AI' }, ok ? done : { ...done, err: done.err || 'no valid layout' }); }); if (ASK) ask(ASK); else if (!TTY) setTimeout(exit, 300); });
+        } }
+    } catch (e) { endPet(); process.exitCode = 1; setFail(e.message); setTimeout(exit, 200); } })();
     return () => clearInterval(t); }, []);
   const collected = past.some(p => p.kind === 'steps');
   return h(Box, { flexDirection: 'column', marginTop: 1 },
-    h(Static, { items: past }, it => it.kind === 'steps' ? h(Box, { key: it.id, flexDirection: 'column' }, ...it.steps.map((s, i) => h(StepLine, { key: i, s, i, total: it.steps.length, f: 0 })))
+    h(Static, { items: past, style: { width: W } }, it => it.kind === 'steps' ? h(Box, { key: it.id, flexDirection: 'column' }, ...it.steps.map((s, i) => h(StepLine, { key: i, s, i, total: it.steps.length, f: 0 })))
       : h(Box, { key: it.id, flexDirection: 'column', marginBottom: 1 }, h(Title, { label: it.label || (it.id === 'dash' ? 'YOUR WEEK' : '› ' + it.q), live: it, f: 0, who: it.who || who }), it.show === false ? null : it.lines ? h(Text, {}, it.lines.join('\n')) : h(View, { spec: it.show || it.spec, k: it.id }))),
     collected ? null : h(Box, { flexDirection: 'row' }, h(Box, { flexDirection: 'column', width: showPet ? cols - PETW - 1 : undefined, flexShrink: 1 }, ...steps.map((s, i) => h(StepLine, { key: i, s, i, total: steps.length, f, wd: showPet ? Math.min(W, cols - PETW - 1) : W }))), showPet && !fail ? petBox() : null),
     fail ? h(Text, { color: 'red' }, '✖ ' + fail) : null,
@@ -489,17 +526,17 @@ function SkillQ({ onDone }) {      // "Install skill?": runs the skills CLI, whi
     options: [{ label: 'Yes', key: 'y', v: true, hint: 'recommended · they can then answer usage questions with worthit' }, { label: 'No', key: 'n', v: false, hint: 'later: npx worthit install-skill' }] });
 }
 function App() {
-  const preset = () => { const ai = F_AI ? F_AI !== 'no' : AGENTS.length > 0; return { git: F_GIT ? F_GIT !== 'no' : true, ai: ai && AGENTS.length > 0, agent: AGENTS.find(a => a.id === F_AI) || AGENTS[0] }; };
+  const preset = () => { const ai = F_AI ? F_AI !== 'no' : AGENTS.length > 0; return { git: F_GIT ? F_GIT !== 'no' : true, ai: ai && AGENTS.length > 0, agent: !ai ? null : (F_AI ? AGENTS.find(a => a.id === F_AI) : AGENTS[0] || null) }; };
   const [cfg, setCfg] = useState((!TTY && !TEST_INPUT) || (F_GIT && F_AI) ? preset() : null);
   // asked once: the answer is remembered in ~/.worthit/settings.json
   const [skillAsked, setSkillAsked] = useState(!(TTY || TEST_INPUT) || !!(F_GIT && F_AI) || (!DEMO && (!!settings().skill || !has('npx'))));
   // after one finished run: offer the same answers again; No starts the questions over
   const last = settings().last, [reuse, setReuse] = useState(!cfg && !DEMO && F_GIT == null && F_AI == null && F_HOSTS == null && last ? 'ask' : 'no');
-  if (reuse === 'ask') { const hosts = (last.hosts || []).filter(a => DETECTED.some(x => x.alias === a)), agent = AGENTS.find(a => a.id === last.agent) || AGENTS[0], ai = !!last.ai && !!agent;
+  if (reuse === 'ask') { const hosts = (last.hosts || []).filter(a => DETECTED.some(x => x.alias === a)), agent = last.agent ? (AGENTS.find(a => a.id === last.agent) || null) : (AGENTS[0] || null), ai = !!last.ai && !!agent;
     const sum = 'this machine' + (hosts.length ? ' + ' + hosts.join(', ') : ' only') + ' · git ' + (last.git ? 'yes' : 'no') + ' · AI ' + (ai ? agent.label : 'no');
     return h(Choice, { q: 'Same settings as last time?', onPick: o => { if (o.v) { HOSTS = hosts; setCfg({ git: !!last.git, ai, agent }); } setReuse('no'); },
       options: [{ label: 'Yes', key: 'y', v: true, hint: sum }, { label: 'No', key: 'n', v: false, hint: 'answer the questions again' }] }); }
-  if (!cfg) return h(Setup, { onDone: c => setCfg({ agent: AGENTS[0], ...c }) });
+  if (!cfg) return h(Setup, { onDone: c => setCfg({ agent: c.ai ? (c.agent || AGENTS[0] || null) : null, ...c }) });
   return skillAsked ? h(Main, { cfg }) : h(SkillQ, { onDone: () => setSkillAsked(true) });
 }
 // ---------------------------------------------------------------- worthit share: one stat as an X-ready post
@@ -512,15 +549,17 @@ const SHARE_TOPICS = {
     text: D => { const v = D.delivery; if (!v || (v.usd_per_feature == null && !(v.features >= 5 && usageCostWithheld(D)))) return SHARE_TOPICS.allowance.text(D); return deliveryText(D); } },
   open: { title: 'open vs closed models', hint: 'how much of your work runs on open models', alias: ['open-source', 'opensource', 'oss', 'open models'],
     text: D => { const o = D.model_mix.open, c = D.model_mix.closed, n = o.share_pct.length - 1, ch = o.change_pts;
-      return `how much of your ai coding runs on open models? mine this week: ${Math.round(o.share_pct[n])}% of output tokens${ch == null || Math.abs(ch) < 0.5 ? '' : ` (${ch > 0 ? '▲' : '▼'}${Math.abs(Math.round(ch))} pts vs last week)`}.. $${o.usd_per_m_output} per M output vs $${c.usd_per_m_output} for closed. whats yours? npx worthit`; } },
+      const rates = o.usd_per_m_output != null && c.usd_per_m_output != null ? `.. $${o.usd_per_m_output} per M output vs $${c.usd_per_m_output} for closed` : '';
+      return `how much of your ai coding runs on open models? mine this week: ${Math.round(o.share_pct[n])}% of output tokens${ch == null || Math.abs(ch) < 0.5 ? '' : ` (${ch > 0 ? '▲' : '▼'}${Math.abs(Math.round(ch))} pts vs last week)`}${rates}. whats yours? npx worthit`; } },
   models: { title: 'my model ranking', hint: 'the models you use, most to least', alias: ['model', 'mix', 'ranking of models'],
     text: D => { const n = D.model_mix.weeks.length - 1, top = D.model_mix.series.filter(s => !s.models).sort((a, b) => b.share_pct[n] - a.share_pct[n]).slice(0, 4).map(s => `${s.model} ${Math.round(s.share_pct[n])}%`);
       return `my model mix this week, most used first: ${top.join(', ')}. whats yours? npx worthit`; } },
   value: { title: 'the receipt', hint: 'what your best plan gave for its price', alias: ['receipt', 'worth', 'plan'],
     text: D => { const p = D.plans.slice().sort((a, b) => b.times_plan_price - a.times_plan_price)[0], mo = Math.round(p.plan_usd_per_week * 52 / 12 / 10) * 10;
-      return `i pay $${mo}/mo for ${p.plan.toLowerCase()}. last week one weekly limit gave me ${p.proof !== 'measured' ? 'at least ' : ''}${usd(p.usd_per_full_week)} of api-priced usage.. ${p.proof !== 'measured' ? 'at least ' : ''}${p.times_plan_price}× the price.${p.proof === 'measured' && p.retirement_note ? ' ' + p.retirement_note + '.' : ''} priced at API list rates, from my own local logs, not vibes. npx worthit`; } },
+      const qual = p.proof !== 'measured' ? 'at least ' : '';
+      return `i pay $${mo}/mo for ${p.plan.toLowerCase()}. last week one weekly limit gave me ${qual}${usd(p.usd_per_full_week)} of api-priced usage.. ${qual}${p.times_plan_price}× the price.${p.has_unpriced ? ' ' + floorLabel(p) + '.' : ''}${p.proof === 'measured' && p.retirement_note ? ' ' + p.retirement_note + '.' : ''} priced at API list rates, from my own local logs, not vibes. npx worthit`; } },
   ranking: { title: 'plan ranking', hint: 'which plan gave more', alias: ['plans', 'compare', 'comparison'],
-    text: D => `which ai plan actually gives more? priced from my local logs this week: ${D.plans.slice().sort((a, b) => b.times_plan_price - a.times_plan_price).map(p => `${p.plan.toLowerCase()} ${p.times_plan_price}×${p.proof !== 'measured' ? ' (at least)' : p.retirement_note ? ' (' + p.retirement_note + ')' : ''}`).join(', ')} the price. one command: npx worthit` },
+    text: D => `which ai plan actually gives more? priced from my local logs this week: ${D.plans.slice().sort((a, b) => b.times_plan_price - a.times_plan_price).map(p => `${p.plan.toLowerCase()} ${p.times_plan_price}×${p.proof !== 'measured' ? ' (' + floorLabel(p) + ')' : p.retirement_note ? ' (' + p.retirement_note + ')' : ''}`).join(', ')} the price. one command: npx worthit` },
   waste: { title: 'unused allowance', hint: 'what you paid for and did not use', alias: ['unused', 'wasted'],
     text: D => { const un = D.waste.reduce((a, x) => a + (x.unused_usd || 0), 0), risk = D.waste.reduce((a, x) => a + (x.at_risk_usd || 0), 0);
       return `ai allowance i paid for and left unused last week: ${usd(un)}${risk ? `.. another ${usd(risk)} still open before the reset` : ''}. check yours: npx worthit`; } },
@@ -566,10 +605,7 @@ async function makeShare(D, ask, { agent = null, clipOk = false, files = true, s
     const rendered = await renderCardImage(spec, `${STAMP}-worthit-share-${slug}.png`);
     image = rendered.image; imageError = rendered.error; imageNote = rendered.note;
     if (imageError || imageNote) warnings.push(imageError || imageNote); }
-  if (image && clipOk) {     // best effort: put the image on the clipboard so it can be pasted into the post
-    if (process.platform === 'darwin') clip = spawnSync('osascript', ['-e', `set the clipboard to (read (POSIX file "${image}") as «class PNGf»)`], { stdio: 'ignore' }).status === 0;
-    else if (has('wl-copy')) clip = spawnSync('sh', ['-c', `wl-copy --type image/png < "${image}"`], { stdio: 'ignore' }).status === 0;
-    else if (has('xclip')) clip = spawnSync('xclip', ['-selection', 'clipboard', '-t', 'image/png', '-i', image], { stdio: 'ignore' }).status === 0; }
+  if (image && clipOk) clip = copyImageToClipboard(image, { hasCmd: has });
   return { key, by, text, card, url, image, clip, warnings, imageError, imageNote };
 }
 // what a share looks like on screen, below the card or the blocks
@@ -585,8 +621,8 @@ async function share() {
   if (!ask && tty) { console.log('\n ' + bold(w('What do you want to share?')) + '\n'); keys.forEach((k, i) => console.log(`  ${w(String(i + 1))}  ${pad(fg(C.cl, k), 11)} ${d(SHARE_TOPICS[k].hint)}`)); console.log(d('\n  or type anything: "brag about my streak", "my busiest hours" …\n'));
     const a = await rl(' › '); ask = keys[+a - 1] || a; }
   if (!ask) ask = 'allowance';
-  const st = settings().last || {}, agent = F_AI === 'no' ? null : AGENTS.find(a => a.id === (F_AI || st.agent)) || AGENTS[0];
-  const r = await makeShare(D, ask, { agent, clipOk: tty, files: !flag('--no-files'), say: t => { if (tty) console.log(d('\n  ' + t)); } });
+  const st = DEMO ? {} : (settings().last || {}), agent = F_AI === 'no' ? null : F_AI ? AGENTS.find(a => a.id === F_AI) : (st.agent ? (AGENTS.find(a => a.id === st.agent) || null) : (AGENTS[0] || null));
+  const r = await makeShare(D, ask, { agent, clipOk: tty && !DEMO, files: !NO_FILES, say: t => { if (tty) console.log(d('\n  ' + t)); } });
   if (!tty) { console.log(JSON.stringify({ topic: r.key, written_by: r.by, text: r.text, characters: r.text.length, image: r.image, url: r.url, data_generated_at: D.generated_at, warnings: r.warnings }, null, 1)); return; }
   console.log('\n' + r.card.join('\n')); console.log(shareText(r).join('\n')); console.log(' ' + d('link   ') + m(r.url) + '\n');
   const go = flag('--open') ? 'y' : await rl(' Open X with this text now? [Y/n] ');
@@ -598,7 +634,7 @@ if (WEEKLY) {
     const cfg = { days: DAYS, hosts: HOSTS, git: false, fresh: true };
     const info = DEMO ? null : await scan(cfg, () => {});
     const D = DEMO ? demoData({ git: false }) : buildData(await analyse(info.runDir), null, cfg, info);
-    if (!D.plans.length || !(D.totals.output_tokens || D.totals.api_value_usd)) throw new Error('no allowance data for this week');
+    if (!D.plans.length || !(D.totals.output_tokens || D.totals.api_value_usd || D.plans.some(p => p.has_unpriced))) throw new Error('no allowance data for this week');
     if (!DEMO) {
       db = openWeekly(HOME);
       // Millisecond collisions must still record one row per successful invocation.

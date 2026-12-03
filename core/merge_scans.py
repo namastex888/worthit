@@ -5,6 +5,7 @@ import os
 import sys
 from collections import defaultdict
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from scan_result import read_scan, valid_run_scan
 from pricing import price, fit_meter_prices, meter_price
 
 
@@ -93,6 +94,7 @@ def merge(saved, fresh, prices, meter_prices=None):
     return result, kept
 
 
+
 def main(run_dir, keep_dir, hosts_file=None, started_at=None, days=None, live_names=None):
     with open(os.path.join(os.path.dirname(__file__), 'prices.json')) as f:
         prices = json.load(f)
@@ -108,10 +110,9 @@ def main(run_dir, keep_dir, hosts_file=None, started_at=None, days=None, live_na
             except (OSError, ValueError):
                 saved = None          # unreadable saved scan: nothing to keep, the fresh scan stands
         current = os.path.join(run_dir, name)
-        try:
-            with open(current) as f: fresh = json.load(f)
-        except (OSError, ValueError):
-            continue                  # weekly.py reports the unreadable file, as before
+        fresh = read_scan(current, saved_only=live_names is not None and name not in json.loads(live_names))
+        if not valid_run_scan(saved, saved_only=True):
+            saved = None
         scans[name] = (saved, fresh)
     # Fit once from this run's candidate rows across machines, with fresh rows winning ID ties.
     # A model with no reported price stays unpriced, exactly as in weekly.py (tokens break its tie).
@@ -150,7 +151,7 @@ def main(run_dir, keep_dir, hosts_file=None, started_at=None, days=None, live_na
     for entry in retired:
         name = entry['machine'] + '.json'
         # Missing/corrupt frozen data is a failed run, never silent measured proof.
-        with open(os.path.join(keep_dir, 'retired', name)) as f: snapshot = json.load(f)
+        snapshot = read_scan(os.path.join(keep_dir, 'retired', name), saved_only=True)
         snapshots.append((entry, snapshot))
         for row in snapshot.get('meter_usage', []): usage.setdefault(row[0], row)
     meter_prices = fit_meter_prices(usage.values())

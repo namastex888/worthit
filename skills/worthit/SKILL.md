@@ -34,20 +34,47 @@ Parts of the last run. Dots walk into objects and arrays (`plans.0.usd_per_full_
 
 | Section | What it holds |
 |---|---|
-| `plans` | Per plan: `usd_per_full_week` (API-list dollars one full weekly limit is worth), `times_plan_price`, `proof` (measured, floor), `stretches`, `meter`, `priced_usd`, `models`, `history` (earlier 7-day blocks, oldest first, then this week), `weeks` (the same with dates and gaps: `weeks_ago`, `to`, `usd`, `proof`, up to 12; a missing week had no meter reading), `change_vs_last_week_pct`, and when machines without a meter log were busy in the same hours: `other_machines_usd`, `usd_per_full_week_all_machines` (an upper figure) |
+| `plans` | Per plan: `usd_per_full_week` (API-list dollars one full weekly limit is worth), `times_plan_price`, `proof` (`measured`, `floor`), `not_compared` (reasons including `floor`, `unpriced_model`, `roots_changed`, `no_baseline`, `invalid_baseline`), `stretches`, `meter`, `priced_usd`, `models`, `history` (earlier 7-day blocks, oldest first, then this week), `weeks` (the same with dates and gaps: `weeks_ago`, `to`, `usd`, `proof`, up to 12; a missing week had no meter reading), `change_vs_last_week_pct`, and when machines without a meter log were busy in the same hours: `other_machines_usd`, `usd_per_full_week_all_machines` (an upper figure) |
 | `totals` | Last 7 days against the 7 before: output tokens, API value, changes in % |
-| `tools` | Per tool, last 7 days: requests, output, cached and fresh input, dollars, where the data came from |
-| `months` | Per month and plan: API value used, times the monthly plan price, days tracked |
-| `model_mix` | `weeks`, `series` (per model: `share_pct` per week, `change_pts`), `open`, `closed` (share, tokens, dollars, dollars per million output) |
+| `tools` | Per tool, last 7 days: requests, output, cached and fresh input, dollars, `unpriced_output_tokens`, where the data came from |
+| `months` | Per month and plan: API value used, times the monthly plan price, days tracked, and `weekly_limit_usd` / `weekly_limit_readings` (averaged over measured `plan_value` rows with `has_unpriced = 0` only; `null` / `0` otherwise) |
+| `model_mix` | `weeks`, `series` (per model: `share_pct` per week, `change_pts`), `open`, `closed` (share, tokens, dollars, dollars per million output). For each series and group, `usd_per_m_output` is null when the current block includes a row flagged for unpriced usage or has no output tokens. When `usd_per_m_output` is null and `output_tokens` is positive, `api_usd` covers priced usage only: say at least. |
 | `git` | Merged PRs, commits, repos, cost per merged PR, per-day series, `sources` (GitHub, the usagemeter store, Gitea when `tea` is logged in, and every GitLab host `glab` is logged in to) |
 | `delivery` | What the merged PRs were, read from each title prefix (`feat:`, `fix:`, `docs:` ...): `kinds` ranked for this week with last week beside it, `features`, `usd_per_feature`, `fix_share_pct`, and `days` (14), `weeks` (12) and `months` with features, fixes, cost and cost per feature. Null costs mean usage was withheld or insufficient priced days/features were available; see the coverage rules below. Compare a person with their own earlier weeks, not with other people |
 | `waste` | One row per plan: limit, share used, dollars unused, dollars still open (`at_risk_usd`), and why. Several accounts on one plan are summed into one row (`accounts`, `account_weeks`), named like `ChatGPT Pro 200 (×4)` |
 | `events` | Provider events in the window: resets, limit changes, launches, with source links |
 | `game` | Level, XP, streak, personal bests |
 | `heat` | Output tokens per weekday and hour |
-| `week`, `machines`, `days_scanned`, `generated_at` | What the run covered |
+| `week`, `machines`, `days_scanned`, `generated_at` | What the run covered; also `scan_errors`, `unpriced_models_output_tokens`, and `warnings` when readers fail or usage lacks a supported price |
 | `machines_missing`, `machines_left_out` | Machines that gave no answer this run (`saved_scan_at` set = their last saved scan was used) and saved machines with usage (or unreadable saved scans) left out. Removing an SSH alias does not clear it; retire the machine or scan a fresh equivalent machine. Either one not empty = the week may be undercounted and every plan is a floor |
 | `machines_retained` | Older scans kept for machines that answered with less data. Each row names `machine` (SSH alias or `this machine`), `days_kept` (distinct local days) and `units` (`day`, `provider`). Each machine/local-day/provider keeps the whole scan unit with higher API-list USD at this run's prices, then total tokens; fresh wins a full tie. Mention the named machines and days kept. Any retained unit intersecting this week makes every plan a floor and `change_vs_last_week_pct` null: later lost hours remain unknown |
+
+### Pricing coverage and scan diagnostics
+
+These fields apply to run JSON, `get` from `last.json`, weekly checkpoint JSON and the local store.
+
+| Field or command | Meaning |
+|---|---|
+| `plans[].proof`, `compared_with.plans[].proof`, `plan_value.proof` | `measured` requires the plan's own meter and complete machine, source and pricing evidence. `floor` means at least and applies whenever `has_unpriced` is true. Legacy monetary observations with unknown pricing coverage cannot serve as baselines. |
+| `plans[].has_unpriced`, `compared_with.plans[].has_unpriced` | True when usage in that observation has no supported price. `proof` is `floor` and the dollars and multiple include priced usage only. False means pricing was complete. An absent flag in older data means unknown. |
+| `plans[].weeks[]`, `plans[].history`, `weeks/ledger.jsonl` | Week 0 carries the plan's proof. An earlier week is a floor when any of its ledger rows has `has_unpriced: true` or the existing historical rules make it one. Otherwise it has no proof label. `history` stays numeric. For display, use the matching week's proof or the current plan's proof and mark floors “at least”. Use `change_vs_last_week_pct` for changes. |
+| `plan_value.has_unpriced` | 1 with unpriced usage, 0 with complete pricing, `NULL` for legacy unknown pricing coverage. |
+| `plans[].not_compared` | Sorted unique reasons. `floor` means either endpoint has floor proof. `unpriced_model` means either endpoint has unpriced usage. Both withhold the change. `invalid_baseline` includes unknown baseline pricing. |
+| `scan_errors` | One `{machine, error_count, errors}` per answering machine with reader failures. Detail groups `{provider, class, count}` without paths. `provider` is the `tools[].key` value, `meter` or `null`. The full count may exceed the detail. Affected plans are floors and the weekly checkpoint is unsafe. Empty array when none. |
+| `warnings` | Plain-run string array explaining scan errors, cache failures, unpriced usage and a newer store schema. Empty when none. Use structured fields for decisions. |
+| `unpriced_models_output_tokens` | In run and weekly JSON, map from model ID to unpriced output tokens in the last seven days, including long-context output. Use `unknown` for absent IDs or values that cannot safely be shown as model IDs. Keep zero entries when usage was unpriced. Empty object when none. |
+| `tools[].unpriced_output_tokens` | Output tokens from this tool in the last seven days with no supported price. Included in output totals and excluded from priced dollars. Zero alone does not establish complete pricing. Say at least for `tools[].usd` when `unpriced_output_tokens` is positive or the matching plan has `has_unpriced: true` (match by key, using `google` for `antigravity`). The plan flag covers its allowance observation. If the run lists unpriced models and input-only usage cannot be ruled out for this tool, also say at least. |
+| `weekly.safe_to_post`, `weekly.reasons` | False on a scan error or unpriced usage in a current allowance plan, as well as the existing machine, retained-unit and root blockers. `reasons` explains each blocker. `--allow-partial` changes the exit code only. |
+| `months[].weekly_limit_usd`, `months[].weekly_limit_readings` | Average and count of measured observations with known complete pricing. `null` and `0` when none qualify. |
+| `day_provider.api_usd`, `day_model.api_usd`, `day_provider.has_unpriced`, `day_model.has_unpriced`, `worthit days`, `month`, `months[].api_usd_used` | On days first stored after the upgrade, API dollars cover usage with a known price. The flag is 1 for unpriced usage, 0 for complete pricing and `NULL` for unknown coverage. Say “at least” for a day or total that includes a row flagged 1. Older saved days may contain fallback-priced dollars, which rescans retain and their flag stays `NULL`. Totals spanning both bases are historical ledger totals with mixed pricing. The `month` view exposes `MAX(has_unpriced) AS has_unpriced`. A 1 makes the month "at least"; any other value does not certify complete pricing. |
+| `day_model.provider`, `model_days[].provider`, `model_mix.series[].tool`, `days --tool` | Use `google` for Antigravity in model history. `--tool antigravity` remains an alias for `--tool google`. The UTC day basis stays the same. |
+| `run-keep`: `errors`, `error_count`, `stats.cache_error` | Classified reader failures, their full count, and an optional cache error class. Cache failures are excluded from the reader count. For old files use the saved detail when the total is absent. |
+| `report.json`: `unpriced_models_output_tokens`, `unpriced_by_provider`, `activity[].unpriced_output` | Unpriced output tokens by model and tool over the scanned window, and by tool and UTC hour in `activity`. Public run and weekly counters cover the rolling week. Missing historical fields mean unknown. |
+| `report.json`: `project_activity[].cost_complete` | True for a priced usage bucket. For meter rows, true when cost is reported or can be calculated from a fitted rate. |
+| `report.json`: `hosts.*.error_count`, `hosts.*.agy_files`, `hosts.*.cache_error` | Full reader error count, Antigravity files read, and optional cache error class for each host. `scan_stats` mirrors `hosts`. |
+| `meta.store_schema_version`, `meta.gh_kind_from_ms:<user>`, `meta.gh_kind_fetched_ms:<user>` | Store schema version, initially `1`. Per-author GitHub history boundary and last fetch time in Unix milliseconds. Legacy unscoped keys are ignored during backfill and removed once all authors answer. |
+| `--ai`, `--git`, scan failure | Invalid or missing flag values and a requested AI CLI absent from `PATH` exit 2. A failed AI writer uses built-in output. Invalid scan files fail analysis, and store write failures exit 1. |
+| `months[].has_unpriced` | Maximum daily flag. Say “at least” for a 1. A 0 or NULL does not certify the entire month. |
 
 When `machines_retained` has a unit inside this week, that week's totals are a lower bound too.
 
@@ -57,6 +84,9 @@ left-out machines, retained units overlapping the rolling week, and a week start
 before a retirement make usage a floor. `totals.output_tokens_change_pct`,
 `totals.api_value_change_pct`, `git.usd_per_pr_change_pct` and
 `delivery.usd_per_feature_change_pct` are null if either compared week is a floor.
+Any scan error makes both totals change percentages null. Unpriced usage in either
+week also makes `totals.api_value_change_pct` null. Each change requires a positive
+previous value for its own metric.
 An overlapping retained local day counts even when it straddles the week's start.
 Complete Git counts can still be compared when usage is a floor.
 Eligible usage changes use the ordinary symmetric whole-number percentage rule
@@ -134,10 +164,13 @@ worthit days --group day --tool codex --since 2026-11-05
 
 - `--group day|week|month` (default day; week is ISO, `2026-W45`)
 - `--by total|tool|model` (default total; `total` also returns `merged_prs` and `commits` when neither `--tool` nor `--model` is set)
-- `--tool claude|codex|google|omp|dsh`, `--model <part of the id>`
-- Each row has `api_usd`, `output_tokens`, `days` (days with data in the period), and `requests` only when reading `day_provider`.
+- `--tool claude|codex|google|omp|dsh`, `--model <part of the id>` (`google` covers Antigravity in both `day_provider` and `day_model`)
+- Each row has `api_usd`, `output_tokens`, `has_unpriced` (the maximum pricing flag, null when all are unknown), `days` (days with data in the period), and `requests` only when reading `day_provider`.
 
-Stdout remains a bare JSON row array. Read the one-line stderr note too:
+Stdout contains the bare JSON row array. If any row has `has_unpriced: 1`, its
+`api_usd` is a lower bound. In that case stderr first prints
+`worthit days: totals flagged 1 are at least the priced dollars shown`.
+The final stderr line always gives the day basis,
 `worthit days: local days (day_provider)` for total/tool without `--model`, or
 `worthit days: UTC days (day_model)` for `--by model` **or any `--model` filter**,
 including `--by total` and `--by tool`. The note is printed in terminals and pipes;
@@ -368,7 +401,7 @@ Query it with `worthit sql "SELECT generated_at, week_to, safe FROM weekly ORDER
 ## Answering well
 
 1. Quote the number with its period and unit ("$19,526 of API value in November so far, 12 days").
-2. Say when it is a floor or an estimate.
+2. For a floor, say “at least”.
 3. For "why" questions, look at `events` for the same dates before guessing.
 4. Never invent a number that no command returned; if the store has no data for the period, say so and offer `worthit --json --days 90`.
 
