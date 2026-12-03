@@ -638,7 +638,7 @@ export function buildData(report, g, cfg, scanInfo) {
   for (const row of report.project_activity || []) {
     const time = Date.parse(row.hour + ':00:00Z');
     if (row.cost_complete !== false || time < w1 || time > now) continue;
-    const model = /^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$/.test(row.model || '') ? row.model : 'unknown';
+    const model = /^[A-Za-z0-9][A-Za-z0-9._-]{0,95}(?:\[1[mM]\])?$/.test(row.model || '') ? row.model : 'unknown';
     unpricedModels[model] = (unpricedModels[model] || 0) + row.output;
   }
   const warnings = [...metadataWarnings];

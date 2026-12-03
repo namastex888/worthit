@@ -4,7 +4,7 @@ import time
 import re
 
 def model_id(model):
-    return model if isinstance(model, str) and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,95}', model) else 'unknown'
+    return model if isinstance(model, str) and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,95}(?:\[1[mM]\])?', model) else 'unknown'
 
 
 def price(b, PR, unpriced=None):

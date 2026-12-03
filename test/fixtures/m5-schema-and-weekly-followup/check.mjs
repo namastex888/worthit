@@ -50,6 +50,9 @@ assert.ok(SCHEMA['scan.result'].fields.warnings);
 assert.match(SCHEMA.day_model.columns.provider, /google.*Antigravity/i);
 
 const skill = fs.readFileSync(path.join(root, 'skills/worthit/SKILL.md'), 'utf8');
+const modelMixFloor = 'When `usd_per_m_output` is null and `output_tokens` is positive, `api_usd` covers priced usage only: say at least.';
+assert.ok(SCHEMA['pricing.coverage'].fields['model_mix.series[], model_mix.open, model_mix.closed'].includes(modelMixFloor));
+assert.ok(skill.split('\n').find(line => line.startsWith('| `model_mix` |')).includes(modelMixFloor));
 assert.match(skill, /months\[\]\.has_unpriced/);
 assert.match(skill, /unpriced_model/);
 assert.match(skill, /unpriced_output_tokens/);
