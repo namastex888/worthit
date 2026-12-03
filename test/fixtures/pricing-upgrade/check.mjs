@@ -12,10 +12,16 @@ const oldSchema = `
   CREATE TABLE day_model(day TEXT, model TEXT, provider TEXT, output_tokens INTEGER, api_usd REAL, PRIMARY KEY(day, model, provider));
   CREATE TABLE plan_value(day TEXT, provider TEXT, plan TEXT, usd_per_full_week INTEGER, times_plan_price INTEGER, stretches INTEGER, proof TEXT, PRIMARY KEY(day, provider));
   CREATE TABLE meta(k TEXT PRIMARY KEY, v TEXT);
+  CREATE TABLE pr_kind(key TEXT PRIMARY KEY, merged_ms INTEGER, kind TEXT);
+  CREATE VIEW month AS SELECT substr(day, 1, 7) AS month, provider, ROUND(SUM(api_usd)) AS api_usd,
+    SUM(output_tokens) AS output_tokens, SUM(requests) AS requests, COUNT(DISTINCT day) AS days FROM day_provider GROUP BY 1, 2;
   INSERT INTO day_provider(day, provider, api_usd, output_tokens, requests) VALUES('2026-11-13','claude',123,9,1);
   INSERT INTO day_model(day, model, provider, output_tokens, api_usd) VALUES('2026-11-13','unlisted-model','claude',9,123);
+  INSERT INTO plan_value(day, provider, plan, usd_per_full_week, times_plan_price, stretches, proof)
+    VALUES('2026-11-07','claude','Claude Ultra',10,1,1,'measured');
+  INSERT INTO pr_kind(key, merged_ms, kind) VALUES('fixture-1',1794484800000,'feat'),('fixture-2',1794571200000,'fix');
 `;
-function scenario(name, check) {
+function scenario(name, check, { unpriced = true } = {}) {
   test(name, t => {
     const { tmp, home, env, python, cleanup } = isolatedEnvironment();
     t.after(cleanup);
@@ -23,15 +29,17 @@ function scenario(name, check) {
     env.PYTHONPATH = path.join(root, 'test/support');
     const setup = spawnSync(python, [path.join(root, 'test/support/materialize.py'), path.join(root, 'test/sources/box-a'), home], { env });
     assert.equal(setup.status, 0);
-    const log = path.join(home, '.claude/projects/example/usage.jsonl');
-    const unlisted = fs.readFileSync(log, 'utf8').trim().split('\n').map(line => {
-      const row = JSON.parse(line);
-      row.message.model = 'unlisted-model';
-      row.message.usage.input_tokens = row.message.usage.output_tokens;
-      row.message.usage.output_tokens = 0;
-      return JSON.stringify(row);
-    });
-    fs.writeFileSync(log, unlisted.join('\n') + '\n');
+    if (unpriced) {
+      const log = path.join(home, '.claude/projects/example/usage.jsonl');
+      const unlisted = fs.readFileSync(log, 'utf8').trim().split('\n').map(line => {
+        const row = JSON.parse(line);
+        row.message.model = 'unlisted-model';
+        row.message.usage.input_tokens = row.message.usage.output_tokens;
+        row.message.usage.output_tokens = 0;
+        return JSON.stringify(row);
+      });
+      fs.writeFileSync(log, unlisted.join('\n') + '\n');
+    }
     const seed = path.join(tmp, 'seed.db'), seedDb = new DatabaseSync(seed);
     seedDb.exec(oldSchema);
     seedDb.close();
@@ -46,14 +54,25 @@ function scenario(name, check) {
   });
 }
 scenario('upgrade a copy of a pre-flag store', ({db, scan}) => {
+  const oldView = db.prepare("SELECT sql FROM sqlite_schema WHERE type='view' AND name='month'").get().sql;
+  assert.doesNotMatch(oldView, /has_unpriced/i);
+  const pullRequests = db.prepare('SELECT key, merged_ms, kind FROM pr_kind ORDER BY key').all();
   const d = scan();
+  const plan = d.plans.find(p => p.key === 'claude');
+  assert.equal(plan.proof, 'measured');
+  assert.deepEqual(plan.not_compared, ['invalid_baseline']);
+  assert.equal(plan.change_vs_last_week_pct, null);
   assert.equal(db.prepare("SELECT v FROM meta WHERE k='store_schema_version'").get()?.v, '1');
   for (const table of ['day_provider','day_model','plan_value','month'])
     assert.ok(db.prepare('PRAGMA table_info(' + table + ')').all().some(c => c.name === 'has_unpriced'), table);
-  assert.equal(d.months.find(m => m.key === 'claude').has_unpriced, 1);
-});
+  assert.match(db.prepare("SELECT sql FROM sqlite_schema WHERE type='view' AND name='month'").get().sql, /MAX\(has_unpriced\) AS has_unpriced/i);
+  assert.deepEqual(db.prepare('SELECT key, merged_ms, kind FROM pr_kind ORDER BY key').all(), pullRequests);
+}, { unpriced: false });
 scenario('retain unknown pricing and dollars across rescans', ({db, scan}) => {
-  scan(); scan();
+  scan();
+  const plan = scan().plans.find(p => p.key === 'claude');
+  assert.ok(plan.not_compared.includes('invalid_baseline'), 'migrated NULL pricing still invalidates the baseline');
+  assert.equal(plan.change_vs_last_week_pct, null);
   for (const table of ['day_provider','day_model']) {
     const row = db.prepare("SELECT * FROM " + table + " WHERE day='2026-11-13' AND provider='claude'").get();
     assert.equal(row.has_unpriced, null);
@@ -81,6 +100,7 @@ scenario('failed migration rolls back and exits one', ({db, cli}) => {
 });
 scenario('a meter with only unpriced usage is a zero-dollar floor', ({scan}) => {
   const data = scan();
+  assert.equal(data.months.find(m => m.key === 'claude').has_unpriced, 1);
   assert.equal(data.unpriced_models_output_tokens['unlisted-model'], 0);
   const plan = data.plans.find(p => p.key === 'claude');
   assert.equal(plan.proof, 'floor');

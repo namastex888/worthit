@@ -260,6 +260,16 @@ sourceCase(folder, ({ expected, tmp, home, bin, env, python, root, run, query, t
   assert.deepEqual(floor.moved, []);
   assert.doesNotMatch(floor.text, /%|week before/);
   assert.equal(draw(floor).sub, 'measured');
+  const legacyStore = openWeekly(path.join(tmp, 'legacy'));
+  saveWeekly(legacyStore, { generated_at: '2026-11-07T12:00:00.000Z', week: { to: '2026-11-07' },
+    plans: [{ plan: first.plans[0].plan, usd_per_full_week: 10, proof: 'measured' }], safe_to_post: true });
+  legacyStore.close();
+  const legacy = weekly('legacy').data;
+  assert.equal(legacy.compared_with.week_to, '2026-11-07');
+  assert.equal(legacy.plans[0].proof, 'measured');
+  assert.deepEqual(legacy.plans[0].not_compared, ['invalid_baseline']);
+  assert.equal(legacy.plans[0].change_vs_last_week_pct, null);
+  assert.deepEqual(legacy.moved, []);
   // Exactly six days qualifies; five does not, future-generated entries do not.
   seed('six', '2026-11-08T12:00:00.000Z', '2026-11-08', 'measured', 10, false);
   seed('six', '2026-11-09T12:00:00.000Z', '2026-11-09', 'measured', 1);
