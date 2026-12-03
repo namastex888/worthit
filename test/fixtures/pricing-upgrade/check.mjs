@@ -1,0 +1,81 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { spawnSync } from 'node:child_process';
+import { DatabaseSync } from 'node:sqlite';
+import { isolatedEnvironment } from '../../support/environment.mjs';
+
+const root = path.resolve(import.meta.dirname, '../../..');
+const oldSchema = `
+  CREATE TABLE day_provider(day TEXT, provider TEXT, api_usd REAL, output_tokens INTEGER, requests INTEGER, PRIMARY KEY(day, provider));
+  CREATE TABLE day_model(day TEXT, model TEXT, provider TEXT, output_tokens INTEGER, api_usd REAL, PRIMARY KEY(day, model, provider));
+  CREATE TABLE plan_value(day TEXT, provider TEXT, plan TEXT, usd_per_full_week INTEGER, times_plan_price INTEGER, stretches INTEGER, proof TEXT, PRIMARY KEY(day, provider));
+  CREATE TABLE meta(k TEXT PRIMARY KEY, v TEXT);
+  INSERT INTO day_provider(day, provider, api_usd, output_tokens, requests) VALUES('2026-11-13','claude',123,9,1);
+  INSERT INTO day_model(day, model, provider, output_tokens, api_usd) VALUES('2026-11-13','unlisted-model','claude',9,123);
+`;
+function scenario(name, check) {
+  test(name, t => {
+    const { tmp, home, env, python, cleanup } = isolatedEnvironment();
+    t.after(cleanup);
+    env.NODE_OPTIONS = '--import=' + path.join(root, 'test/support/clock.mjs');
+    env.PYTHONPATH = path.join(root, 'test/support');
+    const setup = spawnSync(python, [path.join(root, 'test/support/materialize.py'), path.join(root, 'test/sources/box-a'), home], { env });
+    assert.equal(setup.status, 0);
+    const log = path.join(home, '.claude/projects/example/usage.jsonl');
+    fs.writeFileSync(log, fs.readFileSync(log, 'utf8').replaceAll('claude-sonnet-5-5','unlisted-model'));
+    const seed = path.join(tmp, 'seed.db'), seedDb = new DatabaseSync(seed);
+    seedDb.exec(oldSchema);
+    seedDb.close();
+    fs.mkdirSync(env.WORTHIT_HOME);
+    const file = path.join(env.WORTHIT_HOME, 'worthit.db');
+    fs.copyFileSync(seed, file);
+    const db = new DatabaseSync(file);
+    t.after(() => db.close());
+    const cli = (...args) => spawnSync(process.execPath, [path.join(root, 'bin/worthit.mjs'), ...args, '--hosts', 'none', '--git', 'no', '--ai', 'no', '--no-files'], { cwd: tmp, env, encoding: 'utf8' });
+    const scan = () => { const r = cli('--json'); assert.equal(r.status, 0, r.stderr); return JSON.parse(r.stdout); };
+    check({ db, cli, scan });
+  });
+}
+scenario('upgrade a copy of a pre-flag store', ({db, scan}) => {
+  const d = scan();
+  assert.equal(db.prepare("SELECT v FROM meta WHERE k='store_schema_version'").get()?.v, '1');
+  for (const table of ['day_provider','day_model','plan_value','month'])
+    assert.ok(db.prepare('PRAGMA table_info(' + table + ')').all().some(c => c.name === 'has_unpriced'), table);
+  assert.equal(d.months.find(m => m.key === 'claude').has_unpriced, 1);
+});
+scenario('retain unknown pricing and dollars across rescans', ({db, scan}) => {
+  scan(); scan();
+  for (const table of ['day_provider','day_model']) {
+    const row = db.prepare("SELECT * FROM " + table + " WHERE day='2026-11-13' AND provider='claude'").get();
+    assert.equal(row.has_unpriced, null);
+    assert.equal(row.api_usd, 123);
+  }
+});
+scenario('preserve and disclose a newer version', ({db, cli}) => {
+  db.exec("INSERT INTO meta(k,v) VALUES('store_schema_version','2')");
+  const r = cli('--json');
+  assert.equal(r.status, 0);
+  assert.match(r.stderr, /newer store schema/i);
+  assert.ok(JSON.parse(r.stdout).warnings.some(w => /newer store schema/i.test(w)));
+  const w = cli('weekly', '--allow-partial');
+  assert.equal(w.status, 0);
+  assert.match(w.stderr, /newer store schema/i);
+  assert.equal(JSON.parse(w.stdout).warnings, undefined);
+  assert.equal(db.prepare("SELECT v FROM meta WHERE k='store_schema_version'").get().v, '2');
+});
+scenario('failed migration rolls back and exits one', ({db, cli}) => {
+  db.exec("CREATE TRIGGER refuse_version BEFORE INSERT ON meta WHEN NEW.k='store_schema_version' BEGIN SELECT RAISE(ABORT,'fixture'); END");
+  const r = cli('--json');
+  assert.equal(r.status, 1);
+  assert.equal(r.stdout, '');
+  assert.ok(!db.prepare('PRAGMA table_info(day_provider)').all().some(c => c.name === 'has_unpriced'));
+});
+scenario('a meter with only unpriced usage is a zero-dollar floor', ({scan}) => {
+  const plan = scan().plans.find(p => p.key === 'claude');
+  assert.equal(plan.proof, 'floor');
+  assert.equal(plan.has_unpriced, true);
+  assert.equal(plan.usd_per_full_week, 0);
+  assert.ok(plan.not_compared.includes('unpriced_model'));
+});
