@@ -3,12 +3,11 @@ import { comparisonReasons, diagnostics, errorDetail, floorLabel } from './evide
 import './quiet.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createRequire } from 'node:module';
+import { openStore, storeSchemaVersion } from './store.mjs';
 import { usd } from './draw.mjs';
 import { retirementBlocks } from './hosts.mjs';
 import { retainedUnitOverlapsWeek } from './collect.mjs';
 import { roundPercent } from './percent.mjs';
-const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');
 
 export const allowanceText = data => {
   const lines = data.plans.map(p => `${p.plan.toLowerCase()} ${usd(p.usd_per_full_week)}${p.proof !== 'measured' ? ' (' + floorLabel(p) + ')' : p.change_vs_last_week_pct == null ? '' : ` (${p.change_vs_last_week_pct === 0 ? '' : p.change_vs_last_week_pct > 0 ? '▲' : '▼'}${Math.abs(p.change_vs_last_week_pct)}% vs the week before)`}${p.proof === 'measured' && p.retirement_note ? ` · ${p.retirement_note}` : ''}`);
@@ -17,8 +16,9 @@ export const allowanceText = data => {
 
 export function openWeekly(home) {
   fs.mkdirSync(home, { recursive: true });
-  const db = new DatabaseSync(path.join(home, 'worthit.db'));
-  db.exec('CREATE TABLE IF NOT EXISTS weekly (generated_at TEXT PRIMARY KEY, week_to TEXT, safe INTEGER, json TEXT)');
+  const db = openStore(path.join(home, 'worthit.db'));
+  if (storeSchemaVersion(db) <= 1)
+    db.exec('CREATE TABLE IF NOT EXISTS weekly (generated_at TEXT PRIMARY KEY, week_to TEXT, safe INTEGER, json TEXT)');
   return db;
 }
 

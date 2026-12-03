@@ -11,11 +11,12 @@ const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');   // loa
 import { demoData } from './demo.mjs';
 import { dataForAgent, redactProjectValues } from './project-privacy.mjs';
 import { HOME, ROOT } from './collect.mjs';
+import { openStore } from './store.mjs';
 
 const DB = path.join(HOME, 'worthit.db'), LAST = path.join(HOME, 'last.json');
 const out = v => console.log(JSON.stringify(v, null, 1));
 const fail = msg => { throw new Error(msg); };
-const open = () => { if (!fs.existsSync(DB)) fail('no local store yet. Run `worthit --json` once to scan and fill it.'); return new DatabaseSync(DB, { readOnly: true }); };
+const open = () => { if (!fs.existsSync(DB)) fail('no local store yet. Run `worthit --json` once to scan and fill it.'); return openStore(DB, { readOnly: true }); };
 
 const pricingFlag = '1 for unpriced usage, 0 for complete pricing, NULL for unknown legacy coverage';
 export const SCHEMA = {

@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { isolatedEnvironment } from '../../support/environment.mjs';
@@ -79,6 +80,28 @@ process.stdin.on('end', () => {
     assert.ok(!badScan.stderr.includes('transcript.jsonl'), 'unreadable transcript must not emit prog read');
     assert.ok(parsed.errors.some(e => e.provider === 'antigravity' && e.class === 'permission_denied'));
   }
+
+  // A conversation DB can omit gen_metadata when the transcript identifies every model.
+  const conversations = path.join(home, '.gemini/antigravity/conversations');
+  fs.mkdirSync(conversations, { recursive: true });
+  const withoutMetadata = sid => {
+    const db = new DatabaseSync(path.join(conversations, sid + '.db'));
+    db.exec('CREATE TABLE conversation (id INTEGER)');
+    db.close();
+  };
+  const scanErrors = () => {
+    const result = spawnSync(python, [path.join(root, 'core/extract_usage.py'), '21'], { cwd: root, env, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout).errors;
+  };
+  withoutMetadata('conv-1');
+  withoutMetadata('no-transcript');
+  assert.deepEqual(scanErrors(), [], 'complete model evidence and a conversation without a transcript are both allowed');
+  withoutMetadata('missing-model');
+  writeJsonl(path.join(home, '.gemini/antigravity/brain/missing-model/.system_generated/logs/transcript.jsonl'), [
+    { created_at: '2026-11-13T11:00:00Z', input_tokens: 100, output_tokens: 50 },
+  ]);
+  assert.deepEqual(scanErrors(), [{ provider: 'antigravity', class: 'missing_table', count: 1 }]);
 
   console.log('antigravity-transcript-audit: PASS');
 } finally {

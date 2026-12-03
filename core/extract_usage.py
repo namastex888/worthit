@@ -842,8 +842,8 @@ def antigravity():
                     b['reasoning'] += o.get('thinking_tokens') or 0
                     b['requests'] += 1
                     sess('antigravity', sid, ts, i + cr + out)
-            if observed_usage and complete_models: missing_metadata.discard(sid)
-        for sid in missing_metadata: failed(kind='missing_table')
+            if sid in missing_metadata and not (observed_usage and complete_models):
+                failed(kind='missing_table')
         # log files: model names and quota messages
         logs = log_files_by_root[root]
         for f in logs:

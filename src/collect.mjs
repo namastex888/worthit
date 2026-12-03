@@ -2,6 +2,7 @@
 // (GitHub search + the usagemeter store), then shape everything into the one DATA object the dashboard draws.
 // AUDIT records collector activity; exclusions are named in the README and audit header.
 import { comparisonReasons, diagnostics, errorDetail } from './evidence.mjs';
+import { openStore, storeSchemaVersion } from './store.mjs';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process'; import { createRequire } from 'node:module';
 const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');   // loaded here, after quiet.mjs, so its 'experimental' warning stays silent
@@ -335,8 +336,9 @@ export async function git(cfg, on) {
   // Merged pull requests, with what each one was, live in ~/.worthit/worthit.db (table pr_kind): each run only asks the forges for what is new.
   const histFrom = Date.now() - HIST, fresh = []; let db = null;
   fs.mkdirSync(HOME, { recursive: true });
-  db = new DatabaseSync(path.join(HOME, 'worthit.db'));
-  db.exec('CREATE TABLE IF NOT EXISTS pr_kind (key TEXT PRIMARY KEY, merged_ms INTEGER, kind TEXT); CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT)');
+  db = openStore(path.join(HOME, 'worthit.db'));
+  if (storeSchemaVersion(db) <= 1)
+    db.exec('CREATE TABLE IF NOT EXISTS pr_kind (key TEXT PRIMARY KEY, merged_ms INTEGER, kind TEXT); CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT)');
   const mv = k => db.prepare('SELECT v FROM meta WHERE k = ?').get(k)?.v ?? null;
   const sv = (k, v) => db.prepare('INSERT OR REPLACE INTO meta (k,v) VALUES (?,?)').run(k, String(v));
   const dv = (...keys) => { for (const k of keys) db.prepare('DELETE FROM meta WHERE k = ?').run(k); };
@@ -578,7 +580,7 @@ export function buildData(report, g, cfg, scanInfo) {
   if (fs.existsSync(path.join(HOME, 'worthit.db'))) {
     let db;
     try {
-      db = new DatabaseSync(path.join(HOME, 'worthit.db'), { readOnly: true });
+      db = openStore(path.join(HOME, 'worthit.db'), { readOnly: true });
       if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'plan_value'").get())
         previousValues = db.prepare('SELECT * FROM plan_value WHERE day = ?').all(dayKey(previousDay));
     } catch (e) { audit('note', 'previous plan value unavailable: ' + e.message); }
@@ -708,35 +710,36 @@ export function buildData(report, g, cfg, scanInfo) {
   let months = [], db;
   try {
     const dbf = path.join(HOME, 'worthit.db');
-    db = new DatabaseSync(dbf);
-    db.exec(`BEGIN IMMEDIATE;
-      CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
-      CREATE TABLE IF NOT EXISTS day_model (day TEXT, model TEXT, provider TEXT, output_tokens INTEGER, api_usd REAL, PRIMARY KEY (day,model,provider));
-      CREATE TABLE IF NOT EXISTS day_provider (day TEXT, provider TEXT, api_usd REAL, output_tokens INTEGER, requests INTEGER, PRIMARY KEY (day, provider));
-      CREATE TABLE IF NOT EXISTS day (day TEXT PRIMARY KEY, prs INTEGER, commits INTEGER);
-      CREATE TABLE IF NOT EXISTS plan_value (day TEXT, provider TEXT, plan TEXT, usd_per_full_week INTEGER, times_plan_price INTEGER, stretches INTEGER, proof TEXT, PRIMARY KEY (day, provider));
-      `);
-    const version = Number(db.prepare("SELECT v FROM meta WHERE k='store_schema_version'").get()?.v || 0);
+    db = openStore(dbf);
+    db.exec('BEGIN IMMEDIATE');
+    const version = storeSchemaVersion(db);
     if (version > 1) {
       const notice = `newer store schema (version ${version}, supported 1)`;
       warnings.push(notice);
       console.error('worthit: ' + notice);
     }
-    for (const table of ['day_provider', 'day_model', 'plan_value']) {
-      const columns = db.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name);
-      if (!columns.includes('has_unpriced')) db.exec(`ALTER TABLE ${table} ADD COLUMN has_unpriced INTEGER`);
-      if (table === 'plan_value' && !columns.includes('source_roots')) db.exec('ALTER TABLE plan_value ADD COLUMN source_roots TEXT');
+    if (version <= 1) {
+      db.exec(`CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
+      CREATE TABLE IF NOT EXISTS day_model (day TEXT, model TEXT, provider TEXT, output_tokens INTEGER, api_usd REAL, PRIMARY KEY (day,model,provider));
+      CREATE TABLE IF NOT EXISTS day_provider (day TEXT, provider TEXT, api_usd REAL, output_tokens INTEGER, requests INTEGER, PRIMARY KEY (day, provider));
+      CREATE TABLE IF NOT EXISTS day (day TEXT PRIMARY KEY, prs INTEGER, commits INTEGER);
+      CREATE TABLE IF NOT EXISTS plan_value (day TEXT, provider TEXT, plan TEXT, usd_per_full_week INTEGER, times_plan_price INTEGER, stretches INTEGER, proof TEXT, PRIMARY KEY (day, provider));`);
+      for (const table of ['day_provider', 'day_model', 'plan_value']) {
+        const columns = db.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name);
+        if (!columns.includes('has_unpriced')) db.exec(`ALTER TABLE ${table} ADD COLUMN has_unpriced INTEGER`);
+        if (table === 'plan_value' && !columns.includes('source_roots')) db.exec('ALTER TABLE plan_value ADD COLUMN source_roots TEXT');
+      }
+      db.exec(`DROP VIEW IF EXISTS month;
+        CREATE VIEW month AS SELECT substr(day,1,7) AS month, provider, ROUND(SUM(api_usd)) AS api_usd,
+          SUM(output_tokens) AS output_tokens, SUM(requests) AS requests, COUNT(DISTINCT day) AS days,
+          MAX(has_unpriced) AS has_unpriced FROM day_provider GROUP BY 1,2;
+        INSERT INTO day_model (day,model,provider,output_tokens,api_usd,has_unpriced)
+          SELECT day,model,'google',output_tokens,api_usd,has_unpriced FROM day_model WHERE provider='antigravity'
+          ON CONFLICT(day,model,provider) DO UPDATE SET output_tokens=MAX(output_tokens,excluded.output_tokens),
+            api_usd=MAX(api_usd,excluded.api_usd), has_unpriced=MAX(has_unpriced,excluded.has_unpriced);
+        DELETE FROM day_model WHERE provider='antigravity';`);
+      if (version < 1) db.exec("INSERT OR REPLACE INTO meta (k,v) VALUES ('store_schema_version','1')");
     }
-    db.exec(`DROP VIEW IF EXISTS month;
-      CREATE VIEW month AS SELECT substr(day,1,7) AS month, provider, ROUND(SUM(api_usd)) AS api_usd,
-        SUM(output_tokens) AS output_tokens, SUM(requests) AS requests, COUNT(DISTINCT day) AS days,
-        MAX(has_unpriced) AS has_unpriced FROM day_provider GROUP BY 1,2;
-      INSERT INTO day_model (day,model,provider,output_tokens,api_usd,has_unpriced)
-        SELECT day,model,'google',output_tokens,api_usd,has_unpriced FROM day_model WHERE provider='antigravity'
-        ON CONFLICT(day,model,provider) DO UPDATE SET output_tokens=MAX(output_tokens,excluded.output_tokens),
-          api_usd=MAX(api_usd,excluded.api_usd), has_unpriced=MAX(has_unpriced,excluded.has_unpriced);
-      DELETE FROM day_model WHERE provider='antigravity';`);
-    if (version < 1) db.exec("INSERT OR REPLACE INTO meta (k,v) VALUES ('store_schema_version','1')");
     const dp = {}; for (const a of act) { const k = dayKey(a.t) + '|' + (a.provider === 'antigravity' ? 'google' : a.provider), o = dp[k] = dp[k] || { usd: 0, out: 0, req: 0, flag: 0 }; o.flag = a.has_unpriced == null || o.flag == null ? null : Math.max(o.flag, +a.has_unpriced); o.usd += a.usd || 0; o.out += a.output || 0; o.req += a.requests || 0; }
     // Stored usage always keeps per-field maxima; Git has independent coverage.
     const upP = db.prepare('INSERT INTO day_provider (day, provider, api_usd, output_tokens, requests, has_unpriced) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (day, provider) DO UPDATE SET has_unpriced = MAX(has_unpriced, excluded.has_unpriced), api_usd = MAX(api_usd, excluded.api_usd), output_tokens = MAX(output_tokens, excluded.output_tokens), requests = MAX(requests, excluded.requests)');

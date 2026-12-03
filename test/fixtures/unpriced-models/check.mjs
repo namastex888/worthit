@@ -41,6 +41,15 @@ try {
     { created_at: '2026-11-13T10:31:00Z', model: 'gemini-9-test', input_tokens: 100, output_tokens: 300000 },
   ]);
 
+  // A variant of a priced Codex model has no rate of its own.
+  const variant = 'gpt-6.2-sol-mini', timestamp = '2026-11-13T09:15:00Z';
+  const usage = { input_tokens: 25, output_tokens: 75, total_tokens: 100 };
+  writeJsonl(path.join(home, '.codex/sessions/variant.jsonl'), [
+    { timestamp, type: 'session_meta', payload: { id: 'variant-session' } },
+    { timestamp, type: 'turn_context', payload: { model: variant } },
+    { timestamp, type: 'event_msg', payload: { type: 'token_count', info: { total_token_usage: usage, last_token_usage: usage } } },
+  ]);
+
   // Seed a 7-day-old measured baseline in worthit.db to verify comparison suppression.
   const store = path.join(tmp, 'store');
   fs.mkdirSync(store, { recursive: true });
@@ -59,7 +68,11 @@ try {
     'claude-haiku-6-tiny': 1500000,
     'claude-sonnet-6-test': 200000,
     'gemini-9-test': 300000,
+    [variant]: 75,
   });
+  const codex = D.tools.find(t => t.key === 'codex');
+  assert.equal(codex.unpriced_output_tokens, 75);
+  assert.equal(codex.usd, 0);
   assert.equal(D.tools.find(t => t.key === 'claude').unpriced_output_tokens, 1500000, 'Claude tool includes normal + lc_output unpriced tokens');
   assert.equal(D.tools.find(t => t.key === 'antigravity').unpriced_output_tokens, 500000, 'Antigravity tool includes unlisted claude-* + gemini-* tokens');
   assert.ok(Array.isArray(D.warnings) && D.warnings.some(w => w.includes('claude-haiku-6-tiny') && w.includes('claude-sonnet-6-test') && w.includes('gemini-9-test')), 'warnings discloses unpriced models');

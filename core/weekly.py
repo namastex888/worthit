@@ -313,8 +313,11 @@ tot_cx = sum(b['usd'] for b in CX); att_cx = tot_cx - sum(b['usd'] for b in unme
 week_lo = NOW - WEEK
 def end_ep(w): return ep(w['meter_end_hour']) if w['provider'] == 'codex' else ep(w['end'])
 def finished(w): return w['status'] in ('capped', 'closed') if w['provider'] == 'codex' else w['capped']
+def has_allowance_value(w):
+    value = w.get('usd_per_full_week')
+    return value is not None and (value > 0 or w['measured']['has_unpriced'])
 def pick(ws):
-    cand = [w for w in ws if w.get('usd_per_full_week') is not None and w['quality'] == 'clean' and finished(w) and end_ep(w) >= week_lo]
+    cand = [w for w in ws if has_allowance_value(w) and w['quality'] == 'clean' and finished(w) and end_ep(w) >= week_lo]
     if not cand: return None, []
     cand.sort(key=lambda w: -w['usd_per_full_week'])
     return cand[0], cand
@@ -428,7 +431,7 @@ added = 0
 with open(led, 'a') as fh:
     for w in codex_weeks + claude_stints + google_weeks:
         closed = (w['provider'] == 'codex' and w['status'] != 'open') or (w['provider'] == 'claude' and (w['capped'] or ep(w['end']) < NOW - 6 * 3600)) or (w['provider'] == 'google' and w['capped'])
-        if not closed or w.get('usd_per_full_week') is None or w['quality'] != 'clean' or not finished(w): continue
+        if not closed or not has_allowance_value(w) or w['quality'] != 'clean' or not finished(w): continue
         key = '%s|%s' % (w['provider'], w['window_reset'] + '|' + ','.join(w.get('pool_models', [])) if w['provider'] != 'claude' else w['start'])
         if key in have: continue
         fh.write(json.dumps({'key': key, 'recorded': iso(NOW), 'provider': w['provider'], 'account': w.get('account') or w.get('login_label'),
