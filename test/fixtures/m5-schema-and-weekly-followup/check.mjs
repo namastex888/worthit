@@ -57,4 +57,10 @@ assert.match(skill, /scan_errors/);
 assert.match(skill, /unpriced_models_output_tokens/);
 assert.match(skill, /weekly_limit_usd.*measured/i);
 
+for (const text of [SCHEMA['days.result'].about, skill]) {
+  assert.match(text, /has_unpriced/);
+  assert.match(text, /worthit days: totals flagged 1 are at least the priced dollars shown/);
+}
+assert.match(SCHEMA.totals.fields.output_tokens_change_pct, /any scan error/);
+assert.match(SCHEMA.totals.fields.api_value_change_pct, /either usage week.*unpriced usage/);
 console.log('m5-schema-and-weekly-followup: PASS');

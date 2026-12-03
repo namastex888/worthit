@@ -38,7 +38,7 @@ Parts of the last run. Dots walk into objects and arrays (`plans.0.usd_per_full_
 | `totals` | Last 7 days against the 7 before: output tokens, API value, changes in % |
 | `tools` | Per tool, last 7 days: requests, output, cached and fresh input, dollars, `unpriced_output_tokens`, where the data came from |
 | `months` | Per month and plan: API value used, times the monthly plan price, days tracked, and `weekly_limit_usd` / `weekly_limit_readings` (averaged over measured `plan_value` rows with `has_unpriced = 0` only; `null` / `0` otherwise) |
-| `model_mix` | `weeks`, `series` (per model: `share_pct` per week, `change_pts`), `open`, `closed` (share, tokens, dollars, dollars per million output) |
+| `model_mix` | `weeks`, `series` (per model: `share_pct` per week, `change_pts`), `open`, `closed` (share, tokens, dollars, dollars per million output). For each series and group, `usd_per_m_output` is null when the current block includes a row flagged for unpriced usage or has no output tokens. |
 | `git` | Merged PRs, commits, repos, cost per merged PR, per-day series, `sources` (GitHub, the usagemeter store, Gitea when `tea` is logged in, and every GitLab host `glab` is logged in to) |
 | `delivery` | What the merged PRs were, read from each title prefix (`feat:`, `fix:`, `docs:` ...): `kinds` ranked for this week with last week beside it, `features`, `usd_per_feature`, `fix_share_pct`, and `days` (14), `weeks` (12) and `months` with features, fixes, cost and cost per feature. Null costs mean usage was withheld or insufficient priced days/features were available; see the coverage rules below. Compare a person with their own earlier weeks, not with other people |
 | `waste` | One row per plan: limit, share used, dollars unused, dollars still open (`at_risk_usd`), and why. Several accounts on one plan are summed into one row (`accounts`, `account_weeks`), named like `ChatGPT Pro 200 (×4)` |
@@ -84,6 +84,9 @@ left-out machines, retained units overlapping the rolling week, and a week start
 before a retirement make usage a floor. `totals.output_tokens_change_pct`,
 `totals.api_value_change_pct`, `git.usd_per_pr_change_pct` and
 `delivery.usd_per_feature_change_pct` are null if either compared week is a floor.
+Any scan error makes both totals change percentages null. Unpriced usage in either
+week also makes `totals.api_value_change_pct` null. Each change requires a positive
+previous value for its own metric.
 An overlapping retained local day counts even when it straddles the week's start.
 Complete Git counts can still be compared when usage is a floor.
 Eligible usage changes use the ordinary symmetric whole-number percentage rule
@@ -162,9 +165,12 @@ worthit days --group day --tool codex --since 2026-11-05
 - `--group day|week|month` (default day; week is ISO, `2026-W45`)
 - `--by total|tool|model` (default total; `total` also returns `merged_prs` and `commits` when neither `--tool` nor `--model` is set)
 - `--tool claude|codex|google|omp|dsh`, `--model <part of the id>` (`google` covers Antigravity in both `day_provider` and `day_model`)
-- Each row has `api_usd`, `output_tokens`, `days` (days with data in the period), and `requests` only when reading `day_provider`.
+- Each row has `api_usd`, `output_tokens`, `has_unpriced` (the maximum pricing flag, null when all are unknown), `days` (days with data in the period), and `requests` only when reading `day_provider`.
 
-Stdout remains a bare JSON row array. Read the one-line stderr note too:
+Stdout contains the bare JSON row array. If any row has `has_unpriced: 1`, its
+`api_usd` is a lower bound. In that case stderr first prints
+`worthit days: totals flagged 1 are at least the priced dollars shown`.
+The final stderr line always gives the day basis,
 `worthit days: local days (day_provider)` for total/tool without `--model`, or
 `worthit days: UTC days (day_model)` for `--by model` **or any `--model` filter**,
 including `--by total` and `--by tool`. The note is printed in terminals and pipes;

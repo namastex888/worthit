@@ -101,7 +101,7 @@ export const blocks = {
     for (const p of ps.filter(p => p.has_unpriced)) l.push(m(p.plan + ' · ' + floorLabel(p)));
     l.push(...machineNotes(D).flatMap(t => wrap(t, 50).map((line, i) => (i ? '  ' : fg(C.gold, '! ')) + m(line))));
     while (l.length < (ps.length ? 7 : 9)) l.push('');
-    if (ps.length) l.push(d('measured  meter + every machine on the account'), d('floor     use elsewhere not counted: value ≥ shown'));
+    if (ps.length) l.push(d('measured  meter + every machine on the account'), d('at least  gaps in machine, source or price coverage'));
     return box('WHICH PLAN GAVE MORE', l, 56, C.ink, '$ per full weekly limit');
   },
 
@@ -109,9 +109,13 @@ export const blocks = {
     if (!D.plans.length) return [];
     const k = D.plans.length, wd = Math.floor((W - (k - 1)) / k), n = wd - 4;
     return row(D.plans.map((p, i) => { const a = p.meter_from ?? 0, b = p.meter_to ?? 100, pre = Math.round(a / 100 * n), mid = Math.round((b - a) / 100 * n);
-      return { title: p.plan, color: p.color, right: p.proof, w: i === k - 1 ? W - (wd + 1) * (k - 1) : wd, lines: [
+      const width = i === k - 1 ? W - (wd + 1) * (k - 1) : wd;
+      const label = p.proof === 'floor' ? floorLabel(p) : p.proof;
+      const [shortLabel, detail] = label.split(' · ');
+      const fits = len(p.plan) + len(label) + 8 <= width;
+      return { title: p.plan, color: p.color, right: fits ? label : shortLabel, w: width, lines: [
         fg(C.track, '█'.repeat(pre)) + bar(1, 1, mid, dark(p.color), p.color) + fg(C.track, '█'.repeat(Math.max(0, n - pre - mid))),
-        m(p.meter), ...(p.has_unpriced ? [m(floorLabel(p))] : []), d('tokens ') + m(p.tokens), d('priced ') + w(usd(p.priced_usd)), d('scaled ') + m('÷ ' + p.fraction_of_week + ' weekly limits'),
+        m(p.meter), ...(!fits && detail ? wrap(detail, width - 4).map(m) : []), d('tokens ') + m(p.tokens), d('priced ') + w(usd(p.priced_usd)), d('scaled ') + m('÷ ' + p.fraction_of_week + ' weekly limits'),
         d('     = ') + bold(fg(p.color, usd(p.usd_per_full_week))) + d(' per week'), d('price  ') + m('÷ $' + p.plan_usd_per_week + ' plan') + d(' = ') + bold(w(p.times_plan_price + '×')),
         ...(D.plans.some(q => q.usd_per_full_week_all_machines) ? [p.usd_per_full_week_all_machines ? d('up to  ') + m(usd(p.usd_per_full_week_all_machines)) + d(' with unmetered') : '', p.usd_per_full_week_all_machines ? d('        machines (+' + usd(p.other_machines_usd) + ')') : ''] : [])] }; }));
   },
@@ -229,7 +233,7 @@ export const blocks = {
     const cr = Math.max(1, Math.min(4, Math.floor((wr - 4 - 7 - 5) / n))), right = [dates(cr, 7)];
     for (const [label, s, color] of [['open', X.open, C.pink], ['closed', X.closed, C.cl]]) { const [t, b] = bars(s.share_pct, 100, color, cr, 0); if (t) right.push('', ' '.repeat(7) + t); right.push(pad(fg(color, label), 7) + b + bold(w(lpad(Math.round(s.share_pct[n - 1]) + '%', 5)))); }
     const colW = 9, rowOf = (label, f) => d(pad(label, 13)) + lpad(f(X.open), colW) + lpad(f(X.closed), colW);
-    right.push('', pad('', 13) + lpad(fg(C.pink, 'open'), colW) + lpad(fg(C.cl, 'closed'), colW), rowOf('vs last week', s => chg(s)), rowOf('output', s => m(fmtTok(s.output_tokens))), rowOf('API value', s => m(usd(s.api_usd))),
+    right.push('', pad('', 13) + lpad(fg(C.pink, 'open'), colW) + lpad(fg(C.cl, 'closed'), colW), rowOf('vs last week', s => chg(s)), rowOf('output', s => m(fmtTok(s.output_tokens))), rowOf('API value', s => m(s.usd_per_m_output == null ? '·' : usd(s.api_usd))),
       rowOf('$ per M out', s => m(s.usd_per_m_output == null ? '·' : '$' + (s.usd_per_m_output >= 100 ? Math.round(s.usd_per_m_output) : s.usd_per_m_output))), '', d('open = open-weight models'), d('(DeepSeek, GLM, Kimi, Qwen…)'));
     return row([{ title: 'MODEL MIX', color: C.pink, right: 'most used first', w: wl, lines: left }, { title: 'OPEN vs CLOSED', color: C.pink, right: 'model weights', w: wr, lines: right }]);
   },

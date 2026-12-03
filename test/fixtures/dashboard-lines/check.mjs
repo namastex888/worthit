@@ -60,7 +60,7 @@ function check(name, columns, retained, { tty = false, pipeColumns = 80 } = {}) 
   });
   if (retained) verify('retained lower-bound reason and legend', () => {
     assert.ok(output.includes('box-z: kept 1 older day'), 'machine reason vanished');
-    assert.ok(output.includes('floor') && output.includes('value ≥ shown'), 'proof legend vanished');
+    assert.ok(output.includes('at least') && output.includes('gaps in machine, source or price coverage'), 'proof legend vanished');
   });
 }
 try {
