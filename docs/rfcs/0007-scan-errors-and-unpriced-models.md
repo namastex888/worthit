@@ -232,13 +232,13 @@ Add this line to the AI report and custom share prompts:
 
 ## Questions (owner answers recorded)
 
-The owner's `yes` accepted every recommended answer below. The RFC is Accepted; none of its deliveries has shipped.
+The owner accepted all 4 recommended answers below. The RFC is Accepted; none of its deliveries has shipped.
 
 1. How should we price an unlisted model? Leave its usage out of dollars and keep the token counts.
    **Answer: Exclude unpriced usage from dollars and keep the tokens.**
 2. Where should we record missing prices? Keep the allowance readings and daily totals, and mark which ones have missing prices. Once the store is upgraded, older builds stop saving daily totals and allowance readings, and stop showing monthly history and model mix, until they are updated. The next newer run fills in days still in its scan window. Missed allowance readings are lost. The regular report skips weekly changes for the first seven days after upgrading. The first `weekly` also skips comparisons, and past months show blank weekly limits.
    **Answer: Keep and flag allowance readings and daily totals in place (Option A).**
 3. Which plans should a bad read affect? Lower only the plans that depend on that source, and lower all when the scope is unknown.
-   **Answer: Lower dependent plans, or all plans when scope is unknown.**
+   **Answer: Lower only dependent plans, or all plans when scope is unknown.**
 4. When is a missing table or database lock a scan error? Allow known optional absences and report required tables or reads that are still blocked.
    **Answer: Allow known optional absences and report missing required tables or reads still blocked.**
