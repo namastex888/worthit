@@ -29,8 +29,9 @@ if (command === 'usagemeter') {
     if (mode === 'gh-auth-error') fail();
   } else if (args[0] === 'api' && args.includes('search/issues')) {
     if (!args.some(x => /^q=is:pr is:merged author:(coder-a|coder-b|@me) merged:/.test(x))) unexpected();
-    if (mode === 'gh-account' && args.some(x => x.includes('author:coder-b '))) {
-      console.error('gh: API rate limit exceeded for coder-b (HTTP 403)');
+    if (['gh-account', 'gh-secondary-limit'].includes(mode) && args.some(x => x.includes('author:coder-b '))) {
+      console.error(mode === 'gh-secondary-limit' ? 'gh: You have exceeded a secondary rate limit (HTTP 403)'
+        : 'gh: API rate limit exceeded for coder-b (HTTP 403)');
       fail();
     }
     if (env.FIXTURE_DELIVERY && args.some(x => x.includes('author:coder-a '))) {
@@ -76,6 +77,10 @@ if (command === 'usagemeter') {
   }
   if (args[0] !== 'api' || !args[1].startsWith('/repos/issues/search?type=pulls&state=closed&created=true&since=')) unexpected();
   if (mode === 'tea') fail();
+  if (mode === 'tea-http-401' || mode === 'tea-http-429') {
+    console.log(JSON.stringify({ message: `HTTP/1.1 ${mode.slice(-3)} (private fixture diagnostic)` }));
+    process.exit(0);
+  }
   if (mode === 'tea-partial') {
     if (args[1].endsWith('page=2')) { console.error('fixture forge: dial tcp: i/o timeout'); fail(); }
     console.log(JSON.stringify(Array(50).fill({}))); process.exit(0);

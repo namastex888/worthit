@@ -275,8 +275,8 @@ const runOut = (cmd, args, ms) => new Promise(resolve => {
 });
 function readFailure({ stderr, timedOut, error }) {
   if (timedOut || error?.code === 'ETIMEDOUT' || /\b(?:timed out|i\/o timeout|context deadline exceeded)\b/i.test(stderr)) return 'timeout';
-  if (/\b(?:HTTP(?: status)?[ :]+429|too many requests|rate limit (?:exceeded|reached))\b/i.test(stderr)) return 'rate_limited';
-  if (/\b(?:HTTP(?: status)?[ :]+401|401 unauthorized|bad credentials|invalid token|failed to log in)\b/i.test(stderr)) return 'auth';
+  if (/\b(?:HTTP(?:\/\d+(?:\.\d+)?| status)?[ :]+429|too many requests|secondary rate limit|rate limit (?:exceeded|reached))\b/i.test(stderr)) return 'rate_limited';
+  if (/\b(?:HTTP(?:\/\d+(?:\.\d+)?| status)?[ :]+401|401 unauthorized|bad credentials|invalid token|failed to log in)\b/i.test(stderr)) return 'auth';
   if (/\bonly the first 1000 search results are available\b/i.test(stderr)) return 'page_limit';
   return 'read_failed';
 }
@@ -292,7 +292,7 @@ export async function git(cfg, on) {
   const answers = [], answer = (source, metrics, reason = null) => {
     answers.push({ source, answered: reason === null, metrics, ...(reason ? { reason } : {}) });
     audit('note', `git source ${source}: ${reason ? 'FAILED' : 'answered'} (${metrics.join(', ')})${reason ? ' ' + reason : ''}`);
-    if (reason) console.error(`worthit: git source did not answer (${reason})`);
+    if (reason) console.error(`${process.stderr.isTTY ? '\r\x1b[K' : ''}worthit: git source did not answer (${reason})`);
   };
   let meterFailure = savedOnlyLocal ? 'withheld' : 'read_failed', storeFailure = meterFailure, logFailure = null;
   let recentNoCheckout = false;
@@ -423,7 +423,14 @@ export async function git(cfg, on) {
   const forge = async (name, cli, id, argsFor, pick, pageSize) => { const source = cli === 'tea' ? 'tea' : id.replace(/^gitlab:/, 'glab:'); on({ pct: .9, detail: `${name} · your merged pull requests (${cli})` });
     const last = mv('forge_fetched_ms:' + id), from = new Date(last ? Math.max(histFrom, last - DAY) : histFrom).toISOString(), t0 = Date.now(), rows = [];
     for (let page = 1; page <= 60; page++) { const args = argsFor(page, from); audit('net', `${cli} ${args.join(' ')}`); const o = await runOut(cli, args, 30000); let list = null; try { list = JSON.parse(o.out); } catch { /* not JSON */ }
-      if (o.code !== 0 || !Array.isArray(list)) { audit('note', `${name}: no usable answer from logged-in ${cli}: using the pull requests already stored`); keep(rows); answer(source, ['prs'], o.code !== 0 ? readFailure(o) : 'read_failed'); return; }
+      if (o.code !== 0 || !Array.isArray(list)) {
+        audit('note', `${name}: no usable answer from logged-in ${cli}: using the pull requests already stored`);
+        keep(rows);
+        // Some CLIs return an HTTP error object on stdout with a successful exit.
+        const reason = o.code !== 0 ? readFailure(o) : readFailure({ stderr: typeof list?.message === 'string' ? list.message : '' });
+        answer(source, ['prs'], reason);
+        return;
+      }
       for (const x of list) { let r = null; try { r = pick(x); } catch { /* odd row */ } if (r && r[1] >= histFrom) rows.push(r); }
       if (list.length < pageSize) { keep(rows); sv('forge_fetched_ms:' + id, t0); answer(source, ['prs']); return; } }
     keep(rows); answer(source, ['prs'], 'page_limit'); };

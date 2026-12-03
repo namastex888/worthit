@@ -71,6 +71,7 @@ const coverage = (data, prs, commits, failed, name) => {
   const audit = fs.readFileSync(env.FIXTURE_AUDIT, 'utf8');
   for (const source of failed) assert.ok(audit.includes(`git source ${source}: FAILED`), `audit names ${source}`);
 };
+const sourceWarnings = () => stderr.split('\n').filter(line => line.startsWith('worthit: git source '));
 try {
   fs.mkdirSync(env.METER_STATE_DIR, { recursive: true }); fs.mkdirSync(repo);
   const meter = new DatabaseSync(meterFile);
@@ -104,6 +105,27 @@ try {
   // Same store, same source rows: answering again replaces even the saved day with no new rows.
   const good = collect('good'); check('good', good);
   assert.deepEqual(good.git.coverage.sources, expected.get('all_sources'));
+  assert.deepEqual(sourceWarnings(), [], 'all sources answered');
+  for (const [mode, baseline, reason] of [
+    ['tea-http-401', 'tea', 'auth'],
+    ['tea-http-429', 'tea', 'rate_limited'],
+    ['gh-secondary-limit', 'gh-account', 'rate_limited'],
+  ]) {
+    seed(); const data = collect(mode); check(baseline, data);
+    assert.deepEqual(data.git.coverage.sources.filter(x => !x.answered).map(x => x.reason), [reason], mode);
+    assert.deepEqual(sourceWarnings(), [`worthit: git source did not answer (${reason})`], mode);
+    assert.doesNotMatch(stderr + JSON.stringify(data) + fs.readFileSync(env.FIXTURE_AUDIT, 'utf8'),
+      /private fixture diagnostic|exceeded a secondary rate limit/, mode);
+  }
+  // With stderr on a terminal, a warning must clear any unfinished progress line.
+  seed(); fs.writeFileSync(env.FIXTURE_MODE, 'gh-account');
+  const tty = spawnSync(isolated.python, ['-I', path.join(folder, '../dashboard-lines/capture-pty.py'), '120',
+    path.join(tmp, 'tty-status.json'), process.execPath, path.join(root, 'bin/worthit.mjs'),
+    '--json', '--no-files', '--hosts', 'none', '--git', 'yes', '--ai', 'no'],
+  { cwd: tmp, env: { ...env, TERM: 'xterm-256color' }, encoding: 'utf8', timeout: 30000, maxBuffer: 16 << 20 });
+  assert.equal(tty.status, 0, tty.stderr || tty.error);
+  assert.match(tty.stdout, /\r\x1b\[Kscanning /);
+  assert.match(tty.stdout, /\r\x1b\[Kworthit: git source did not answer \(rate_limited\)\r?\n/);
   for (const mode of ['meter-status', 'meter-budget', 'glab-host', 'gh-account', 'tea', 'gh-discovery', 'glab-discovery', 'tea-discovery', 'gh-malformed', 'glab-malformed', 'tea-malformed', 'gh-auth-error', 'glab-auth-error', 'git-log', 'tea-partial', 'logged-out', 'glab-self-hosted', 'glab-no-instances', 'gh-legacy']) {
     seed(); const traceStart = trace().length, data = collect(mode); check(mode, data);
     if (mode === 'logged-out') {
@@ -122,11 +144,10 @@ try {
     if (mode === 'gh-legacy') assert.deepEqual(data.git.coverage.sources, expected.get('legacy_sources'));
     if (mode === 'glab-no-instances') assert.ok(fs.readFileSync(env.FIXTURE_AUDIT, 'utf8').includes('glab has no authenticated instance: skipped as a source'), `${mode}: real Fang frame is skipped`);
     if (mode === 'glab-host') assert.equal(data.git.coverage.sources.find(x => x.source === 'glab:forge-a.test').answered, true);
-    const reason = { 'glab-auth-error': 'auth', 'glab-host': 'read_failed', 'tea-partial': 'timeout' }[mode];
+    const reason = { 'glab-auth-error': 'auth', 'glab-host': 'read_failed', 'meter-budget': 'read_failed', 'tea-partial': 'timeout' }[mode];
     if (reason) {
       assert.deepEqual(data.git.coverage.sources.filter(x => !x.answered).map(x => x.reason), [reason]);
-      assert.deepEqual(stderr.split('\n').filter(line => line.startsWith('worthit: git source ')),
-        [`worthit: git source did not answer (${reason})`]);
+      assert.deepEqual(sourceWarnings(), [`worthit: git source did not answer (${reason})`]);
     }
   }
   // Issue #54: supported host keys count literal MRs; glab's rejected port keys stay floors (#91).
@@ -214,8 +235,7 @@ try {
       assert.deepEqual(sources.find(x => x.source === 'gh:coder-b'),
         { source: 'gh:coder-b', answered: false, metrics: ['prs'], reason: 'rate_limited' });
       assert.deepEqual(sources.find(x => x.source === 'gh:coder-a'), { source: 'gh:coder-a', answered: true, metrics: ['prs'] });
-      assert.deepEqual(stderr.split('\n').filter(line => line.startsWith('worthit: git source ')),
-        ['worthit: git source did not answer (rate_limited)']);
+      assert.deepEqual(sourceWarnings(), ['worthit: git source did not answer (rate_limited)']);
       assert.doesNotMatch(stderr, /coder-b|example\/delivery/);
       assert.equal(data.git.sources.github, 18, 'the answering account still supplies recent and prior PRs');
       assert.equal(data.projects.coverage.machines, true);
