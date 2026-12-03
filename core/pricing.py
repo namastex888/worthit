@@ -44,13 +44,15 @@ def price(b, PR, unpriced=None):
             if not t:
                 return missing(m)
         else:
-            t = PR['google'].get(m)
+            # Effort-suffixed ids (gemini-4-neon-high) take the base model's price unless listed themselves.
+            t = PR['google'].get(m) or PR['google'].get(GOOGLE_EFFORT.sub('', m))
             if not t: return missing(m)
         return (b.get('input_uncached', 0) * t['in'] + b.get('cache_read', 0) * t['cache_read'] + b.get('output', 0) * t['out']) / 1e6
     return 0.0
+GOOGLE_EFFORT = re.compile(r'-(?:minimal|low|medium|high|xhigh)$')
 def agy_model(m):
     m = (m or '').strip()
-    for k in ('Carbon', 'Argon', 'Hydrogen'):
+    for k in ('Carbon', 'Argon', 'Hydrogen', 'Neon'):
         if 'Gemini 4 ' + k in m: return 'gemini-4-' + k.lower()     # settings label fallback for the 1% of steps without a record
     return 'gemini-3.8-flash' if 'Flash' in m else m
 
