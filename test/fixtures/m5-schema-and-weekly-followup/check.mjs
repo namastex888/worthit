@@ -53,6 +53,9 @@ const skill = fs.readFileSync(path.join(root, 'skills/worthit/SKILL.md'), 'utf8'
 const modelMixFloor = 'When `usd_per_m_output` is null and `output_tokens` is positive, `api_usd` covers priced usage only: say at least.';
 assert.ok(SCHEMA['pricing.coverage'].fields['model_mix.series[], model_mix.open, model_mix.closed'].includes(modelMixFloor));
 assert.ok(skill.split('\n').find(line => line.startsWith('| `model_mix` |')).includes(modelMixFloor));
+const toolsFloor = 'Say at least for `tools[].usd` when `unpriced_output_tokens` is positive or the matching plan has `has_unpriced: true` (match by key, using `google` for `antigravity`). The plan flag covers its allowance observation. If the run lists unpriced models and input-only usage cannot be ruled out for this tool, also say at least.';
+assert.ok(SCHEMA['pricing.coverage'].fields['tools[].unpriced_output_tokens'].includes(toolsFloor));
+assert.ok(skill.split('\n').find(line => line.startsWith('| `tools[].unpriced_output_tokens` |')).includes(toolsFloor));
 assert.match(skill, /months\[\]\.has_unpriced/);
 assert.match(skill, /unpriced_model/);
 assert.match(skill, /unpriced_output_tokens/);
