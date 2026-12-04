@@ -509,11 +509,14 @@ export async function git(cfg, on) {
   // GitLab numbers merge requests !N; the usagemeter store keeps a bare number, read above as repo#N (#176).
   // Only that meter row is rekeyed, and only on GitLab evidence for its own repository: a forge !N row for the same
   // full path, or glab logged in to its literal host when no other forge claims that host. Forge rows keep their keys.
+  // The host inference needs a qualified key, host/namespace/project: a legacy hostless owner/repo#N names an owner,
+  // not a host, and keeps #N for the pull-request join below.
   const repoOf = k => k.replace(/[#!]\d+$/, ''), hostOf = k => k.split('/')[0];
+  const qualified = repo => { const parts = repo.split('/'); return parts.length >= 3 && parts.every(Boolean); };
   const mrRepos = new Set(rows.filter(([k]) => /!\d+$/.test(k)).map(([k]) => repoOf(k)));
   const prRepos = new Set(rows.filter(([k]) => /#\d+$/.test(k)).map(([k]) => repoOf(k)));
   const otherHosts = new Set(['github.com', ...teaHosts, ...[...prRepos].map(hostOf)]), glabHosts = new Set(glHosts.map(h => h.toLowerCase()));
-  const isMergeRequest = repo => !prRepos.has(repo) && (mrRepos.has(repo) || glabHosts.has(hostOf(repo)) && !otherHosts.has(hostOf(repo)));
+  const isMergeRequest = repo => !prRepos.has(repo) && (mrRepos.has(repo) || qualified(repo) && glabHosts.has(hostOf(repo)) && !otherHosts.has(hostOf(repo)));
   const forgeKeys = new Set(rows.filter(([, t]) => t >= since).map(([k]) => k));
   for (const [k, t] of [...prs]) { if (!/#\d+$/.test(k) || !isMergeRequest(repoOf(k))) continue;
     const key = k.replace(/#(\d+)$/, '!$1'); prs.delete(k);
