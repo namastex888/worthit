@@ -504,7 +504,18 @@ export async function git(cfg, on) {
     rows = rows.filter(([k]) => !legacyOverlap.has(k));
     for (const k of legacyOverlap) if (prs.delete(k)) src.meter--;
   }
-  const tail = k => k.slice(k.lastIndexOf('/')), fromMeter = new Map(), kinds = new Map(); for (const [k, t] of prs) fromMeter.set(tail(k), [k, t]);
+  // GitLab numbers merge requests as !N; #N there is an issue. The usagemeter store keeps a bare number, read above as #N.
+  // On a host known to be GitLab (glab is logged in to it, or it already has a !N row) the merge request has one key: !N.
+  const hostOf = k => projectFromKey(k) ? k.slice(0, k.indexOf('/')) : null;
+  const gitlabHosts = new Set([...glHosts.map(h => h.toLowerCase()), ...[...rows.map(r => r[0]), ...prs.keys()].filter(k => /!\d+$/.test(k)).map(hostOf).filter(Boolean)]);
+  const asMergeRequest = k => /#\d+$/.test(k) && gitlabHosts.has(hostOf(k)) ? k.replace(/#(\d+)$/, '!$1') : k;
+  rows = rows.map(([k, t, kind]) => [asMergeRequest(k), t, kind]);
+  const forgeKeys = new Set(rows.filter(([, t]) => t >= since).map(([k]) => k));
+  for (const [k, t] of [...prs]) { const mr = asMergeRequest(k); if (mr === k) continue;
+    prs.delete(k);
+    if (forgeKeys.has(mr) || prs.has(mr)) src.meter--;      // glab answers for this merge request: its row is the one counted
+    else prs.set(mr, t); }
+  const tail =k => k.slice(k.lastIndexOf('/')), fromMeter = new Map(), kinds = new Map(); for (const [k, t] of prs) fromMeter.set(tail(k), [k, t]);
   for (const [k, t, kind] of rows) { kinds.set(k, [t, kind]); if (t < since) continue;
     const m = fromMeter.get(tail(k));      // same repo name, same number, merged within the hour: one pull request the usagemeter store holds under an older owner name
     if (m && m[0] !== k && prs.has(m[0]) && Math.abs(m[1] - t) < 3600e3) { prs.delete(m[0]); src.meter--; }
