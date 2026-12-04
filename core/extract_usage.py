@@ -725,6 +725,45 @@ def agy_gen_rows(dbp):
         out.append((lsi, e.group().decode() if e else None, [n.decode() for n in AGY_NAME.findall(d)]))
     return out
 
+def agy_folder(uris):
+    """workspace_uris (a JSON list of URIs) -> the first local file:// folder, else None."""
+    from urllib.parse import unquote
+    try: uris = json.loads(uris) if isinstance(uris, str) else None
+    except ValueError: return None
+    for u in uris if isinstance(uris, list) else []:
+        if not isinstance(u, str): continue
+        try: p = urlsplit(u)
+        except ValueError: continue
+        if p.scheme != 'file' or p.netloc not in ('', 'localhost') or not p.path: continue
+        path = unquote(p.path)
+        if re.match(r'/[A-Za-z]:[/\\]', path): path = path[1:]            # file:///C:/... on Windows
+        return path
+    return None
+
+def agy_folders(base):
+    """conversation id -> workspace folder, from conversation_summaries.db. Reads only the id and the folder."""
+    import contextlib, sqlite3
+    dbp = os.path.join(base, 'conversation_summaries.db')
+    try:
+        os.stat(dbp)
+    except OSError as e:
+        if not _is_absent(e): failed(e)
+        return {}
+    prog('antigravity', 0, 0, dbp)
+    try:
+        with contextlib.closing(sqlite3.connect('file:%s?mode=ro' % dbp, uri=True, timeout=10)) as c:
+            rows = c.execute('select conversation_id, workspace_uris from conversation_summaries').fetchall()
+    except Exception as e:
+        # An older or newer layout without the table or the column has no folder to give.
+        if error_class(e) == 'missing_table' or 'no such column' in str(e).lower(): return {}
+        failed(e)
+        return {}
+    out = {}
+    for cid, uris in rows:
+        folder = agy_folder(uris)
+        if isinstance(cid, str) and folder: out[cid] = folder
+    return out
+
 def antigravity():
     import bisect
     model = ''
@@ -780,6 +819,7 @@ def antigravity():
                     for n in set(names): co[en][n] += 1
         enum_name = {en: c.most_common(1)[0][0] for en, c in co.items() if c}
         enum_names.update(enum_name)
+        folders = None                            # read on the first conversation with a transcript
         for conv in dir_entries(os.path.join(base, 'brain')):
             if not is_dir_checked(conv, 'agy brain'): continue
             lg = os.path.join(conv, '.system_generated', 'logs')
@@ -798,6 +838,8 @@ def antigravity():
                 step_model_of[lsi + 1] = enum_name.get(en) or (names[0] if names else '')
             tl_conv = conv_models[os.path.basename(conv)]
             sid = os.path.basename(conv)
+            if folders is None: folders = agy_folders(base)
+            project = None
             try:
                 with open(f, errors='replace') as fh:
                     lines = fh.readlines()
@@ -837,7 +879,8 @@ def antigravity():
                     complete_models &= bool(step_model)
                     if step_model and (not tl_conv or tl_conv[-1][1] != step_model): tl_conv.append([ts[:19], step_model])
                     stats['agy_steps_with_model' if step_model else 'agy_steps_without_model'] += 1
-                    b = buckets[('antigravity', root, step_model or model, '' if step_model else 'settings_label', ts[:13], sid, login_at(ts), None, 'no_folder_read', '')]
+                    if project is None: project = resolve_project(folders.get(sid))
+                    b = buckets[('antigravity', root, step_model or model, '' if step_model else 'settings_label', ts[:13], sid, login_at(ts), *project, '')]
                     b['input_uncached'] += i; b['cache_read'] += cr; b['output'] += out
                     b['reasoning'] += o.get('thinking_tokens') or 0
                     b['requests'] += 1

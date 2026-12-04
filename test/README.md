@@ -27,6 +27,12 @@ including a zero cost and floor plan proof. The case pins the existing JSON shap
 and PR #77's partial-count wording and comparison guard. The allowance card spec
 is unchanged; this case does not launch Chrome or call a model or network service.
 
+`antigravity-project-folder` writes two synthetic Antigravity conversations and a
+`conversation_summaries.db` whose `workspace_uris` gives one of them a percent-encoded
+`file://` folder inside a synthetic checkout. That conversation's usage must resolve to the
+checkout's origin, branchless; the one with `[]` stays `no_folder_read`. The scan output must
+not carry the folder path, title or preview, and the audit log must name the database read.
+
 `log-evidence` uses real synthetic Claude/Codex files with controlled actual mtimes.
 A 90-day scan seeds 35 stored days, a 21-day scan clears the older run-keep units,
 and actual file removal leaves 30 recent daily logs plus surviving mixed-provider

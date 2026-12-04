@@ -493,7 +493,9 @@ File reads only, no git process, include or insteadOf. Canonical lowercase host[
 supports http/https/ssh/git and user@host:path, strips scheme/user/credentials/trailing .git/slash,
 and drops default ports. No-dot alias hosts, local paths, multiple origin URLs, remotes without
 origin and unreadable configs are origin_not_supported. No remotes is no_origin; existing
-folder outside git is outside_a_repository. Missing cwd/Antigravity/omp/dsh is no_folder_read.
+folder outside git is outside_a_repository. Antigravity resolves per conversation from the first
+local file:// folder in conversation_summaries.db workspace_uris, branchless. Missing cwd, omp/dsh
+and an Antigravity conversation without a folder are no_folder_read.
 Absent project key on an older saved bucket means saved_before_projects.
 
 Deleted folder: sanitized Codex URL first, then versioned remembered live resolution, else

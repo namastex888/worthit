@@ -304,8 +304,8 @@ configs stay unresolved. Default ports disappear; nondefault ports remain distin
 PR keys. Fork usage and upstream PRs remain distinct too.
 
 `no_repository.why_usd` names `outside_a_repository` and `no_origin` (no remotes), plus the
-unresolved `origin_not_supported`, `folder_gone`, `no_folder_read` (including Antigravity,
-omp, dsh and missing cwd) and `saved_before_projects` (older retained scan buckets).
+unresolved `origin_not_supported`, `folder_gone`, `no_folder_read` (omp, dsh, missing cwd and
+Antigravity conversations without a workspace folder) and `saved_before_projects` (older retained scan buckets).
 For a deleted folder, sanitized Codex URL wins, then the machine's versioned remembered map,
 else `folder_gone`. Only live resolution updates `folder_project (path TEXT PRIMARY KEY,
 project TEXT, resolved_at TEXT, ver INTEGER)` in that machine's `scan-cache.db`; it never
@@ -360,7 +360,7 @@ Flags for a scan (`worthit` or `worthit --json`):
 
 What leaves your machine:
 
-Delivery 1 project statistics add no network request. Every machine also reads the session folders’ `.git` file, `commondir` and shared `config`; each read appears in the audit log. Remote URL credentials are removed on that machine before caching or returning IDs through the existing SSH scan.
+Delivery 1 project statistics add no network request. Every machine also reads the session folders’ `.git` file, `commondir` and shared `config`, and for Antigravity the `conversation_id` and `workspace_uris` columns of `conversation_summaries.db` in `.gemini/antigravity-cli/` and `.gemini/antigravity/` (a conversation's first local `file://` folder; titles and previews in that file are not read); each read appears in the audit log. Remote URL credentials are removed on that machine before caching or returning IDs through the existing SSH scan.
 
 - RFC 0004 delivery 2 adds read-only requests to GitHub via `gh`: pull metadata and paginated
   `/repos/:owner/:repo/pulls/:number/commits`, `/repos/:owner/:repo/commits/:sha` (parents,
