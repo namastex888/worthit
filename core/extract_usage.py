@@ -559,7 +559,7 @@ def claude():
                                    'api_error': o.get('apiError'), 'cwd': o.get('cwd'), 'account': acct})
                     continue
                 u = m.get('usage')
-                if not isinstance(u, dict) or m.get('model') in (None, '<synthetic>'):
+                if not isinstance(u, dict) or m.get('model') == '<synthetic>':
                     continue
                 k = h64((m.get('id') or '') + '|' + (o.get('requestId') or o.get('uuid') or ''))
                 if k in seen:

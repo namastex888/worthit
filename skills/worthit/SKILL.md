@@ -172,7 +172,7 @@ worthit days --group day --tool codex --since 2026-11-05
 - `--group day|week|month` (default day; week is ISO, `2026-W45`)
 - `--by total|tool|model` (default total; `total` also returns `merged_prs` and `commits` when neither `--tool` nor `--model` is set)
 - `--tool claude|codex|google|omp|dsh`, `--model <part of the id>` (`google` covers Antigravity in both `day_provider` and `day_model`)
-- Each row has `api_usd`, `output_tokens`, `has_unpriced` (the maximum pricing flag, null when all are unknown), `days` (days with data in the period), and `requests` only when reading `day_provider`.
+- Each row has `api_usd`, `output_tokens`, `has_unpriced` (the maximum pricing flag, null when all are unknown), `days` (days with data in the period), and `day_basis` (`local` or `utc`). Rows from `day_provider` also have `requests`. Usage without a model appears as `unknown`.
 
 Stdout contains the bare JSON row array. If any row has `has_unpriced: 1`, its
 `api_usd` is a lower bound. In that case stderr first prints

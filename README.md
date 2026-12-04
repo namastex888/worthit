@@ -128,13 +128,13 @@ values still increase them. Git PR and commit counts keep their independent
 stay left out after their SSH alias is removed, until retired or covered by a fresh
 answer from the same machine.
 
-`worthit days` keeps its bare JSON row array on stdout and prints the day basis
-on stderr, in terminals and pipes. Total/tool views use **local days** from
+`worthit days` prints a JSON array with `day_basis` (`local` or `utc`) in each
+row. It also prints the basis on stderr, in terminals and pipes. Total/tool views use **local days** from
 `day_provider`, except that **any `--model` filter uses UTC days** from `day_model`,
 even with `--by total` or `--by tool`. `--by model` always uses UTC days.
 Never compare these UTC and local views per day. Date filters and week/month
 groups use the selected stored basis too, so their boundaries can differ.
-This label does not convert stored dates or values.
+Usage without a model appears as `unknown`.
 
 
 ### Extra roots: registration only (RFC 0006 delivery 1a part B)

@@ -34,7 +34,8 @@ try {
         let row = rows.find(r => r.period === periods[i]);
         if (!row) {
           row = { period: periods[i], ...(by === 'model' ? { model: 'fixture-model' } : by === 'tool' ? { tool: 'codex' } : {}),
-            api_usd: 0, output_tokens: 0, ...(!utc ? { requests: 0 } : {}), days: 0, has_unpriced: null };
+            api_usd: 0, output_tokens: 0, ...(!utc ? { requests: 0 } : {}), days: 0, has_unpriced: null,
+            day_basis: utc ? 'utc' : 'local' };
           rows.push(row);
         }
         row.api_usd += [7, 5][i]; row.output_tokens += [700, 500][i]; row.days++;
@@ -56,7 +57,7 @@ try {
   const empty = spawnSync(process.execPath, [cli, 'days', '--by', 'model', '--since', '2099-01-01'], { cwd: tmp, env, encoding: 'utf8', timeout: 30000 });
   assert.equal(empty.status, 0); assert.equal(empty.stdout, '[]\n');
   observations.push({ result: empty, utc: true });
-  console.log('day-basis-label: 31 unchanged stdout snapshots (day/week/month, model filters, terminal/piped, empty)');
+  console.log('day-basis-label: 31 stdout snapshots (day/week/month, model filters, terminal/piped, empty)');
   for (const { result, utc, ...context } of observations) {
     assert.equal(result.stderr, `worthit days: ${utc ? 'UTC days (day_model)' : 'local days (day_provider)'}\n`, `visible basis: ${JSON.stringify(context)}`);
   }
