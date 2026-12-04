@@ -97,7 +97,8 @@ sourceCase(folder, ({ expected, tmp, home, bin, env, root, trace }) => {
   assert.deepEqual(query(['get', 'totals']), { generated_at: saved.generated_at, totals: complete.data.totals });
   assert.ok(!Object.hasOwn(saved, 'audit_log'), 'scan output metadata does not change the saved data contract');
   const days = query(['days']); assert.ok(Array.isArray(days) && days.length);
-  assert.deepEqual(Object.keys(days[0]), ['period', 'api_usd', 'output_tokens', 'requests', 'days', 'has_unpriced', 'merged_prs', 'commits']);
+  assert.deepEqual(Object.keys(days[0]), ['period', 'api_usd', 'output_tokens', 'requests', 'days', 'has_unpriced', 'day_basis', 'merged_prs', 'commits']);
+  assert.equal(days[0].day_basis, 'local');
   assert.deepEqual(query(['sql', 'SELECT 1 AS n']), [{ n: 1 }]);
   assert.ok(query(['schema'])['scan.result'].fields.audit_log, 'schema documents the public scan root field');
   assert.deepEqual(fs.readdirSync(output), [], 'queries create no audit or presentation files');

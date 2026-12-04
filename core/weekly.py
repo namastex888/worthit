@@ -11,7 +11,7 @@ Claude : no log names the account a request used, and switches swap accounts und
          one stretch). Tokens follow the session's readings. Machines without the meter log are
          joined to a stint only when they hit the cap at the same moment with the same reset.
 """
-import sys, os, json, glob, time, calendar, statistics
+import sys, os, json, glob, time, calendar, statistics, math
 from collections import defaultdict, Counter
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from scan_result import read_scan, diagnostics
@@ -375,7 +375,6 @@ if _acc:
 fitted = fit_meter_prices(MU.values())
 other = defaultdict(lambda: {'rows': 0, 'usd_reported': 0.0, 'usd_fitted': 0.0, 'unpriced_output_tokens': 0, 'models': Counter()})
 _OT = {'omp': 'omp', 'dsh-tui': 'dsh'}
-_mm = []
 # hourly activity per tool (priced), and session counts: what the dashboard's totals, sparklines and heatmap are drawn from
 _act = defaultdict(lambda: defaultdict(float))
 _project_act = defaultdict(lambda: defaultdict(float))
@@ -397,18 +396,9 @@ for r in MU.values():
         unpriced_by_provider[p_] += r[7]
     pa_ = _project_act[(time.strftime('%Y-%m-%dT%H', time.gmtime(r[1] / 1000.0)), p_, r[3] or '?', '', 'no_folder_read', '', bool(r[10] is not None or r[3] in fitted))]
     pa_['output'] += r[7]; pa_['requests'] += r[9]; pa_['usd'] += usd_
-    _mm.append((time.strftime('%Y-%m-%d', time.gmtime(r[1] / 1000.0)), p_, r[3] or '?', r[7], usd_, missing))
 report['unpriced_models_output_tokens'] = dict(unpriced)
 report['unpriced_by_provider'] = dict(unpriced_by_provider)
 report['other_tools'] = {k_: dict(v_, usd_reported=round(v_['usd_reported'], 2), usd_fitted=round(v_['usd_fitted'], 2), models=dict(v_['models'].most_common(6))) for k_, v_ in other.items()}
-# per day and model (UTC day): what the model-mix chart and its week-by-week history are built from
-_md = defaultdict(lambda: [0, 0.0, False])
-for b in B:
-    prov = 'google' if b['provider'] == 'antigravity' else b['provider']
-    x_ = _md[(b['hour'][:10], prov, b['model'] or '?')]; x_[0] += b.get('output', 0) + b.get('lc_output', 0); x_[1] += b['usd']; x_[2] |= b['unpriced']
-for d_, p_, m_, o_, u_, missing in _mm:
-    x_ = _md[(d_, p_, m_)]; x_[0] += o_; x_[1] += u_; x_[2] |= missing
-report['model_days'] = [{'day': k_[0], 'provider': k_[1], 'model': k_[2], 'output': int(v_[0]), 'usd': round(v_[1], 2), 'has_unpriced': v_[2]} for k_, v_ in sorted(_md.items())]
 report['fitted_prices'] = {m_: {'utc_%02d_%02d' % (b * 3, b * 3 + 3): f_ for b, f_ in bs_.items()} for m_, bs_ in fitted.items()}
 for b in B:
     a_ = _act[(b['hour'], b['provider'])]
@@ -419,6 +409,32 @@ for b in B:
     pa_ = _project_act[(b['hour'], b['provider'], b['model'] or '?', b.get('project') or '', (b.get('project_why') or '') if 'project' in b else 'saved_before_projects', b.get('branch') or '', not b.get('unpriced'))]
     for f_ in ('output', 'requests'): pa_[f_] += b.get(f_, 0) + b.get('lc_' + f_, 0)
     pa_['usd'] += b['usd']
+
+# A tool's hour is rounded to cents before the collector puts it in a local day.
+# Allocate those same cents to models before putting them in a UTC day. The
+# largest fractional cents get the leftover pennies, with model ID breaking ties.
+model_hours = defaultdict(lambda: defaultdict(lambda: [0, 0.0, False]))
+for (hour, provider, model, _project, _why, _branch, priced), usage in _project_act.items():
+    bucket = model_hours[(hour, provider)][model]
+    bucket[0] += usage['output']
+    bucket[1] += usage['usd']
+    bucket[2] |= not priced
+
+model_days = defaultdict(lambda: [0, 0, False])
+for (hour, provider), models in model_hours.items():
+    target = round(round(_act[(hour, provider)]['usd'], 2) * 100)
+    cents = {model: math.floor(usage[1] * 100) for model, usage in models.items()}
+    remainder_order = sorted(models, key=lambda model: (-(models[model][1] * 100 - cents[model]), model))
+    for model in remainder_order[:target - sum(cents.values())]:
+        cents[model] += 1
+    tool = 'google' if provider == 'antigravity' else provider
+    for model, (output, _usd, unpriced_usage) in models.items():
+        day = model_days[(hour[:10], tool, model)]
+        day[0] += output
+        day[1] += cents[model]
+        day[2] |= unpriced_usage
+report['model_days'] = [dict(day=day, provider=provider, model=model, output=int(output), usd=cents / 100, has_unpriced=missing)
+                        for (day, provider, model), (output, cents, missing) in sorted(model_days.items())]
 report['project_activity'] = [dict(hour=k[0], provider=k[1], model=k[2], project=k[3] or None, project_why=k[4] or None, branch=k[5] or None, cost_complete=k[6], output=int(v['output']), requests=int(v['requests']), usd=v['usd']) for k, v in sorted(_project_act.items())]
 report['activity'] = [{'hour': h_, 'provider': p_, 'has_unpriced': 0, 'unpriced_output': 0, **{k_: (round(v_, 2) if k_ == 'usd' else int(v_)) for k_, v_ in a_.items()}} for (h_, p_), a_ in sorted(_act.items())]
 report['sessions_by_provider'] = dict(Counter(s_['provider'] for s_ in best.values()))

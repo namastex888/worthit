@@ -437,6 +437,7 @@ export async function git(cfg, on) {
       for (const x of list) { let r = null; try { r = pick(x); } catch { /* odd row */ } if (r && r[1] >= histFrom) rows.push(r); }
       if (list.length < pageSize) { keep(rows); sv('forge_fetched_ms:' + id, t0); answer(source, ['prs']); return; } }
     keep(rows); answer(source, ['prs'], 'page_limit'); };
+  let teaHosts = [];
   if (optional('tea')) {
     audit('run', 'tea login list --output json   (local login inventory)');
     const st = spawnSync('tea', ['login', 'list', '--output', 'json'], { encoding: 'utf8', timeout: 20000 });
@@ -444,6 +445,7 @@ export async function git(cfg, on) {
     if (st.status !== 0 || !Array.isArray(logins) || logins.some(x => !x || !x.name || typeof x.url !== 'string' || typeof x.user !== 'string')) answer('tea discovery', ['prs'], st.status !== 0 ? readFailure(st) : 'read_failed');
     else if (!logins.length) audit('note', 'tea has no logged-in account: source skipped');
     else {
+      teaHosts = logins.map(x => { try { return new URL(x.url).host.toLowerCase(); } catch { return ''; } });
       await forge('Gitea', 'tea', 'gitea', (page, from) => ['api', '-i', `/repos/issues/search?type=pulls&state=closed&created=true&since=${from}&limit=50&page=${page}`],
     x => { if (!x.pull_request?.merged || !x.pull_request.merged_at) return null; const url = new URL(x.html_url); return [(url.host + '/' + url.pathname.split('/pulls/')[0].replace(/^\//, '') + '#' + x.number).toLowerCase(), Date.parse(x.pull_request.merged_at), kindOf(x.title)]; }, 50);
     }
@@ -504,7 +506,24 @@ export async function git(cfg, on) {
     rows = rows.filter(([k]) => !legacyOverlap.has(k));
     for (const k of legacyOverlap) if (prs.delete(k)) src.meter--;
   }
-  const tail = k => k.slice(k.lastIndexOf('/')), fromMeter = new Map(), kinds = new Map(); for (const [k, t] of prs) fromMeter.set(tail(k), [k, t]);
+  // GitLab numbers merge requests !N; the usagemeter store keeps a bare number, read above as repo#N (#176).
+  // Only that meter row is rekeyed, and only on GitLab evidence for its own repository: a forge !N row for the same
+  // full path, or glab logged in to its literal host when no other forge claims that host. Forge rows keep their keys.
+  // The host inference needs a qualified key, host/namespace/project: a legacy hostless owner/repo#N names an owner,
+  // not a host, and keeps #N for the pull-request join below.
+  const repoOf = k => k.replace(/[#!]\d+$/, ''), hostOf = k => k.split('/')[0];
+  const qualified = repo => { const parts = repo.split('/'); return parts.length >= 3 && parts.every(Boolean); };
+  const mrRepos = new Set(rows.filter(([k]) => /!\d+$/.test(k)).map(([k]) => repoOf(k)));
+  const prRepos = new Set(rows.filter(([k]) => /#\d+$/.test(k)).map(([k]) => repoOf(k)));
+  const otherHosts = new Set(['github.com', ...teaHosts, ...[...prRepos].map(hostOf)]), glabHosts = new Set(glHosts.map(h => h.toLowerCase()));
+  const isMergeRequest = repo => !prRepos.has(repo) && (mrRepos.has(repo) || qualified(repo) && glabHosts.has(hostOf(repo)) && !otherHosts.has(hostOf(repo)));
+  const forgeKeys = new Set(rows.filter(([, t]) => t >= since).map(([k]) => k));
+  for (const [k, t] of [...prs]) { if (!/#\d+$/.test(k) || !isMergeRequest(repoOf(k))) continue;
+    const key = k.replace(/#(\d+)$/, '!$1'); prs.delete(k);
+    if (forgeKeys.has(key)) src.meter--;      // a forge row holds this merge request: its row is the one counted
+    else prs.set(key, t); }
+  // A merge request matches only its own host, full path and number: the owner-rename join is for #N pull requests.
+  const tail = k => k.slice(k.lastIndexOf('/')), fromMeter = new Map(), kinds = new Map(); for (const [k, t] of prs) if (!k.includes('!')) fromMeter.set(tail(k), [k, t]);
   for (const [k, t, kind] of rows) { kinds.set(k, [t, kind]); if (t < since) continue;
     const m = fromMeter.get(tail(k));      // same repo name, same number, merged within the hour: one pull request the usagemeter store holds under an older owner name
     if (m && m[0] !== k && prs.has(m[0]) && Math.abs(m[1] - t) < 3600e3) { prs.delete(m[0]); src.meter--; }
