@@ -111,8 +111,15 @@ proof of historical daily/monthly coverage. Counts and `days_with_cost` remain
 observed data, not coverage certificates. No machine proof is added to the store.
 
 `git.coverage` reports `prs` and `commits` booleans and `sources`, an array of
-`{source, answered, metrics}`. Sources are `usagemeter`, `git log`, `gh:<account>`,
-`glab:<host>` and `tea`. Absent CLIs and explicit empty login inventories are
+`{source, answered, metrics, reason?}`. Sources are `usagemeter`, `git log`, `gh:<account>`,
+`glab:<host>`, `tea` and `gitea legacy identities`. A new run includes `reason` for
+each `answered: false` source and prints one stderr line with its failure class.
+The classes are `rate_limited`, `auth`, `timeout`, `page_limit` (search result or
+pagination cap), `read_failed` (other command errors, unusable output, or a meter
+sync with work still pending even when saved data was readable), `withheld`
+(declared-root saved-only collection) and
+`ambiguous_identity` (legacy Gitea overlap). The stderr line contains only the
+class. Absent CLIs and explicit empty login inventories are
 skipped as a source with an audit note, omitted from `sources`, and do not reduce coverage.
 For glab, each host with `No token found` and no login line is skipped; a successful
 self-hosted login still counts when token-less gitlab.com makes auth exit 1. Host

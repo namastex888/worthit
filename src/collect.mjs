@@ -263,8 +263,23 @@ async function meterBin(on) {
   audit('write', `${tilde(bin)}  (usagemeter ${lane.version}, sha256 ${sum.slice(0, 16)}… verified)`);
   return { bin, downloaded: true, version: lane.version };
 }
-const runOut = (cmd, args, ms) => new Promise(res => { let o = ''; const p = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'ignore'] }), t = setTimeout(() => p.kill(), ms);
-  p.stdout.on('data', c => { o += c; }); p.on('error', () => { clearTimeout(t); res({ out: '', code: 1 }); }); p.on('close', code => { clearTimeout(t); res({ out: o, code }); }); });
+const runOut = (cmd, args, ms) => new Promise(resolve => {
+  let out = '', stderr = '', timedOut = false;
+  const p = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+  const timer = setTimeout(() => { timedOut = true; p.kill(); }, ms);
+  p.stdout.on('data', chunk => { out += chunk; });
+  // Keep only enough of the private diagnostic to classify the failure.
+  p.stderr.on('data', chunk => { if (stderr.length < 8192) stderr += chunk.toString().slice(0, 8192 - stderr.length); });
+  p.on('error', () => { clearTimeout(timer); resolve({ out: '', code: 1, stderr, timedOut }); });
+  p.on('close', code => { clearTimeout(timer); resolve({ out, code, stderr, timedOut }); });
+});
+function readFailure({ stderr, timedOut, error }) {
+  if (timedOut || error?.code === 'ETIMEDOUT' || /\b(?:timed out|i\/o timeout|context deadline exceeded)\b/i.test(stderr)) return 'timeout';
+  if (/\b(?:HTTP(?:\/\d+(?:\.\d+)?| status)?[ :]+429|too many requests|secondary rate limit|rate limit (?:exceeded|reached))\b/i.test(stderr)) return 'rate_limited';
+  if (/\b(?:HTTP(?:\/\d+(?:\.\d+)?| status)?[ :]+401|401 unauthorized|bad credentials|invalid token|token is required|invalid username, password or token|failed to log in)\b/i.test(stderr)) return 'auth';
+  if (/\bonly the first 1000 search results are available\b/i.test(stderr)) return 'page_limit';
+  return 'read_failed';
+}
 // what a merged pull request was, read from its title prefix (feat:, fix(scope):, docs!: ...): the convention most repositories already follow
 const KIND_ALIAS = { feature: 'feat', features: 'feat', bugfix: 'fix', hotfix: 'fix', bug: 'fix', doc: 'docs', tests: 'test', performance: 'perf', deps: 'chore', dep: 'chore', release: 'chore' };
 export const KINDS = { feat: 'features', fix: 'fixes', docs: 'docs', test: 'tests', chore: 'chores', ci: 'ci', refactor: 'refactors', perf: 'performance', build: 'build', style: 'style', revert: 'reverts', other: 'no prefix' };
@@ -274,11 +289,13 @@ export async function git(cfg, on) {
   const rootPolicy = cfg.rootPolicy || sourceRootPolicy(HOME, cfg.hosts || []);
   const savedOnlyLocal = rootPolicy.withheld.has('local');
   const since = Date.now() - 14 * DAY, prs = new Map(), commits = new Map(), src = { github: 0, meter: 0, gitea: 0, gitlab: 0 }; let repos = 0, meter = null;
-  const answers = [], answer = (source, answered, metrics) => {
-    answers.push({ source, answered, metrics });
-    audit('note', `git source ${source}: ${answered ? 'answered' : 'FAILED'} (${metrics.join(', ')})`);
+  const answers = [], answer = (source, metrics, reason = null) => {
+    answers.push({ source, answered: reason === null, metrics, ...(reason ? { reason } : {}) });
+    audit('note', `git source ${source}: ${reason ? 'FAILED' : 'answered'} (${metrics.join(', ')})${reason ? ' ' + reason : ''}`);
+    if (reason) console.error(`${process.stderr.isTTY ? '\r\x1b[K' : ''}worthit: git source did not answer (${reason})`);
   };
-  let meterOK = false, storeOK = false, logsOK = true, recentNoCheckout = false;
+  let meterFailure = savedOnlyLocal ? 'withheld' : 'read_failed', storeFailure = meterFailure, logFailure = null;
+  let recentNoCheckout = false;
   try {
     const dirs = [];
     try {
@@ -290,7 +307,10 @@ export async function git(cfg, on) {
       if (sync.code !== 0) audit('note', 'usagemeter sync did not complete; reading existing meter data, keeping stored PR and commit counts');
       audit('run', `${tilde(meter.bin)} status`);
       const status = spawnSync(meter.bin, ['status'], { encoding: 'utf8', timeout: 20000 });
-      if (status.status !== 0) throw new Error('status did not answer');
+      if (status.status !== 0) {
+        meterFailure = storeFailure = readFailure(status);
+        throw new Error('status did not answer');
+      }
       const st = JSON.parse(status.stdout); meter.version = meter.version || st.version;
       const pending = st.pending_bytes > 0 || st.pending_files > 0;
       if (pending) audit('note', 'usagemeter sync has pending files; reading existing meter data, keeping stored PR and commit counts');
@@ -322,17 +342,18 @@ export async function git(cfg, on) {
             audit('note', 'no-checkout recency query unavailable; stored commits kept conservatively, readable checkouts still counted');
           }
         }
-        storeOK = true; meterOK = sync.code === 0 && !pending;
+        storeFailure = null;
+        meterFailure = sync.code !== 0 ? readFailure(sync) : pending ? 'read_failed' : null;
       } finally { d.close(); }
     } finally { cfg.onMeterDone?.(); }
     repos = dirs.length;
     dirs.forEach((cwd, i) => { on({ pct: .3 + .4 * i / Math.max(1, dirs.length), detail: 'git log · ' + tilde(cwd) }); audit('run', `git -C ${tilde(cwd)} log --all --since="14 days ago" --format="%H %ct"`);
       const result = spawnSync('git', ['-C', cwd, 'log', '--all', '--since=14 days ago', '--format=%H %ct'], { encoding: 'utf8', timeout: 8000, maxBuffer: 64 << 20 });
-      if (result.status !== 0) logsOK = false;
+      if (result.status !== 0) logFailure ??= readFailure(result);
       for (const l of (result.stdout || '').split('\n')) { const [hh, ct] = l.split(' '); if (hh && ct) commits.set(hh, +ct * 1000); } });
   } catch (e) { audit('note', 'usagemeter not used: ' + e.message); }
-  answer('usagemeter', meterOK, ['prs', 'commits']);
-  answer('git log', storeOK && logsOK, ['commits']);
+  answer('usagemeter', ['prs', 'commits'], meterFailure);
+  answer('git log', ['commits'], storeFailure ?? logFailure);
   // Merged pull requests, with what each one was, live in ~/.worthit/worthit.db (table pr_kind): each run only asks the forges for what is new.
   const histFrom = Date.now() - HIST, fresh = []; let db = null;
   fs.mkdirSync(HOME, { recursive: true });
@@ -370,28 +391,30 @@ export async function git(cfg, on) {
     ])];
     const loggedOut = st.status != null && !authors.length && /You are not logged into any (?:GitHub hosts|accounts(?: on github\.com)?)/i.test(txt);
     if (loggedOut) audit('note', 'gh has no logged-in account: source skipped');
-    else if (st.status !== 0 || !authors.length) answer('gh discovery', false, ['prs']);
+    else if (st.status !== 0 || !authors.length) answer('gh discovery', ['prs'], readFailure({ stderr: txt, error: st.error }));
     if (authors.length) audit('net', 'api.github.com/search/issues (through your gh login)');
     const hasLegacyGh = mv('gh_kind_owner') != null || mv('gh_kind_from_ms') != null || mv('gh_kind_fetched_ms') != null;
     if (hasLegacyGh && authors.length) audit('note', 'legacy unscoped gh watermark has no recorded author: ignoring it and backfilling per-account watermarks');
     let allGhAnswered = st.status === 0 && authors.length > 0;
     for (const [ai, au] of authors.entries()) { const kFrom = 'gh_kind_from_ms:' + au, kAt = 'gh_kind_fetched_ms:' + au;
-    let answered = true;
+    let reason = null;
     const range = async (a, b) => { audit('net', `gh api search/issues q="is:pr is:merged author:${au} merged:${iso(a)}..${iso(b)}" --paginate`);
       const o = await runOut('gh', ['api', '-X', 'GET', 'search/issues', '-f', `q=is:pr is:merged author:${au} merged:${iso(a)}..${iso(b)}`, '-f', 'per_page=100', '--paginate', '-q', '.items[] | [.repository_url, .number, .pull_request.merged_at, .title] | @tsv'], 90000);
       const rows = []; for (const l of o.out.split('\n')) { const [url, n, at, ...ti] = l.split('\t'); if (!url || !at) continue; rows.push([('github.com/' + url.split('/repos/')[1] + '#' + n).toLowerCase(), Date.parse(at), kindOf(ti.join(' '))]); }
-      if (o.code === 0 && rows.length >= 1000 && b - a > DAY) { const mid = a + Math.floor((b - a) / 2), x = await range(a, mid), y = await range(mid, b); return x && y; }
-      if (rows.length >= 1000) { answered = false; return false; }
-      if (o.code !== 0 || rows.some(r => !Number.isFinite(r[1]))) { answered = false; return false; } keep(rows); return true; };
-    const slices = async (from, to) => { let done = to; for (let b = to; b > from; b -= 7 * DAY) { const a = Math.max(from, b - 7 * DAY); if (!await range(a, b)) break; done = a; } return done; };   // newest first; returns how far back it got
+      if (o.code !== 0) return readFailure(o);
+      if (rows.length >= 1000 && b - a > DAY) { const mid = a + Math.floor((b - a) / 2), x = await range(a, mid), y = await range(mid, b); return x ?? y; }
+      if (rows.length >= 1000) return 'page_limit';
+      if (rows.some(r => !Number.isFinite(r[1]))) return 'read_failed';
+      keep(rows); return null; };
+    const slices = async (from, to) => { let done = to; for (let b = to; b > from; b -= 7 * DAY) { const a = Math.max(from, b - 7 * DAY); reason = await range(a, b); if (reason) break; done = a; } return done; };   // newest first; returns how far back it got
     const boundary = mv(kFrom), cov = boundary == null ? null : Number(boundary), fetched = Number(mv(kAt)), now0 = Date.now();
     const recentFrom = cov != null && fetched ? Math.max(cov, fetched - DAY) : since, got = await slices(recentFrom, now0);
     if (got <= recentFrom) { sv(kAt, now0); let from = cov != null && fetched ? cov : recentFrom;
       if (from > histFrom) { on({ pct: .8, detail: `GitHub · earlier weeks of merged pull requests${ai ? ' by ' + au : ''} (asked once, then kept)` }); from = await slices(histFrom, from); }   // an unanswered slice (rate limit) is asked again on the next run
       sv(kFrom, from); }
     else audit('note', `gh search did not answer for ${au}: using the pull requests already stored`);
-    if (!answered) allGhAnswered = false;
-    answer('gh:' + au, answered, ['prs']);
+    if (reason) allGhAnswered = false;
+    answer('gh:' + au, ['prs'], reason);
     }
     if (hasLegacyGh && allGhAnswered) dv('gh_kind_from_ms', 'gh_kind_fetched_ms', 'gh_kind_owner');
   }
@@ -400,18 +423,28 @@ export async function git(cfg, on) {
   const forge = async (name, cli, id, argsFor, pick, pageSize) => { const source = cli === 'tea' ? 'tea' : id.replace(/^gitlab:/, 'glab:'); on({ pct: .9, detail: `${name} · your merged pull requests (${cli})` });
     const last = mv('forge_fetched_ms:' + id), from = new Date(last ? Math.max(histFrom, last - DAY) : histFrom).toISOString(), t0 = Date.now(), rows = [];
     for (let page = 1; page <= 60; page++) { const args = argsFor(page, from); audit('net', `${cli} ${args.join(' ')}`); const o = await runOut(cli, args, 30000); let list = null; try { list = JSON.parse(o.out); } catch { /* not JSON */ }
-      if (o.code !== 0 || !Array.isArray(list)) { audit('note', `${name}: no usable answer from logged-in ${cli}: using the pull requests already stored`); keep(rows); answer(source, false, ['prs']); return; }
+      if (o.code !== 0 || !Array.isArray(list)) {
+        audit('note', `${name}: no usable answer from logged-in ${cli}: using the pull requests already stored`);
+        keep(rows);
+        let reason;
+        if (o.code !== 0) reason = readFailure(o);
+        // tea -i writes the status line before the headers, even when an HTTP error exits zero.
+        else if (cli === 'tea') reason = readFailure({ stderr: o.stderr.split('\n', 1)[0] });
+        else reason = readFailure({ stderr: typeof list?.message === 'string' ? list.message : '' });
+        answer(source, ['prs'], reason);
+        return;
+      }
       for (const x of list) { let r = null; try { r = pick(x); } catch { /* odd row */ } if (r && r[1] >= histFrom) rows.push(r); }
-      if (list.length < pageSize) { keep(rows); sv('forge_fetched_ms:' + id, t0); answer(source, true, ['prs']); return; } }
-    keep(rows); answer(source, false, ['prs']); };
+      if (list.length < pageSize) { keep(rows); sv('forge_fetched_ms:' + id, t0); answer(source, ['prs']); return; } }
+    keep(rows); answer(source, ['prs'], 'page_limit'); };
   if (optional('tea')) {
     audit('run', 'tea login list --output json   (local login inventory)');
     const st = spawnSync('tea', ['login', 'list', '--output', 'json'], { encoding: 'utf8', timeout: 20000 });
     let logins; try { logins = JSON.parse(st.stdout); } catch { /* malformed inventory */ }
-    if (st.status !== 0 || !Array.isArray(logins) || logins.some(x => !x || !x.name || typeof x.url !== 'string' || typeof x.user !== 'string')) answer('tea discovery', false, ['prs']);
+    if (st.status !== 0 || !Array.isArray(logins) || logins.some(x => !x || !x.name || typeof x.url !== 'string' || typeof x.user !== 'string')) answer('tea discovery', ['prs'], st.status !== 0 ? readFailure(st) : 'read_failed');
     else if (!logins.length) audit('note', 'tea has no logged-in account: source skipped');
     else {
-      await forge('Gitea', 'tea', 'gitea', (page, from) => ['api', `/repos/issues/search?type=pulls&state=closed&created=true&since=${from}&limit=50&page=${page}`],
+      await forge('Gitea', 'tea', 'gitea', (page, from) => ['api', '-i', `/repos/issues/search?type=pulls&state=closed&created=true&since=${from}&limit=50&page=${page}`],
     x => { if (!x.pull_request?.merged || !x.pull_request.merged_at) return null; const url = new URL(x.html_url); return [(url.host + '/' + url.pathname.split('/pulls/')[0].replace(/^\//, '') + '#' + x.number).toLowerCase(), Date.parse(x.pull_request.merged_at), kindOf(x.title)]; }, 50);
     }
   }
@@ -453,7 +486,7 @@ export async function git(cfg, on) {
       else if (!glHosts.includes(host)) glHosts.push(host);
     }
     if (!blocks.length && !failed) audit('note', 'glab has no authenticated instance: skipped as a source');
-    if (failed) answer('glab discovery', false, ['prs']);
+    if (failed) answer('glab discovery', ['prs'], readFailure({ stderr: `${st.stdout || ''}\n${st.stderr || ''}`, error: st.error }));
     audit('run', 'glab auth status' + `   (GitLab hosts you are logged in to: ${glHosts.join(', ') || 'none'}; discovery may contact gitlab.com even without a token)`);
   }
   for (const host of glHosts) await forge('GitLab', 'glab', 'gitlab:' + host, (page, from) => ['api', '--hostname', host, `merge_requests?scope=created_by_me&state=merged&updated_after=${from}&per_page=100&page=${page}`],
@@ -467,7 +500,7 @@ export async function git(cfg, on) {
   const legacyOverlap = new Set(rows.filter(([k, t]) => k.startsWith('gitea/') && qualifiedGitea.some(([q, qt]) => qt === t && q.slice(q.indexOf('/') + 1) === k.slice(6))).map(([k]) => k));
   if (legacyOverlap.size) {
     audit('note', `ambiguous legacy Gitea identities: ${legacyOverlap.size} overlapping hostless rows kept in pr_kind, excluded from this run's physical counts; no host inferred`);
-    answer('gitea legacy identities', false, ['prs']);
+    answer('gitea legacy identities', ['prs'], 'ambiguous_identity');
     rows = rows.filter(([k]) => !legacyOverlap.has(k));
     for (const k of legacyOverlap) if (prs.delete(k)) src.meter--;
   }
