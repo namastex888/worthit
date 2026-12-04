@@ -22,8 +22,10 @@ if (command === 'usagemeter') {
     for (const host of hosts) process.stderr.write(`${host}\n  ✓ Logged in to ${host} as coder-a (keyring)\n  ✓ Token found in operating system keyring: ****\n`);
     process.exit(0);
   }
-  if (args[0] !== 'api' || args[1] !== '--hostname' || !hosts.includes(args[2])) unexpected();
-  if (/^projects\/[^/]+\/merge_requests\/\d+$/.test(args[3] || '')) process.exit(1); // delivery metadata: unavailable
+  if (args[0] !== 'api' || args[1] !== '--hostname') unexpected();
+  // Delivery metadata, on any host (also with glab logged out): unavailable. The trace records where it was asked.
+  if (/^projects\/[^/]+\/merge_requests\/\d+$/.test(args[3] || '')) process.exit(1);
+  if (!hosts.includes(args[2])) unexpected();
   if (!(args[3] || '').startsWith('merge_requests?scope=created_by_me&state=merged&updated_after=')) unexpected();
   console.log(JSON.stringify(spec.glab[args[2]]));
 } else if (command === 'tea') {
