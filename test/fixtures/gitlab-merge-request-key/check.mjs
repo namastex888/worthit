@@ -54,6 +54,16 @@ const cases = {
     sources: { gitlab: 1 },
     metadata: [],      // delivery reads only dotted hosts: no metadata request for this key, as for glab's own row
   },
+  // A legacy hostless meter key owner/repo#N whose owner is also the name of a single-label glab host. The owner is
+  // not a host: the key stays #5 and joins gh's github.com/gitlab/project#5 for the same merge, counted once.
+  'legacy-owner': {
+    gh: [['gitlab/project', 5]],
+    glab: { gitlab: [] },
+    meter: [['gitlab/project', 5]],
+    keys: ['github.com/gitlab/project#5'],
+    sources: { github: 1 },
+    metadata: [['gh', 'repos/gitlab/project/pulls/5']],
+  },
   // glab logged out. The stored !5 absorbs its meter twin and keeps its stored kind. An older stored MR on another path
   // of the same host is no evidence for a third path: that meter row keeps #8.
   'saved-only': {
@@ -84,7 +94,7 @@ function run(name, c) {
     return JSON.parse(r.stdout);
   };
   try {
-    fs.writeFileSync(env.FIXTURE_SPEC, JSON.stringify({ glab: c.glab || {}, tea: c.tea || null }));
+    fs.writeFileSync(env.FIXTURE_SPEC, JSON.stringify({ at, gh: c.gh || null, glab: c.glab || {}, tea: c.tea || null }));
     fs.mkdirSync(env.METER_STATE_DIR, { recursive: true });
     const meter = new DatabaseSync(path.join(env.METER_STATE_DIR, 'meter.db'));
     meter.exec('CREATE TABLE pr (repo TEXT, pr INTEGER, merged_ms INTEGER); CREATE TABLE cwd_repo (repo TEXT, cwd TEXT, checked_ms INTEGER)');

@@ -9,7 +9,16 @@ if (command === 'usagemeter') {
   if (line !== 'status') unexpected();
   console.log(JSON.stringify({ version: 'fixture', state_dir: env.METER_STATE_DIR, pending_bytes: 0, pending_files: 0 }));
 } else if (command === 'gh') {
-  if (line === 'auth status --hostname github.com') { console.error('You are not logged into any GitHub hosts. Run gh auth login.'); process.exit(1); }
+  if (line === 'auth status --hostname github.com') {
+    if (!spec.gh) { console.error('You are not logged into any GitHub hosts. Run gh auth login.'); process.exit(1); }
+    console.log('github.com\n  ✓ Logged in to github.com account coder-a (keyring)\n  - Active account: true');
+    process.exit(0);
+  }
+  // gh search: rows as [repository, number], as the collector's -q template prints them (tab-separated).
+  if (spec.gh && args[0] === 'api' && args[1] === '-X' && args[2] === 'GET' && args[3] === 'search/issues') {
+    for (const [repo, n] of spec.gh) console.log([`https://api.github.com/repos/${repo}`, n, spec.at, 'fix: synthetic pull request'].join('\t'));
+    process.exit(0);
+  }
   if (args[0] === 'api' && /^repos\/[^/]+\/[^/]+\/pulls\/\d+$/.test(args[1] || '')) process.exit(1); // delivery metadata: unavailable
   unexpected();
 } else if (command === 'glab') {
