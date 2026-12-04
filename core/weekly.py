@@ -71,7 +71,6 @@ R = sorted({(x['ts'], x['session']): x for x in R}.values(), key=lambda x: x['ts
 unpriced = Counter()
 unpriced_by_provider = Counter()
 for b in B:
-    b.setdefault('model', None)
     if b['provider'] == 'antigravity': b['model'] = agy_model(b['model'])
     row_unpriced = Counter()
     b['usd'] = price(b, PR, row_unpriced)

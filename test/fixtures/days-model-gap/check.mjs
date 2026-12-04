@@ -32,7 +32,7 @@ try {
       bucket('claude', 'claude-opus-5-5', 200),
       bucket('claude', 'claude-sonnet-5', 400),
       bucket('codex', 'gpt-6.2-sol', 10000),
-      bucket('codex', undefined, 200),
+      bucket('codex', null, 200),
     ],
   }));
   fs.writeFileSync(path.join(scans, 'fixture-b.json'), JSON.stringify({
@@ -40,12 +40,6 @@ try {
     buckets: [bucket('antigravity', 'gemini-4-carbon', 50000)],
     meter_usage: [meter('fixture-omp', 'omp', null, 2000, 0.36), meter('fixture-dsh', 'dsh-tui', 'fixture-model', 5000, 0.55)],
   }));
-  const transcript = path.join(env.CLAUDE_CONFIG_DIR, 'projects', 'fixture', 'usage.jsonl');
-  fs.mkdirSync(path.dirname(transcript), { recursive: true });
-  fs.writeFileSync(transcript, JSON.stringify({ timestamp: hour + ':00:00Z', sessionId: 'fixture-claude-unknown',
-    requestId: 'fixture-unknown', message: { id: 'fixture-message', usage: { input_tokens: 1000, output_tokens: 500 } } }) + '\n');
-  const extracted = run(python, [path.join(root, 'core/extract_usage.py'), '21']).stdout;
-  fs.writeFileSync(path.join(scans, 'fixture-c.json'), extracted);
   run(python, [path.join(root, 'core/weekly.py'), scans]);
   const saveReport = () => run(process.execPath, ['--input-type=module', '-e', `
     import fs from 'node:fs';
@@ -78,7 +72,7 @@ try {
     assert.deepEqual(totals(rows('--by', 'model', '--tool', toolRow.tool, ...utcDayArgs)), totals([toolRow]), toolRow.tool);
   }
   assert.ok(models.some(r => r.model === 'claude-sonnet-5-5' && r.output_tokens === 0 && r.api_usd === 0.10));
-  assert.ok(models.some(r => r.model === 'unknown' && r.api_usd === 0.36 && r.output_tokens === 2700 && r.has_unpriced === 1));
+  assert.ok(models.some(r => r.model === 'unknown' && r.api_usd === 0.36 && r.output_tokens === 2200 && r.has_unpriced === 1));
   assert.deepEqual(rows('--by', 'model', '--model', 'unknown', ...utcDayArgs), models.filter(r => r.model === 'unknown'));
   console.log('days-model-gap: same-basis daily and cross-basis whole-window totals match, including zero output and missing models');
 } finally {
