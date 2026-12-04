@@ -293,13 +293,14 @@ function ghPages(out) {
   return { lines, last };
 }
 const rateLimited = h => !!h && (h.status === 429 || h.status === 403 && (h['retry-after'] != null || h['x-ratelimit-remaining'] === '0'));
-// how long GitHub asks to wait, in ms, or null when the answer does not say
+// how long GitHub asks to wait, in ms, or null when the answer does not say. An exhausted bucket (remaining 0) opens
+// at its reset, so a shorter Retry-After never wins over it: the later of the two is the wait.
 function rateWait(h) {
   if (!rateLimited(h)) return null;
-  const after = h['retry-after']?.trim();
-  if (after) { const ms = /^\d+$/.test(after) ? +after * 1000 : Date.parse(after) - Date.now(); if (Number.isFinite(ms)) return Math.max(1000, ms); }
-  const reset = Number(h['x-ratelimit-reset']);
-  return reset > 0 ? Math.max(1000, reset * 1000 - Date.now() + 1000) : null;
+  const waits = [], after = h['retry-after']?.trim(), reset = Number(h['x-ratelimit-reset']);
+  if (after) { const ms = /^\d+$/.test(after) ? +after * 1000 : Date.parse(after) - Date.now(); if (Number.isFinite(ms)) waits.push(ms); }
+  if (reset > 0 && (h['x-ratelimit-remaining'] === '0' || !waits.length)) waits.push(reset * 1000 - Date.now() + 1000);
+  return waits.length ? Math.max(1000, ...waits) : null;
 }
 // what a merged pull request was, read from its title prefix (feat:, fix(scope):, docs!: ...): the convention most repositories already follow
 const KIND_ALIAS = { feature: 'feat', features: 'feat', bugfix: 'fix', hotfix: 'fix', bug: 'fix', doc: 'docs', tests: 'test', performance: 'perf', deps: 'chore', dep: 'chore', release: 'chore' };
@@ -400,7 +401,8 @@ export async function git(cfg, on) {
   if (optional('gh')) {                                             // GitHub: PRs you authored that merged, with their titles
     on({ pct: .75, detail: 'GitHub · your merged pull requests (gh search)' });
     const iso = t => new Date(t).toISOString().slice(0, 19) + 'Z';
-    // one search answers at most 1,000 rows: a range that fills it is asked again in halves
+    // one search answers at most 1,000 rows: a range that fills it, or whose answer is short of its total_count or
+    // says incomplete_results, is asked again in halves, newer half first; a half that fails ends the range
     // every github.com account logged in to gh is you (the active one first): each is asked, and each keeps its own mark of how far back it got
     audit('run', 'gh auth status --hostname github.com   (reads the gh login; may contact github.com to check the token)');
     const st = spawnSync('gh', ['auth', 'status', '--hostname', 'github.com'], { encoding: 'utf8', timeout: 10000 });
@@ -425,12 +427,18 @@ export async function git(cfg, on) {
     for (const [ai, au] of authors.entries()) { const kFrom = 'gh_kind_from_ms:' + au, kAt = 'gh_kind_fetched_ms:' + au;
     let reason = null, found = 0;
     const range = async (a, b, retried = false) => { audit('net', `gh api search/issues q="is:pr is:merged author:${au} merged:${iso(a)}..${iso(b)}" --paginate`);
-      const o = await runOut('gh', ['api', '-X', 'GET', 'search/issues', '-f', `q=is:pr is:merged author:${au} merged:${iso(a)}..${iso(b)}`, '-f', 'per_page=100', '--paginate', '-q', '.items[] | [.repository_url, .number, .pull_request.merged_at, .title] | @tsv', '-i'], 90000);   // -i: each page's status and headers
+      // each page prints one `#page <total_count> <incomplete_results>` line, then its rows
+      const o = await runOut('gh', ['api', '-X', 'GET', 'search/issues', '-f', `q=is:pr is:merged author:${au} merged:${iso(a)}..${iso(b)}`, '-f', 'per_page=100', '--paginate', '-q', '"#page\\t\\(.total_count)\\t\\(.incomplete_results)", (.items[] | [.repository_url, .number, .pull_request.merged_at, .title] | @tsv)', '-i'], 90000);   // -i: each page's status and headers
       const { lines, last } = ghPages(o.out);
-      const rows = []; for (const l of lines) { const [url, n, at, ...ti] = l.split('\t'); if (!url || !at) continue; rows.push([('github.com/' + url.split('/repos/')[1] + '#' + n).toLowerCase(), Date.parse(at), kindOf(ti.join(' '))]); }
+      const got = new Map(); let pages = 0, total = 0, incomplete = false, odd = false;
+      for (const l of lines) { const [url, n, at, ...ti] = l.split('\t');
+        if (url === '#page') { pages++; if (!/^\d+$/.test(n) || !['true', 'false'].includes(at)) odd = true; else { total = Math.max(total, +n); incomplete ||= at === 'true'; } continue; }
+        if (!url || !at) continue; const k = ('github.com/' + url.split('/repos/')[1] + '#' + n).toLowerCase(); got.set(k, [k, Date.parse(at), kindOf(ti.join(' '))]); }
+      const rows = [...got.values()];
       if (o.code !== 0) {
         const failure = rateLimited(last) ? 'rate_limited' : readFailure(o), ms = failure === 'rate_limited' ? rateWait(last) : null;
-        if (ms == null || retried) return failure;
+        if (retried) return 'rate_limited';   // the one retry after a rate-limit wait: however it fails, the class stays
+        if (ms == null) return failure;
         if (waited || ms > waitCap) { audit('note', `GitHub search rate limited: ${waited ? 'this run already waited once' : `the limit resets in ${Math.ceil(ms / 1000)}s, past the ${waitCap / 1000}s cap`}; not waiting`); return failure; }
         waited = true;
         const line = `worthit: git source rate_limited: waiting ${Math.ceil(ms / 1000)}s once, then asking again`;
@@ -439,9 +447,11 @@ export async function git(cfg, on) {
         await new Promise(resolve => setTimeout(resolve, ms));
         return range(a, b, true);
       }
-      if (rows.length >= 1000 && b - a > DAY) { const mid = a + Math.floor((b - a) / 2), x = await range(a, mid), y = await range(mid, b); return x ?? y; }
-      if (rows.length >= 1000) return 'page_limit';
-      if (rows.some(r => !Number.isFinite(r[1]))) return 'read_failed';
+      if (!pages || odd || rows.some(r => !Number.isFinite(r[1]))) return 'read_failed';
+      const capped = rows.length >= 1000 || total > 1000, short = incomplete || rows.length < total;
+      if ((capped || short) && b - a > DAY) { const mid = a + Math.floor((b - a) / 2); return await range(mid, b) ?? await range(a, mid); }
+      if (capped) return 'page_limit';
+      if (short) return 'read_failed';
       keep(rows); found += rows.length; return null; };
     // newest first; returns how far back it got. A range is one search (100 rows a page): it is split only when the rate
     // of the range already asked predicts more than 800 rows, so a quiet history is one request, not one per week.

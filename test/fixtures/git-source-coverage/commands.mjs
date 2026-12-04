@@ -34,13 +34,15 @@ if (command === 'usagemeter') {
         : 'gh: API rate limit exceeded for coder-b (HTTP 403)');
       fail();
     }
+    const rows = [];   // the collector's -q filter prints each page's total_count and incomplete_results first
     if (env.FIXTURE_DELIVERY && args.some(x => x.includes('author:coder-a '))) {
       const range = args.find(x => x.startsWith('q=')).match(/merged:(\S+)\.\.(\S+)/);
       for (const [date, count, prefix] of [['2026-11-10', 10, 'feat'], ['2026-11-03', 5, 'feat'], ['2026-11-10', 2, 'fix'], ['2026-11-03', 1, 'fix']]) {
         if (date < range[1].slice(0, 10) || date > range[2].slice(0, 10)) continue;
-        for (let i = 0; i < count; i++) console.log(`https://api.github.com/repos/example/delivery\t${Number(date.slice(-2)) * 1000 + (prefix === 'feat' ? 0 : 100) + i}\t${date}T15:00:00Z\t${prefix}: synthetic delivery`);
+        for (let i = 0; i < count; i++) rows.push(`https://api.github.com/repos/example/delivery\t${Number(date.slice(-2)) * 1000 + (prefix === 'feat' ? 0 : 100) + i}\t${date}T15:00:00Z\t${prefix}: synthetic delivery`);
       }
     }
+    console.log([`#page\t${rows.length}\tfalse`, ...rows].join('\n'));
   } else if (args[0] === 'api' && /^repos\/[^/]+\/[^/]+\/pulls\/\d+$/.test(args[1] || '')) fail();
   else unexpected();
 } else if (command === 'glab') {
