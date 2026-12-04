@@ -28,14 +28,14 @@ const cases = {
     metadata: [['gh', 'repos/example/control/pulls/7'], glabItem('gitlab.example.test', 'group/project', 5)],
     savedDays: true,
   },
-  // Gitea and GitLab on one hostname: tea's #9 stays a pull request, glab's !5 absorbs its meter twin,
+  // Gitea and GitLab on one hostname: tea's #9 (also in the meter) and #10 stay pull requests, glab's !5 absorbs its meter twin,
   // and a meter-only number on that shared host keeps #N, since the host alone cannot say which forge it came from.
   'shared-host': {
     glab: { 'shared.test': [mr('group/project!5')] },
-    tea: { url: 'https://shared.test', pulls: [{ number: 9, html_url: 'https://shared.test/team/tracker/pulls/9', title: 'fix: synthetic pull request', pull_request: { merged: true, merged_at: at } }] },
+    tea: { url: 'https://shared.test', pulls: [9, 10].map(n => ({ number: n, html_url: `https://shared.test/team/tracker/pulls/${n}`, title: 'fix: synthetic pull request', pull_request: { merged: true, merged_at: at } })) },
     meter: [['shared.test/group/project', 5], ['shared.test/team/tracker', 9], ['shared.test/group/notes', 6]],
-    keys: ['shared.test/group/notes#6', 'shared.test/group/project!5', 'shared.test/team/tracker#9'],
-    sources: { gitea: 1, gitlab: 1, meter: 1 },
+    keys: ['shared.test/group/notes#6', 'shared.test/group/project!5', 'shared.test/team/tracker#10', 'shared.test/team/tracker#9'],
+    sources: { gitea: 1, gitlab: 1, meter: 2 },      // #9 is held by the meter and tea under one key: counted once, as the meter's (as before #176)
     metadata: [glabItem('shared.test', 'group/project', 5)],
   },
   // Same basename, same number, merged in the same hour: two hosts, and two groups of one host. Four merge requests, none dropped.
