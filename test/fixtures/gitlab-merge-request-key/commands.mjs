@@ -1,6 +1,7 @@
-// Synthetic source answers for issue #176. Every call is recorded; an unknown call exits 86.
+// Synthetic source answers for issue #176, read from the case's spec (FIXTURE_SPEC). Every call is recorded; an unknown call exits 86.
 import fs from 'node:fs';
 const [command, ...args] = process.argv.slice(2), env = process.env, line = args.join(' ');
+const spec = JSON.parse(fs.readFileSync(env.FIXTURE_SPEC, 'utf8'));
 fs.appendFileSync(env.FIXTURE_TRACE, JSON.stringify({ command, args }) + '\n');
 const unexpected = () => { fs.appendFileSync(env.FIXTURE_TRACE, '"unexpected"\n'); process.exit(86); };
 if (command === 'usagemeter') {
@@ -12,13 +13,23 @@ if (command === 'usagemeter') {
   if (args[0] === 'api' && /^repos\/[^/]+\/[^/]+\/pulls\/\d+$/.test(args[1] || '')) process.exit(1); // delivery metadata: unavailable
   unexpected();
 } else if (command === 'glab') {
+  const hosts = Object.keys(spec.glab || {});
   if (line === 'auth status') {
-    process.stderr.write('gitlab.example.test\n  ✓ Logged in to gitlab.example.test as coder-a (keyring)\n  ✓ Token found in operating system keyring: ****\n');
+    if (!hosts.length) {
+      process.stderr.write('  No GitLab instances have been authenticated with glab; run `glab auth login` to authenticate.\n');
+      process.exit(1);
+    }
+    for (const host of hosts) process.stderr.write(`${host}\n  ✓ Logged in to ${host} as coder-a (keyring)\n  ✓ Token found in operating system keyring: ****\n`);
     process.exit(0);
   }
-  if (args[0] !== 'api' || args[1] !== '--hostname' || args[2] !== 'gitlab.example.test') unexpected();
-  if (/^projects\/[^/]+\/merge_requests\/\d+/.test(args[3] || '')) process.exit(1); // delivery metadata: unavailable
+  if (args[0] !== 'api' || args[1] !== '--hostname' || !hosts.includes(args[2])) unexpected();
+  if (/^projects\/[^/]+\/merge_requests\/\d+$/.test(args[3] || '')) process.exit(1); // delivery metadata: unavailable
   if (!(args[3] || '').startsWith('merge_requests?scope=created_by_me&state=merged&updated_after=')) unexpected();
-  // One merged merge request; the usagemeter store holds the same one as a bare number.
-  console.log(JSON.stringify([{ merged_at: '2026-11-10T15:00:00Z', references: { full: 'group/project!5' }, title: 'feat: synthetic merge request' }]));
+  console.log(JSON.stringify(spec.glab[args[2]]));
+} else if (command === 'tea') {
+  if (!spec.tea) unexpected();
+  if (line === 'login list --output json') { console.log(JSON.stringify([{ name: 'fixture', url: spec.tea.url, user: 'coder-b' }])); process.exit(0); }
+  if (args[0] !== 'api' || args[1] !== '-i' || !(args[2] || '').startsWith('/repos/issues/search?type=pulls&state=closed&created=true&since=')) unexpected();
+  console.error('HTTP/1.1 200 OK');
+  console.log(JSON.stringify(spec.tea.pulls));
 } else unexpected();
