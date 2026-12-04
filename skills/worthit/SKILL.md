@@ -119,7 +119,10 @@ pagination cap), `read_failed` (other command errors, unusable output, or a mete
 sync with work still pending even when saved data was readable), `withheld`
 (declared-root saved-only collection) and
 `ambiguous_identity` (legacy Gitea overlap). The stderr line contains only the
-class. Absent CLIs and explicit empty login inventories are
+class. A GitHub search answered with a rate limit that names its reset (`Retry-After` or
+`x-ratelimit-reset`) within 60 s is waited for once per run and asked once more; stderr then shows
+`worthit: git source rate_limited: waiting Ns once, then asking again` (class only). If the retry fails
+too, or the reset is further away, the source keeps `reason: rate_limited`. Absent CLIs and explicit empty login inventories are
 skipped as a source with an audit note, omitted from `sources`, and do not reduce coverage.
 For glab, each host with `No token found` and no login line is skipped; a successful
 self-hosted login still counts when token-less gitlab.com makes auth exit 1. Host

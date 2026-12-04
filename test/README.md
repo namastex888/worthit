@@ -355,3 +355,11 @@ is unchanged. The new narrow Chrome process exited 2 after writing its inspected
 PNG; the render wrapper exited 1, while all ten product CLI runs exited 0.
 `evidence.json` separates these statuses and retains the old wide-image provenance.
 Image generation is outside `make check`.
+
+`gh-search-rate-limit` (#185) runs the real CLI with two GitHub accounts and a stub `gh` that counts
+search requests and, after N of them, answers 403 with `X-Ratelimit-Remaining: 0`, `X-Ratelimit-Reset`
+and optionally `Retry-After` (headers only under `-i`, as `gh api` prints them). It asserts the request
+count (2 search ranges per account on an empty store, 1 with a watermark), one wait per run named on
+stderr by class only, one retry, no wait when the reset is past the cap, and the final `rate_limited`
+reasons with stored PRs still counted and no per-PR comparison. `WORTHIT_TEST_WAIT_CAP_MS` shortens
+the 60 s cap to 1.5 s so the check never sleeps long; it cannot raise it.

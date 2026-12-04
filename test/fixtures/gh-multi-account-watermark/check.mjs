@@ -64,7 +64,7 @@ try {
 
   const queries2 = fs.readFileSync(trace, 'utf8').trim().split('\n').slice(traceOffset).filter(Boolean).map(JSON.parse)
     .filter(c => c.command === 'gh' && c.args[0] === 'api');
-  assert.ok(queries2.some(c => c.args.some(a => a.includes('author:coder-b') && a.includes('2026-11-0'))), 'coder-b queried earlier history window');
+  assert.ok(queries2.some(c => c.args.some(a => a.includes('author:coder-b') && a.includes('..2026-10-31T12:00:00Z'))), 'coder-b queried earlier history window');
 
   // 2. Real legacy origin/dev store (unsuffixed keys only, no recorded owner):
   // must NOT be trusted for coder-b, must backfill coder-b, write suffixed keys, remove obsolete unsuffixed keys,
