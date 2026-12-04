@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { isolatedEnvironment } from '../../support/environment.mjs';
+import { writeAgySummaries } from '../../support/antigravity.mjs';
 import { openWeekly, prepareWeekly, saveWeekly, weeklyBaseline } from '../../../src/weekly.mjs';
 
 const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');
@@ -36,6 +37,7 @@ try {
   ]);
 
   // Antigravity transcript with unlisted claude-* model AND unlisted gemini-* model.
+  writeAgySummaries(path.join(home, '.gemini/antigravity'));
   writeJsonl(path.join(home, '.gemini/antigravity/brain/conv-1/.system_generated/logs/transcript.jsonl'), [
     { created_at: '2026-11-13T10:30:00Z', model: 'claude-sonnet-6-test', input_tokens: 100, output_tokens: 200000 },
     { created_at: '2026-11-13T10:31:00Z', model: 'gemini-9-test', input_tokens: 100, output_tokens: 300000 },

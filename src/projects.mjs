@@ -19,7 +19,7 @@ export function buildProjects(activity, g, machines, start, end, options = {}) {
   const rowFor = id => { if (!rows.has(id)) rows.set(id, { project: id, name: id.split('/').at(-1), api_value_usd: 0, output_tokens: 0, requests: 0, merged_prs: g ? 0 : null, usd_per_merged_pr: null, models: new Map() }); return rows.get(id); };
   const add = (row, a) => { row.api_value_usd += a.usd || 0; row.output_tokens += a.output || 0; row.requests += a.requests || 0; };
   const unpricedProjects = new Set();
-  let unresolvedRows = 0, unresolvedUsd = 0;
+  let unresolvedRows = 0, unresolvedUsd = 0, deliveryUnlinked = 0;
   for (const a of activity) {
     // The usage window deliberately matches totals, including its hourly boundary.
     if (!(Date.parse(a.hour + ':00:00Z') >= start)) continue;
@@ -29,6 +29,8 @@ export function buildProjects(activity, g, machines, start, end, options = {}) {
       if (unresolved.has(why)) { unresolvedRows++; unresolvedUsd += a.usd || 0; }
     } else {
       if (a.cost_complete === false) unpricedProjects.add(a.project);
+      // Branchless Antigravity project usage cannot reach a delivery, so delivery costs stay usage-only floors.
+      if (a.provider === 'antigravity' && !a.branch) deliveryUnlinked++;
       const row = rowFor(a.project); add(row, a);
       const key = JSON.stringify([a.provider, a.model]);
       if (!row.models.has(key)) row.models.set(key, { model: a.model, tool: a.provider, api_value_usd: 0, output_tokens: 0, requests: 0, share_pct: null });
@@ -55,7 +57,7 @@ export function buildProjects(activity, g, machines, start, end, options = {}) {
   return { floor: !machines || unresolvedRows !== 0,
     coverage: { machines, unresolved_rows: unresolvedRows, unresolved_usd: Math.round(unresolvedUsd), attributed_pct: total ? Math.round(100 * attributedUsd / total) : null,
       prs_sources: g ? !!g.coverage?.prs : null, prs_attributed: g ? unattributed === 0 : null },
-    delivery: buildDelivery(activity, g, { machines, projectFloor: !machines || unresolvedRows !== 0, start, end, ...options }),
+    delivery: buildDelivery(activity, g, { machines, projectFloor: !machines || unresolvedRows !== 0 || deliveryUnlinked !== 0, start, end, ...options }),
     rows: [...rows.values()].sort((a, b) => b.api_value_usd - a.api_value_usd || a.project.localeCompare(b.project)), no_repository: no,
     prs_without_project: g ? { merged_prs: unattributed, why: { no_host_in_key: unattributed } } : null };
 }

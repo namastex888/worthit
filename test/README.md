@@ -30,8 +30,16 @@ is unchanged; this case does not launch Chrome or call a model or network servic
 `antigravity-project-folder` writes two synthetic Antigravity conversations and a
 `conversation_summaries.db` whose `workspace_uris` gives one of them a percent-encoded
 `file://` folder inside a synthetic checkout. That conversation's usage must resolve to the
-checkout's origin, branchless; the one with `[]` stays `no_folder_read`. The scan output must
-not carry the folder path, title or preview, and the audit log must name the database read.
+checkout's origin, branchless; the one with `[]` or no row stays `no_folder_read`. The folder
+holds a synthetic marker that must not appear in the scan output, in the stderr of a local or a
+fake-SSH remote scan, or in either audit log; the database is named by its `~/` label. Other cases:
+a writer holding an exclusive lock or open WAL sidecars (the scanner reads a private copy, never
+waits, and leaves the folder and its bytes unchanged), an absent file (`read_failed`), a missing
+table (`missing_table`), an unknown layout and a corrupt file (`read_failed`), and malformed rows,
+including one nested deeply enough to raise `RecursionError`, which are skipped one by one while
+the later root is still read. A delivery case pins two leads and their per-lead ratios beside a
+branchless Antigravity row in the same project: delivery output equals the v0.56.0 output.
+`test/support/antigravity.mjs` writes the summaries file other Antigravity fixtures now need.
 
 `log-evidence` uses real synthetic Claude/Codex files with controlled actual mtimes.
 A 90-day scan seeds 35 stored days, a 21-day scan clears the older run-keep units,

@@ -1,6 +1,9 @@
 // Issue #173: an Antigravity conversation's workspace folder comes from conversation_summaries.db
 // (workspace_uris, a JSON list of file:// URIs). Usage of a conversation with a folder gets the
 // folder's project; a conversation without one stays no_folder_read. All data is synthetic.
+// PR #186 review: the folder never crosses SSH, the live database is never opened or locked,
+// a missing or unknown database is a classified scan error, a malformed row never stops a root,
+// and branchless Antigravity project usage never erases a delivery lead.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -8,77 +11,262 @@ import { DatabaseSync } from 'node:sqlite';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isolatedEnvironment } from '../../support/environment.mjs';
+import { writeAgySummaries } from '../../support/antigravity.mjs';
+import { buildProjects } from '../../../src/projects.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const support = path.join(root, 'test/support');
-const isolated = isolatedEnvironment(), { tmp, home, python, env } = isolated;
+const isolated = isolatedEnvironment(), { tmp, home, bin, python, env } = isolated;
 Object.assign(env, { NODE_OPTIONS: `--import=${path.join(support, 'clock.mjs')}`, PYTHONPATH: support });
 
 const write = (f, text) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); };
 const jsonl = (f, rows) => write(f, rows.map(r => JSON.stringify(r)).join('\n') + '\n');
 const sum = (rows, k) => rows.reduce((n, r) => n + (r[k] || 0), 0);
+// Every case runs, so a red run names each one that fails.
+let failures = 0;
+const test = (name, fn) => { try { fn(); console.log('case ' + name + ': PASS'); } catch (e) { failures++; console.error('case ' + name + ': FAIL: ' + e.message.split('\n')[0]); } };
+const transcript = (base, sid) => path.join(base, 'brain', sid, '.system_generated/logs/transcript.jsonl');
+const step = (hour, output) => ({ created_at: `2026-11-13T${hour}:30:00Z`, model: 'gemini-4-carbon', input_tokens: 100, output_tokens: output });
+const listing = dir => fs.readdirSync(dir).sort();
+const bytes = f => fs.readFileSync(f).toString('base64');
 
-try {
-  // A checkout whose folder name has a space: the URI is percent-encoded and must be decoded.
-  const folder = path.join(tmp, 'work', 'acme app');
+// The workspace folder carries a marker that must never leave the scanner: not on stderr, not in an audit log.
+const marker = 'wt-private-marker-5b1e';
+const checkout = name => {
+  const folder = path.join(tmp, marker, name, 'acme app');
   write(path.join(folder, '.git/config'), '[remote "origin"]\n url = https://github.com/acme/app-api.git\n');
+  return folder;
+};
+const folder = checkout('local');
+const uri = f => JSON.stringify([pathToFileURL(f).href]);
 
-  const agy = path.join(home, '.gemini/antigravity-cli');
-  const transcript = sid => path.join(agy, 'brain', sid, '.system_generated/logs/transcript.jsonl');
-  jsonl(transcript('conv-with-folder'), [
-    { created_at: '2026-11-13T10:30:00Z', model: 'gemini-4-carbon', input_tokens: 100, output_tokens: 300000 },
-    { created_at: '2026-11-13T11:30:00Z', model: 'gemini-4-carbon', input_tokens: 100, output_tokens: 200000 },
-  ]);
-  jsonl(transcript('conv-no-folder'), [
-    { created_at: '2026-11-13T12:30:00Z', model: 'gemini-4-carbon', input_tokens: 100, output_tokens: 100000 },
-  ]);
-
-  // The summaries database also keeps titles and previews; worthit must read only the folder.
-  const db = new DatabaseSync(path.join(agy, 'conversation_summaries.db'));
-  db.exec(`CREATE TABLE conversation_summaries (conversation_id text PRIMARY KEY, title text NOT NULL DEFAULT '',
-    preview text NOT NULL DEFAULT '', workspace_uris text NOT NULL)`);
-  const add = db.prepare('INSERT INTO conversation_summaries (conversation_id, title, preview, workspace_uris) VALUES (?, ?, ?, ?)');
-  add.run('conv-with-folder', 'fixture-secret-title', 'fixture-secret-preview', JSON.stringify([pathToFileURL(folder).href]));
-  add.run('conv-no-folder', 'fixture-secret-title', 'fixture-secret-preview', '[]');
-  db.close();
-  assert.ok(pathToFileURL(folder).href.includes('%20'), 'the synthetic URI is percent-encoded');
-
-  // Scanner: per-conversation project, the database read is reported, nothing private comes out.
+// One scanner run in its own synthetic home.
+const scan = (scanHome, extra = {}) => {
   const r = spawnSync(python, [path.join(root, 'core/extract_usage.py'), '21'], {
-    cwd: tmp, env: { ...env, WORTHIT_PROGRESS: '1' }, encoding: 'utf8', maxBuffer: 16 << 20,
+    cwd: tmp, env: { ...env, HOME: scanHome, WORTHIT_PROGRESS: '1', ...extra }, encoding: 'utf8', maxBuffer: 16 << 20,
   });
   assert.equal(r.status, 0, r.stderr);
   const s = JSON.parse(r.stdout);
-  assert.deepEqual(s.errors, []);
-  const rows = sid => s.buckets.filter(b => b.provider === 'antigravity' && b.session === sid);
-  assert.equal(rows('conv-with-folder').length, 2);
-  for (const b of rows('conv-with-folder')) {
-    assert.equal(b.project, 'github.com/acme/app-api', 'a conversation with a folder gets that folder\'s project');
-    assert.equal(b.project_why, null);
-    assert.equal(b.branch, null, 'the branch is never inferred from the folder');
-  }
-  assert.equal(sum(rows('conv-with-folder'), 'output'), 500000);
-  assert.equal(rows('conv-no-folder').length, 1);
-  assert.equal(rows('conv-no-folder')[0].project, null);
-  assert.equal(rows('conv-no-folder')[0].project_why, 'no_folder_read', 'a conversation without a folder stays no_folder_read');
-  assert.match(r.stderr, /conversation_summaries\.db/, 'the summaries database read is reported as progress');
-  for (const secret of ['fixture-secret', folder, 'acme%20app']) assert.ok(!r.stdout.includes(secret), `scan output must not carry ${secret}`);
+  return { s, stderr: r.stderr, stdout: r.stdout, rows: sid => s.buckets.filter(b => b.provider === 'antigravity' && b.session === sid) };
+};
+const leftovers = () => fs.readdirSync(tmp).filter(n => n.startsWith('worthit-agy-'));
 
-  // Whole run: the project row carries the Antigravity usage and the audit log names the read.
-  const out = path.join(tmp, 'out'); fs.mkdirSync(out);
-  const run = spawnSync(process.execPath, [path.join(root, 'bin/worthit.mjs'), '--json', '--git', 'no', '--ai', 'no', '--hosts', 'none'], {
-    cwd: out, env, encoding: 'utf8', maxBuffer: 16 << 20,
+try {
+  const agy = path.join(home, '.gemini/antigravity-cli');
+  jsonl(transcript(agy, 'conv-with-folder'), [step('10', 300000), step('11', 200000)]);
+  jsonl(transcript(agy, 'conv-no-folder'), [step('12', 100000)]);
+  jsonl(transcript(agy, 'conv-no-row'), [step('12', 50000)]);
+  writeAgySummaries(agy, [['conv-with-folder', uri(folder)], ['conv-no-folder', '[]']]);
+  assert.ok(pathToFileURL(folder).href.includes('%20'), 'the synthetic URI is percent-encoded');
+  const db = path.join(agy, 'conversation_summaries.db');
+
+  test('per-conversation project, path-free progress', () => {
+    const before = { list: listing(agy), db: bytes(db) };
+    const r = scan(home);
+    assert.deepEqual(r.s.errors, []);
+    assert.equal(r.rows('conv-with-folder').length, 2);
+    for (const b of r.rows('conv-with-folder')) {
+      assert.equal(b.project, 'github.com/acme/app-api', 'a conversation with a folder gets that folder\'s project');
+      assert.equal(b.project_why, null);
+      assert.equal(b.branch, null, 'the branch is never inferred from the folder');
+    }
+    assert.equal(sum(r.rows('conv-with-folder'), 'output'), 500000);
+    for (const sid of ['conv-no-folder', 'conv-no-row']) {
+      assert.equal(r.rows(sid).length, 1);
+      assert.equal(r.rows(sid)[0].project, null);
+      assert.equal(r.rows(sid)[0].project_why, 'no_folder_read', 'an empty list or an absent row stays no_folder_read');
+    }
+    // The database is named by a fixed tool-relative label, never by its absolute path.
+    assert.match(r.stderr, /\tantigravity\t0\t0\t~\/\.gemini\/antigravity-cli\/conversation_summaries\.db\n/);
+    assert.ok(!r.stderr.includes(db), 'the absolute summaries path never reaches stderr');
+    // Repository metadata reads for an Antigravity folder are reported without a path.
+    const repo = r.stderr.split('\n').filter(l => l.split('\t')[1] === 'repository');
+    assert.ok(repo.length >= 1, 'repository metadata reads are still reported');
+    for (const l of repo) assert.ok(!l.includes('/' + marker) && !l.includes(tmp), `repository metadata line is path-free: ${l}`);
+    for (const secret of [marker, 'fixture-secret', folder, 'acme%20app']) {
+      assert.ok(!r.stdout.includes(secret), `scan output must not carry ${secret}`);
+      assert.ok(!r.stderr.includes(secret), `scan stderr must not carry ${secret}`);
+    }
+    // The live database is never written next to, and its bytes stay the same; no copy is left behind.
+    assert.deepEqual(listing(agy), before.list);
+    assert.equal(bytes(db), before.db);
+    assert.deepEqual(leftovers(), []);
   });
-  assert.equal(run.status, 0, run.stderr);
-  const d = JSON.parse(run.stdout);
-  const row = d.projects.rows.find(p => p.project === 'github.com/acme/app-api');
-  assert.ok(row, 'Antigravity usage gets a project row');
-  assert.equal(row.output_tokens, 500000);
-  assert.ok(row.api_value_usd > 0);
-  assert.ok(d.projects.no_repository.why_usd.no_folder_read > 0, 'the folderless conversation stays under no_folder_read');
-  assert.match(fs.readFileSync(d.audit_log, 'utf8'), /  read\s+.*conversation_summaries\.db/, 'audit log records the summaries database read');
 
-  console.log('antigravity-project-folder: PASS');
+  test('local run: project row and audit log', () => {
+    const out = path.join(tmp, 'out'); fs.mkdirSync(out);
+    const run = spawnSync(process.execPath, [path.join(root, 'bin/worthit.mjs'), '--json', '--git', 'no', '--ai', 'no', '--hosts', 'none'], {
+      cwd: out, env, encoding: 'utf8', maxBuffer: 16 << 20,
+    });
+    assert.equal(run.status, 0, run.stderr);
+    const d = JSON.parse(run.stdout);
+    const row = d.projects.rows.find(p => p.project === 'github.com/acme/app-api');
+    assert.ok(row, 'Antigravity usage gets a project row');
+    assert.equal(row.output_tokens, 500000);
+    assert.ok(row.api_value_usd > 0);
+    assert.ok(d.projects.no_repository.why_usd.no_folder_read > 0, 'the folderless conversation stays under no_folder_read');
+    const log = fs.readFileSync(d.audit_log, 'utf8');
+    assert.match(log, /  read\s+~\/\.gemini\/antigravity-cli\/conversation_summaries\.db/, 'audit log records the summaries database read');
+    assert.match(log, /\(repository metadata\)/, 'audit log records the repository metadata reads');
+    assert.ok(!log.includes(marker), 'audit log carries no workspace path');
+  });
+
+  test('remote run: nothing private crosses SSH', () => {
+    const remoteHome = path.join(tmp, 'remote-home'), remoteAgy = path.join(remoteHome, '.gemini/antigravity');
+    const remoteFolder = checkout('remote');
+    jsonl(transcript(remoteAgy, 'conv-remote'), [step('11', 250000)]);
+    writeAgySummaries(remoteAgy, [['conv-remote', uri(remoteFolder)]]);
+    const stderrFile = path.join(tmp, 'remote-stderr.txt');
+    const localHome = path.join(tmp, 'local-home'); fs.mkdirSync(path.join(localHome, '.ssh'), { recursive: true });
+    fs.writeFileSync(path.join(localHome, '.ssh/config'), 'Host box-b\n  HostName box-b.invalid\n');
+    fs.writeFileSync(path.join(bin, 'ssh'), `#!${process.execPath}
+import fs from 'node:fs';
+import { spawnSync } from 'node:child_process';
+let script = '';
+process.stdin.on('data', c => { script += c; });
+process.stdin.on('end', () => {
+  const r = spawnSync(${JSON.stringify(python)}, ['-', '21'], {
+    input: script, encoding: 'utf8', maxBuffer: 16 << 20,
+    env: { ...process.env, WORTHIT_PROGRESS: '1', FIXTURE_MACHINE: 'box-b', HOME: ${JSON.stringify(remoteHome)}, WORTHIT_HOME: ${JSON.stringify(path.join(tmp, 'remote-store'))} },
+  });
+  fs.writeFileSync(${JSON.stringify(stderrFile)}, r.stderr || '');
+  process.stdout.write(r.stdout || ''); process.stderr.write(r.stderr || ''); process.exit(r.status ?? 1);
+});`, { mode: 0o755 });
+    const out = path.join(tmp, 'out-remote'); fs.mkdirSync(out);
+    const run = spawnSync(process.execPath, [path.join(root, 'bin/worthit.mjs'), '--json', '--git', 'no', '--ai', 'no', '--hosts', 'box-b'], {
+      cwd: out, env: { ...env, HOME: localHome, CLAUDE_CONFIG_DIR: path.join(localHome, '.claude'), CODEX_HOME: path.join(localHome, '.codex'), METER_STATE_DIR: path.join(localHome, '.meter'), WORTHIT_HOME: path.join(tmp, 'store-remote') },
+      encoding: 'utf8', maxBuffer: 16 << 20,
+    });
+    assert.equal(run.status, 0, run.stderr);
+    const d = JSON.parse(run.stdout);
+    assert.equal(d.projects.rows.find(p => p.project === 'github.com/acme/app-api')?.output_tokens, 250000, 'the remote conversation resolves on its own machine');
+    const remoteStderr = fs.readFileSync(stderrFile, 'utf8');
+    assert.match(remoteStderr, /~\/\.gemini\/antigravity\/conversation_summaries\.db/);
+    assert.match(remoteStderr, /\trepository\t/, 'the remote scanner still reports its metadata reads');
+    for (const secret of [marker, remoteFolder, path.join(remoteAgy, 'conversation_summaries.db')]) assert.ok(!remoteStderr.includes(secret), `remote stderr must not carry ${secret}`);
+    const log = fs.readFileSync(d.audit_log, 'utf8');
+    assert.ok(log.includes('box-b:~/.gemini/antigravity/conversation_summaries.db'), 'the remote audit names the database by its label');
+    assert.ok(!log.includes(marker), 'the remote audit carries no workspace path');
+  });
+
+  test('a locked live database is never waited on', () => {
+    const lockHome = path.join(tmp, 'home-lock'), base = path.join(lockHome, '.gemini/antigravity-cli');
+    jsonl(transcript(base, 'conv-lock'), [step('10', 1000)]);
+    writeAgySummaries(base, [['conv-lock', uri(folder)]]);
+    const writer = new DatabaseSync(path.join(base, 'conversation_summaries.db'));
+    writer.exec('BEGIN EXCLUSIVE');
+    const before = listing(base);
+    try {
+      const started = Date.now();
+      const r = scan(lockHome);
+      assert.deepEqual(r.s.errors, [], 'reading a private copy takes no lock on the original');
+      assert.equal(r.rows('conv-lock')[0].project, 'github.com/acme/app-api');
+      assert.ok(Date.now() - started < 8000, 'the scanner does not wait on the writer');
+      assert.deepEqual(listing(base), before, 'nothing is written next to the live database');
+    } finally { writer.exec('ROLLBACK'); writer.close(); }
+    assert.deepEqual(leftovers(), []);
+  });
+
+  test('WAL sidecars are copied, never touched', () => {
+    const walHome = path.join(tmp, 'home-wal'), base = path.join(walHome, '.gemini/antigravity-cli');
+    jsonl(transcript(base, 'conv-wal'), [step('10', 1000)]);
+    writeAgySummaries(base, []);
+    const writer = new DatabaseSync(path.join(base, 'conversation_summaries.db'));
+    try {
+      writer.exec('PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;');
+      writer.prepare('INSERT INTO conversation_summaries (conversation_id, workspace_uris) VALUES (?, ?)').run('conv-wal', uri(folder));
+      const before = Object.fromEntries(listing(base).map(n => [n, fs.statSync(path.join(base, n)).isFile() ? bytes(path.join(base, n)) : null]));
+      assert.ok(before['conversation_summaries.db-wal'] && 'conversation_summaries.db-shm' in before, 'the writer keeps WAL sidecars');
+      const r = scan(walHome);
+      assert.deepEqual(r.s.errors, []);
+      assert.equal(r.rows('conv-wal')[0].project, 'github.com/acme/app-api', 'rows still in the WAL are read from the copy');
+      const after = Object.fromEntries(listing(base).map(n => [n, fs.statSync(path.join(base, n)).isFile() ? bytes(path.join(base, n)) : null]));
+      assert.deepEqual(after, before, 'the database and its sidecars are unchanged');
+    } finally { writer.close(); }
+    assert.deepEqual(leftovers(), []);
+  });
+
+  // Each case: a root with a recent transcript and a summaries file in a given state.
+  const errorCase = (name, setup) => {
+    const caseHome = path.join(tmp, 'home-' + name), base = path.join(caseHome, '.gemini/antigravity-cli');
+    jsonl(transcript(base, 'conv-x'), [step('10', 7000)]);
+    setup(base, path.join(base, 'conversation_summaries.db'));
+    const r = scan(caseHome);
+    assert.equal(r.rows('conv-x').length, 1, 'transcript usage is still counted');
+    assert.equal(r.rows('conv-x')[0].output, 7000);
+    assert.equal(r.rows('conv-x')[0].project_why, 'no_folder_read');
+    assert.deepEqual(leftovers(), []);
+    return r.s.errors;
+  };
+  const only = cls => [{ provider: 'antigravity', class: cls, count: 1 }];
+  test('absent summaries file with recent transcripts is read_failed', () => {
+    assert.deepEqual(errorCase('absent', () => {}), only('read_failed'));
+  });
+  test('missing table is missing_table', () => {
+    assert.deepEqual(errorCase('no-table', (_, f) => { const d = new DatabaseSync(f); d.exec('CREATE TABLE other (x text)'); d.close(); }), only('missing_table'));
+  });
+  test('unknown layout is read_failed', () => {
+    assert.deepEqual(errorCase('no-column', (_, f) => { const d = new DatabaseSync(f); d.exec('CREATE TABLE conversation_summaries (conversation_id text, title text)'); d.close(); }), only('read_failed'));
+  });
+  test('corrupt file is read_failed', () => {
+    assert.deepEqual(errorCase('corrupt', (_, f) => fs.writeFileSync(f, 'not a database '.repeat(512))), only('read_failed'));
+  });
+
+  test('malformed rows are skipped one by one, later roots still read', () => {
+    const caseHome = path.join(tmp, 'home-malformed');
+    const cli = path.join(caseHome, '.gemini/antigravity-cli'), ide = path.join(caseHome, '.gemini/antigravity');
+    const bad = { 'conv-deep': '['.repeat(100000) + ']'.repeat(100000), 'conv-broken': '["file:///x"', 'conv-object': '{"a": 1}',
+      'conv-numbers': '[1, null, {"u": "file:///x"}]', 'conv-remote-uri': '["file://elsewhere/x", "https://example.invalid/x"]', 'conv-nul': JSON.stringify(['file:///x%00y']) };
+    for (const sid of [...Object.keys(bad), 'conv-good']) jsonl(transcript(cli, sid), [step('10', 1000)]);
+    jsonl(transcript(ide, 'conv-ide'), [step('11', 2000)]);
+    writeAgySummaries(cli, [...Object.entries(bad), ['conv-good', uri(folder)]]);
+    writeAgySummaries(ide, [['conv-ide', uri(folder)]]);
+    const r = scan(caseHome);
+    assert.deepEqual(r.s.errors, [], 'a malformed row is not a scan error and never abandons the reader');
+    assert.equal(r.rows('conv-good')[0].project, 'github.com/acme/app-api', 'a good row after malformed ones still resolves');
+    assert.equal(r.rows('conv-ide')[0].project, 'github.com/acme/app-api', 'the later root is still read');
+    for (const sid of Object.keys(bad)) {
+      assert.equal(r.rows(sid).length, 1, `${sid} usage is still counted`);
+      assert.equal(r.rows(sid)[0].project_why, 'no_folder_read', `${sid} stays no_folder_read`);
+    }
+    assert.deepEqual(leftovers(), []);
+  });
+
+  test('branchless Antigravity project usage keeps both delivery leads', () => {
+    const project = 'github.com/acme/app-api', sha = n => n.toString(16).padStart(40, '0');
+    const start = Date.parse('2026-11-07T12:00:00Z'), end = Date.parse('2026-11-14T12:00:00Z');
+    const record = n => ({ key: `${project}#${n}`, project, host: 'github.com', forge: 'github', number: n, title: 'feat: synthetic feature', branch: `feat/item-${n}`,
+      same_repository: true, head_sha: sha(n), opened_at: '2026-11-08T12:00:00Z', merged_ms: Date.parse('2026-11-13T23:30:00Z'), commits: [{ sha: sha(n) }],
+      completeness: { metadata: true, commits: true, parents: true, diffs: true }, reasons: [], base_ancestors: [sha(999)],
+      lineage: [{ sha: sha(n), parents: [sha(999)], committed_at: '2026-11-08T12:00:00Z', files_complete: true, files: [{ path: 'src/app.mjs', old_path: 'src/app.mjs' }] }] });
+    const records = [record(1), record(2)];
+    const g = { coverage: { prs: true }, prs: records.map(r => r.merged_ms), project_prs: records.map(({ key, merged_ms }) => ({ key, merged_ms })), delivery_evidence: records };
+    const usage = (provider, model, branch, usd, extra = {}) => ({ hour: '2026-11-12T12', provider, model, project, project_why: null, branch, cost_complete: true, output: 100, requests: 1, usd, ...extra });
+    const linked = [usage('codex', 'model-a', 'feat/item-1', 20), usage('claude', 'model-b', 'feat/item-2', 30)];
+    const agyRow = usage('antigravity', 'gemini-4-carbon', null, 50);
+    const now = buildProjects([...linked, agyRow], g, true, start, end);
+    // v0.56.0: the same conversation had no project and was covered as no_folder_read.
+    const before = buildProjects([...linked, { ...agyRow, project: null, project_why: 'no_folder_read' }], g, true, start, end);
+    assert.deepEqual(now.delivery, before.delivery, 'delivery output is exactly what it was before the folder was read');
+    const lead = n => now.delivery.deliveries.find(d => d.root === `${project}#${n}`);
+    assert.equal(lead(1).lead_model, 'model-a'); assert.equal(lead(1).lead_api_value_usd, 20); assert.equal(lead(1).lead_share_pct, 100);
+    assert.equal(lead(2).lead_model, 'model-b'); assert.equal(lead(2).lead_api_value_usd, 30); assert.equal(lead(2).lead_share_pct, 100);
+    for (const n of [1, 2]) {
+      assert.ok(!lead(n).cost_reasons.includes('unlinked_usage'), 'the branchless row adds no unlinked_usage');
+      assert.ok(lead(n).cost_reasons.includes('project_usage_incomplete'), 'the delivery cost stays a usage-only floor');
+    }
+    assert.equal(now.delivery.models.find(m => m.model === 'model-a').usd_per_pr_led, 20);
+    assert.equal(now.delivery.models.find(m => m.model === 'model-b').usd_per_pr_led, 30);
+    assert.equal(now.delivery.coverage.unlinked.by_reason.no_repository.api_value_usd, 50);
+    assert.equal(now.delivery.coverage.unlinked.by_reason.missing_branch, undefined);
+    // Project stats still gain the folder attribution.
+    assert.equal(now.rows.find(r => r.project === project).api_value_usd, 100);
+    assert.equal(now.no_repository.api_value_usd, 0);
+    assert.equal(before.rows.find(r => r.project === project).api_value_usd, 50);
+  });
+
+  if (failures) { console.error(`antigravity-project-folder: ${failures} case(s) failed`); process.exitCode = 1; }
+  else console.log('antigravity-project-folder: PASS');
 } finally {
   isolated.cleanup();
 }

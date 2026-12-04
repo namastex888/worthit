@@ -495,7 +495,9 @@ and drops default ports. No-dot alias hosts, local paths, multiple origin URLs, 
 origin and unreadable configs are origin_not_supported. No remotes is no_origin; existing
 folder outside git is outside_a_repository. Antigravity resolves per conversation from the first
 local file:// folder in conversation_summaries.db workspace_uris, branchless. Missing cwd, omp/dsh
-and an Antigravity conversation without a folder are no_folder_read.
+and an Antigravity conversation without a folder are no_folder_read. A missing summaries file beside
+recent transcripts or an unknown layout is an antigravity read_failed scan error (missing_table when the
+table is absent); usage is still counted as no_folder_read.
 Absent project key on an older saved bucket means saved_before_projects.
 
 Deleted folder: sanitized Codex URL first, then versioned remembered live resolution, else
@@ -584,6 +586,9 @@ superseded_prs,unresolved_chains; implementation/review {rows,output_tokens,api_
 unlinked same counters plus by_reason (omp_no_branch,dsh_tui_no_branch,missing_branch,
 no_repository,ambiguous_branch,no_matching_branch,review_unverified,incomplete_link_evidence,
 after_merge); forges per host answered,reasons,metadata/commits/parents/diffs {complete,reasons}.
+Branchless Antigravity usage counts as no_repository with project null even when its folder
+resolves a project: never a PR candidate, never unlinked_usage on a delivery, and delivery costs
+stay a project_usage_incomplete floor. Project rows still carry its usage.
 Unlinked rows use observed model/project/UTC spend day; deliveries use completion day.
 Machine/usage floors stay separate from forge-source/completeness and first-pass eligibility.
 Only authored merged items observed in 14 days plus predecessors are known, never unseen
