@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { isolatedEnvironment } from '../../support/environment.mjs';
+import { writeAgySummaries } from '../../support/antigravity.mjs';
 
 const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -28,6 +29,7 @@ const cli = (args, store) => {
 
 try {
   // Case A: Fresh Antigravity transcript scan stores 'google' in day_model and answers all days queries.
+  writeAgySummaries(path.join(home, '.gemini/antigravity'));
   writeJsonl(path.join(home, '.gemini/antigravity/brain/conv-1/.system_generated/logs/transcript.jsonl'), [
     { created_at: '2026-11-13T10:30:00Z', model: 'gemini-4-carbon', input_tokens: 100, output_tokens: 500000 },
   ]);

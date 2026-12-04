@@ -5,6 +5,7 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isolatedEnvironment } from '../../support/environment.mjs';
+import { writeAgySummaries } from '../../support/antigravity.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const support = path.join(root, 'test/support');
@@ -383,6 +384,7 @@ c=sqlite3.connect(sys.argv[1], isolation_level=None);c.execute("BEGIN EXCLUSIVE"
   assert.deepEqual(optionalRun.scan_errors, []);
   assert.ok(optionalRun.warnings.some(w => w.includes('optional Antigravity configuration (invalid_config, 1)')));
   function requireSettingsModel(base) {
+    writeAgySummaries(path.join(base, '.gemini/antigravity'));
     const dir = path.join(base, '.gemini/antigravity/brain/example/.system_generated/logs');
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, 'transcript.jsonl'), JSON.stringify({

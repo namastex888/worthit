@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { isolatedEnvironment } from '../../support/environment.mjs';
+import { writeAgySummaries } from '../../support/antigravity.mjs';
 import { cardSpec } from '../../../src/card.mjs';
 import { strip } from '../../../src/draw.mjs';
 
@@ -88,6 +89,7 @@ try {
   writeJsonl(path.join(home, '.claude/projects/p1/s4.jsonl'), [
     { timestamp: '2026-11-13T08:32:00Z', sessionId: 's4', requestId: 'r4', message: { id: 'm4', model: 'claude-fixture-unknown', usage: { input_tokens: 100, output_tokens: 0 } } },
   ]);
+  writeAgySummaries(path.join(home, '.gemini/antigravity'));
   writeJsonl(path.join(home, '.gemini/antigravity/brain/fixture/.system_generated/logs/transcript.jsonl'), [
     { created_at: '2026-11-13T08:33:00Z', model: 'deepseek-fixture-unknown', input_tokens: 100, output_tokens: 200000 },
   ]);

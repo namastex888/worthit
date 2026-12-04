@@ -6,6 +6,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { isolatedEnvironment } from '../../support/environment.mjs';
+import { writeAgySummaries } from '../../support/antigravity.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const support = path.join(root, 'test/support');
@@ -28,6 +29,7 @@ const close = (actual, expected, label) => assert.ok(Math.abs(actual - expected)
 
 try {
   const ts = '2026-11-13T10:30:00Z';
+  writeAgySummaries(path.join(home, '.gemini/antigravity'));
   writeJsonl(path.join(home, '.gemini/antigravity/brain/conv-1/.system_generated/logs/transcript.jsonl'), [
     { created_at: ts, model: 'gemini-4-neon-high', input_tokens: 200000, cache_read_tokens: 1000000, output_tokens: 100000 },
     { created_at: ts, model: 'gemini-4-hydrogen-high', input_tokens: 100000, cache_read_tokens: 2000000, output_tokens: 300000 },

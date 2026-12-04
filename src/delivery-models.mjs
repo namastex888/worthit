@@ -110,7 +110,9 @@ export function buildDelivery(activity, g, { machines, projectFloor, start, end,
   for (const a of activity) {
     const at = time(a.hour + ':00:00Z'); if (!(at < end)) continue;
     if (a.provider === 'omp' || a.provider === 'dsh' || a.provider === 'dsh-tui') { miss(a, a.provider === 'omp' ? 'omp_no_branch' : 'dsh_tui_no_branch'); continue; }
-    if (!a.project) { miss(a, 'no_repository'); continue; }
+    // Antigravity's folder gives project stats a repository but no branch. Until a branch source exists its
+    // usage keeps the v0.56.0 delivery path: never a PR candidate, never unlinked_usage on a delivery.
+    if (!a.project || a.provider === 'antigravity' && !a.branch) { miss(a.project ? { ...a, project: null } : a, 'no_repository'); continue; }
     if (!a.branch) { miss(a, 'missing_branch', [...records.values()].filter(r => r.project === a.project)); continue; }
     const review = /^review\/pr-(\d+)-([0-9a-f]{8})$/i.exec(a.branch);
     if (a.branch.startsWith('review/pr-') && !review) { miss(a, 'review_unverified'); continue; }

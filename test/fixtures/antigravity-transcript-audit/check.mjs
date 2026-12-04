@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { isolatedEnvironment } from '../../support/environment.mjs';
+import { writeAgySummaries } from '../../support/antigravity.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const support = path.join(root, 'test/support');
@@ -19,6 +20,7 @@ const writeJsonl = (file, rows) => {
 
 try {
   // 1. Transcript-only local Antigravity (no .log or .db files).
+  writeAgySummaries(path.join(home, '.gemini/antigravity'));
   const transcript = path.join(home, '.gemini/antigravity/brain/conv-1/.system_generated/logs/transcript.jsonl');
   writeJsonl(transcript, [
     { created_at: '2026-11-13T10:30:00Z', model: 'gemini-4-carbon', input_tokens: 100, output_tokens: 500000 },
@@ -39,6 +41,7 @@ try {
 
   // 2. Remote-only Antigravity usage (0 local Antigravity files, remote SSH host has transcript usage).
   const remoteHome = path.join(tmp, 'remote-home');
+  writeAgySummaries(path.join(remoteHome, '.gemini/antigravity'));
   writeJsonl(path.join(remoteHome, '.gemini/antigravity/brain/conv-2/.system_generated/logs/transcript.jsonl'), [
     { created_at: '2026-11-13T11:00:00Z', model: 'gemini-4-carbon', input_tokens: 100, output_tokens: 250000 },
   ]);

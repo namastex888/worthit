@@ -33,6 +33,25 @@ including a zero cost and floor plan proof. The case pins the existing JSON shap
 and PR #77's partial-count wording and comparison guard. The allowance card spec
 is unchanged; this case does not launch Chrome or call a model or network service.
 
+`antigravity-project-folder` writes two synthetic Antigravity conversations and a
+`conversation_summaries.db` whose `workspace_uris` gives one of them a percent-encoded
+`file://` folder inside a synthetic checkout. That conversation's usage must resolve to the
+checkout's origin, branchless; the one with `[]` or no row stays `no_folder_read`. The folder
+holds a synthetic marker that must not appear in the scan output, in the stderr of a local or a
+fake-SSH remote scan, or in either audit log; the database is named by its `~/` label. Other cases:
+a writer holding an exclusive lock or open WAL sidecars (the scanner reads a private copy, never
+waits, gives no warning, and leaves the folder and its bytes unchanged), an absent file
+(`missing_file`), a missing table (`missing_table`), an unknown layout (`unknown_layout`) and a
+corrupt file (`read_failed`), each a project-attribution warning and never a scan error, and
+malformed rows, including one nested deeply enough to raise `RecursionError` and TEXT cells that
+are not UTF-8, which are skipped one by one while the later root is still read. A delivery case
+pins two leads and their per-lead ratios beside a branchless Antigravity row in the same project:
+delivery output equals the v0.56.0 output. A complete run (measured Claude meter, priced usage in
+both weeks, Claude and Codex leads through the forge stub) is repeated with the summaries table
+missing and the file absent: plans, pricing flags, totals comparisons, weekly safety and leads are
+unchanged, and the warning and audit log carry the class and count.
+`test/support/antigravity.mjs` writes the summaries file other Antigravity fixtures now need.
+
 `log-evidence` uses real synthetic Claude/Codex files with controlled actual mtimes.
 A 90-day scan seeds 35 stored days, a 21-day scan clears the older run-keep units,
 and actual file removal leaves 30 recent daily logs plus surviving mixed-provider

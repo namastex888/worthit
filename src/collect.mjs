@@ -592,6 +592,13 @@ export function buildData(report, g, cfg, scanInfo) {
       if (['invalid_config', 'permission_denied', 'read_failed'].includes(kind) && Number.isSafeInteger(count) && count > 0)
         metadataWarnings.push(`${machine}: optional Antigravity configuration (${kind}, ${count})`);
     }
+    // Not a scan error: the summaries database names folders, not usage, so only project attribution is a floor.
+    for (const [kind, count] of Object.entries(info.project_attribution_warnings || {})) {
+      if (!['missing_file', 'missing_table', 'unknown_layout', 'permission_denied', 'database_locked', 'read_failed'].includes(kind) || !Number.isSafeInteger(count) || count < 1) continue;
+      const note = `${machine}: Antigravity project attribution only, conversation summaries unavailable (${kind}, ${count})`;
+      metadataWarnings.push(note);
+      audit('note', note);
+    }
     const detail = diagnostics(info);
     if (detail.cache_error && !seenCacheAlias.has(rawAlias)) {
       seenCacheAlias.add(rawAlias);
