@@ -11,7 +11,9 @@ if (command === 'usagemeter') {
   const base = sha(1), target = sha(2), head = sha(3), merge = sha(4), merged = '2026-11-20T15:00:00Z';
   if (args.includes('search/issues')) {
     const q = args.find(a => a.startsWith('q=')), range = /merged:(\S+)\.\.(\S+)/.exec(q);
-    if (merged >= range[1] && merged <= range[2]) console.log(`https://api.github.com/repos/acme/app-api\t41\t${merged}\tfeat: synthetic delivery`);
+    const hit = merged >= range[1] && merged <= range[2];
+    console.log(`#page\t${hit ? 1 : 0}\tfalse`);   // the collector's -q filter prints each page's total_count and incomplete_results first
+    if (hit) console.log(`https://api.github.com/repos/acme/app-api\t41\t${merged}\tfeat: synthetic delivery`);
   } else {
     const url = new URL('https://fixture.example/' + endpoint), route = url.pathname, page = +(url.searchParams.get('page') || 0);
     let v;
