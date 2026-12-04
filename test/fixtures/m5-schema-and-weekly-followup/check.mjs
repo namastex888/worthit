@@ -65,6 +65,7 @@ assert.match(skill, /weekly_limit_usd.*measured/i);
 
 for (const text of [SCHEMA['days.result'].about, skill]) {
   assert.match(text, /has_unpriced/);
+  assert.match(text, /day_basis.*local.*utc/);
   assert.match(text, /worthit days: totals flagged 1 are at least the priced dollars shown/);
 }
 assert.match(SCHEMA.totals.fields.output_tokens_change_pct, /any scan error/);
