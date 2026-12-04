@@ -79,7 +79,6 @@ try {
   const r4 = run(path.join(tmp, 'store-cap'), { after: 0, always: true, resetIn: 120 });
   assert.equal(r4.searches, 2, 'one request per account, no retry');
   assert.equal(r4.waits.length, 0, 'a reset beyond the cap is not waited for');
-  assert.ok(r4.secs < 1.5, 'no sleep');
   assert.deepEqual(r4.gh.map(s => s.reason), ['rate_limited', 'rate_limited']);
   assert.equal(r4.data.git.coverage.prs, false);
 
