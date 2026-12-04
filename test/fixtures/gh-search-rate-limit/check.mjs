@@ -1,5 +1,5 @@
 // #185: GitHub search answers rate_limited. Fewer search requests per run, one bounded wait when GitHub names
-// the reset (Retry-After or x-ratelimit-reset), one retry, then today's rate_limited behaviour.
+// the reset (Retry-After, or x-ratelimit-reset with x-ratelimit-remaining 0), one retry, then today's rate_limited behaviour.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -19,12 +19,13 @@ Object.assign(env, {
 });
 const quote = v => "'" + v.replaceAll("'", "'\\''") + "'";
 const WAIT = /^worthit: git source rate_limited: waiting (\d+)s once, then asking again$/;
-const run = (store, limit, search = {}, extra = []) => {
+// cap: a per-case WORTHIT_TEST_WAIT_CAP_MS, to put a deadline exactly on the (shortened) cap
+const run = (store, limit, search = {}, extra = [], cap = null) => {
   for (const f of ['search-count', 'fault-count']) fs.rmSync(path.join(tmp, f), { force: true });
   const before = fs.existsSync(trace) ? fs.readFileSync(trace, 'utf8').split('\n').filter(Boolean).length : 0;
   const started = performance.now();
   const r = spawnSync(process.execPath, [path.join(root, 'bin/worthit.mjs'), '--json', '--no-files', '--days', '7', '--hosts', 'none', '--git', 'yes', '--ai', 'no'], {
-    cwd: tmp, env: { ...env, WORTHIT_HOME: store, FIXTURE_LIMIT: JSON.stringify(limit), FIXTURE_SEARCH: JSON.stringify(search), FIXTURE_EXTRA: JSON.stringify(extra) }, encoding: 'utf8', maxBuffer: 16 << 20, timeout: 60000,
+    cwd: tmp, env: { ...env, WORTHIT_HOME: store, FIXTURE_LIMIT: JSON.stringify(limit), FIXTURE_SEARCH: JSON.stringify(search), FIXTURE_EXTRA: JSON.stringify(extra), ...(cap ? { WORTHIT_TEST_WAIT_CAP_MS: String(cap) } : {}) }, encoding: 'utf8', maxBuffer: 16 << 20, timeout: 60000,
   });
   assert.equal(r.status, 0, r.stderr || r.error || r.stdout);
   const calls = fs.readFileSync(trace, 'utf8').split('\n').filter(Boolean).slice(before).map(JSON.parse);
@@ -136,6 +137,27 @@ try {
     assert.equal(r7.data.git.coverage.prs, false);
   });
 
+  // F2 (second review): x-ratelimit-reset sets a wait only when x-ratelimit-remaining is 0, and the cap is compared
+  //    with the deadline itself, before the second the sleep adds past a reset. Both cases set their own cap.
+  // 6b. A secondary limit (429, remaining 29, no Retry-After) with a reset 2 s away: no wait (GitHub asks for at least
+  //    a minute, past the cap), rate_limited, even under a 3 s cap.
+  step('6b 429 with remaining 29, no Retry-After, reset 2 s away: no wait, rate_limited', () => {
+    const r = run(path.join(tmp, 'store-secondary'), { after: 0, status: 429, remaining: 29, resetIn: 2 }, {}, [], 3000);
+    assert.equal(r.waits.length, 0, 'a reset with requests left does not set a wait');
+    assert.equal(r.searches, 3, 'first account: one ask, no retry; second account: 2 ranges');
+    classOnly(r.stderr);
+    assert.deepEqual(r.gh.map(s => s.reason ?? 'answered'), ['rate_limited', 'answered']);
+    assert.equal(r.data.git.coverage.prs, false);
+  });
+  // 6c. An exhausted bucket whose reset is exactly the cap away (1 s here, the 60 s cap shortened): wait, answered.
+  step('6c remaining 0, reset exactly at the cap: wait, answered', () => {
+    const r = run(path.join(tmp, 'store-at-cap'), { after: 0, resetIn: 1 }, {}, [], 1000);
+    assert.deepEqual(r.waits, ['worthit: git source rate_limited: waiting 2s once, then asking again'], 'the sleep adds a second past the reset');
+    assert.equal(r.searches, 5, '4 ranges plus one retry');
+    assert.ok(r.gh.every(s => s.answered));
+    assert.equal(r.data.git.coverage.prs, true);
+  });
+
   // F1: a search answered 200 is complete only when its unique rows reach total_count and no page says
   // incomplete_results. Pages hold one row each here, so every answer with rows is a multipage answer.
   const target = { author: 'coder-a', number: 1 }, key = 'github.com/example-lab/project-a#1';
@@ -173,6 +195,19 @@ try {
     s = stored(store, 'coder-a', hkey);
     assert.equal(s.has, true, 'the next run asks the history again and keeps the row');
     assert.equal(Number(s.from), NOW - 84 * DAY);
+  });
+
+  // 13. F1 (second review): every page carries exactly one #page line with exactly three fields. A second page with
+  //    no #page line (its rows still match the first page's total) or a #page line with a fourth field is
+  //    read_failed, not split: no other range for that account, neither watermark moves.
+  for (const meta of ['missing-second', 'extra']) step(`13 #page line ${meta}: read_failed, no split, no watermark`, () => {
+    const store = path.join(tmp, 'store-meta-' + meta), r = run(store, {}, { pageSize: 1, meta, target });
+    assert.deepEqual(r.gh.map(s => s.reason ?? 'answered'), ['read_failed', 'answered']);
+    assert.equal(r.data.git.coverage.prs, false);
+    assert.equal(r.searches, 3, 'first account: the 14-day range once, no halves, no history; second account: 2');
+    const s = stored(store, 'coder-a', key);
+    assert.equal(s.at, null, 'the recent mark does not move');
+    assert.equal(s.from, null, 'the history mark does not move');
   });
 
   assert.deepEqual(failures, [], 'failed cases');

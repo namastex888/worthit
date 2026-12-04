@@ -281,26 +281,31 @@ function readFailure({ stderr, timedOut, error }) {
   return 'read_failed';
 }
 // `gh api -i` writes each page's status line and headers (CRLF, ending in a blank line) before that page's body.
-// Returns the body lines and the last page's status and headers, names lowercased.
+// Returns the pages in order, each { head, lines } (head names lowercased; a body with no header block before it,
+// as without -i, is one page with head null), and the last page's head. Blank lines are not kept.
 function ghPages(out) {
-  const lines = []; let last = null, head = null;
+  const pages = []; let page = null, head = null;
   for (const raw of String(out).split('\n')) {
     const line = raw.replace(/\r$/, ''), status = /^HTTP\/[\d.]+ (\d{3})\b/.exec(line);
-    if (status) { head = last = { status: +status[1] }; continue; }
+    if (status) { head = { status: +status[1] }; pages.push(page = { head, lines: [] }); continue; }
     if (head) { const h = /^([A-Za-z0-9-]+):\s?(.*)$/.exec(line); if (h) head[h[1].toLowerCase()] = h[2]; else head = null; continue; }
-    lines.push(line);
+    if (!line) continue;
+    if (!page) pages.push(page = { head: null, lines: [] });
+    page.lines.push(line);
   }
-  return { lines, last };
+  return { pages, last: pages.length ? pages[pages.length - 1].head : null };
 }
 const rateLimited = h => !!h && (h.status === 429 || h.status === 403 && (h['retry-after'] != null || h['x-ratelimit-remaining'] === '0'));
-// how long GitHub asks to wait, in ms, or null when the answer does not say. An exhausted bucket (remaining 0) opens
-// at its reset, so a shorter Retry-After never wins over it: the later of the two is the wait.
+// how long GitHub asks to wait, or null when the answer does not say: Retry-After, and x-ratelimit-reset only when
+// x-ratelimit-remaining is 0 (an exhausted bucket opens at its reset; with both, the later one). A secondary limit with
+// neither asks for at least a minute, past the cap: no wait. `due` (ms until the later deadline) is what the cap is
+// compared with; `sleep` adds a second past a reset, since the reset is in whole seconds.
 function rateWait(h) {
   if (!rateLimited(h)) return null;
-  const waits = [], after = h['retry-after']?.trim(), reset = Number(h['x-ratelimit-reset']);
-  if (after) { const ms = /^\d+$/.test(after) ? +after * 1000 : Date.parse(after) - Date.now(); if (Number.isFinite(ms)) waits.push(ms); }
-  if (reset > 0 && (h['x-ratelimit-remaining'] === '0' || !waits.length)) waits.push(reset * 1000 - Date.now() + 1000);
-  return waits.length ? Math.max(1000, ...waits) : null;
+  const due = [], sleep = [1000], after = h['retry-after']?.trim(), reset = Number(h['x-ratelimit-reset']);
+  if (after) { const ms = /^\d+$/.test(after) ? +after * 1000 : Date.parse(after) - Date.now(); if (Number.isFinite(ms)) { due.push(ms); sleep.push(ms); } }
+  if (reset > 0 && h['x-ratelimit-remaining'] === '0') { const ms = reset * 1000 - Date.now(); due.push(ms); sleep.push(ms + 1000); }
+  return due.length ? { due: Math.max(0, ...due), sleep: Math.max(...sleep) } : null;
 }
 // what a merged pull request was, read from its title prefix (feat:, fix(scope):, docs!: ...): the convention most repositories already follow
 const KIND_ALIAS = { feature: 'feat', features: 'feat', bugfix: 'fix', hotfix: 'fix', bug: 'fix', doc: 'docs', tests: 'test', performance: 'perf', deps: 'chore', dep: 'chore', release: 'chore' };
@@ -420,8 +425,8 @@ export async function git(cfg, on) {
     if (hasLegacyGh && authors.length) audit('note', 'legacy unscoped gh watermark has no recorded author: ignoring it and backfilling per-account watermarks');
     let allGhAnswered = st.status === 0 && authors.length > 0;
     // gh asks every author's search on the active login's token, so all accounts share one search limit (30 a minute).
-    // A rate-limited answer that says when it resets (Retry-After, x-ratelimit-reset) is waited for once per run, at most
-    // 60 s, then asked once more (#185). WORTHIT_TEST_WAIT_CAP_MS only shortens the cap, for the fixtures.
+    // A rate-limited answer that says when it resets (Retry-After, or x-ratelimit-reset with x-ratelimit-remaining 0) is
+    // waited for once per run when that is at most 60 s away, then asked once more (#185). WORTHIT_TEST_WAIT_CAP_MS only shortens the cap, for the fixtures.
     const waitCap = Math.min(60000, Number(process.env.WORTHIT_TEST_WAIT_CAP_MS) || 60000);
     let waited = false;
     for (const [ai, au] of authors.entries()) { const kFrom = 'gh_kind_from_ms:' + au, kAt = 'gh_kind_fetched_ms:' + au;
@@ -429,25 +434,28 @@ export async function git(cfg, on) {
     const range = async (a, b, retried = false) => { audit('net', `gh api search/issues q="is:pr is:merged author:${au} merged:${iso(a)}..${iso(b)}" --paginate`);
       // each page prints one `#page <total_count> <incomplete_results>` line, then its rows
       const o = await runOut('gh', ['api', '-X', 'GET', 'search/issues', '-f', `q=is:pr is:merged author:${au} merged:${iso(a)}..${iso(b)}`, '-f', 'per_page=100', '--paginate', '-q', '"#page\\t\\(.total_count)\\t\\(.incomplete_results)", (.items[] | [.repository_url, .number, .pull_request.merged_at, .title] | @tsv)', '-i'], 90000);   // -i: each page's status and headers
-      const { lines, last } = ghPages(o.out);
-      const got = new Map(); let pages = 0, total = 0, incomplete = false, odd = false;
-      for (const l of lines) { const [url, n, at, ...ti] = l.split('\t');
-        if (url === '#page') { pages++; if (!/^\d+$/.test(n) || !['true', 'false'].includes(at)) odd = true; else { total = Math.max(total, +n); incomplete ||= at === 'true'; } continue; }
-        if (!url || !at) continue; const k = ('github.com/' + url.split('/repos/')[1] + '#' + n).toLowerCase(); got.set(k, [k, Date.parse(at), kindOf(ti.join(' '))]); }
+      const { pages, last } = ghPages(o.out);
+      // success needs exactly one `#page <total_count> <true|false>` line per page, with nothing more on it
+      const got = new Map(); let total = 0, incomplete = false, odd = !pages.length;
+      for (const page of pages) { let marks = 0;
+        for (const l of page.lines) { const [url, n, at, ...ti] = l.split('\t');
+          if (url === '#page') { marks++; if (ti.length || !/^\d+$/.test(n) || !['true', 'false'].includes(at)) odd = true; else { total = Math.max(total, +n); incomplete ||= at === 'true'; } continue; }
+          if (!url || !at) continue; const k = ('github.com/' + url.split('/repos/')[1] + '#' + n).toLowerCase(); got.set(k, [k, Date.parse(at), kindOf(ti.join(' '))]); }
+        if (marks !== 1) odd = true; }
       const rows = [...got.values()];
       if (o.code !== 0) {
-        const failure = rateLimited(last) ? 'rate_limited' : readFailure(o), ms = failure === 'rate_limited' ? rateWait(last) : null;
-        if (retried) return 'rate_limited';   // the one retry after a rate-limit wait: however it fails, the class stays
-        if (ms == null) return failure;
-        if (waited || ms > waitCap) { audit('note', `GitHub search rate limited: ${waited ? 'this run already waited once' : `the limit resets in ${Math.ceil(ms / 1000)}s, past the ${waitCap / 1000}s cap`}; not waiting`); return failure; }
+        const failure = rateLimited(last) ? 'rate_limited' : readFailure(o), w = failure === 'rate_limited' ? rateWait(last) : null;
+        if (retried) return 'rate_limited';   // the one retry after a rate-limit wait: a retry that exits non-zero keeps the class
+        if (w == null) return failure;
+        if (waited || w.due > waitCap) { audit('note', `GitHub search rate limited: ${waited ? 'this run already waited once' : `the limit resets in ${Math.ceil(w.due / 1000)}s, past the ${waitCap / 1000}s cap`}; not waiting`); return failure; }
         waited = true;
-        const line = `worthit: git source rate_limited: waiting ${Math.ceil(ms / 1000)}s once, then asking again`;
+        const line = `worthit: git source rate_limited: waiting ${Math.ceil(w.sleep / 1000)}s once, then asking again`;
         audit('note', line.replace(/^worthit: /, ''));
         console.error(`${process.stderr.isTTY ? '\r\x1b[K' : ''}${line}`);
-        await new Promise(resolve => setTimeout(resolve, ms));
+        await new Promise(resolve => setTimeout(resolve, w.sleep));
         return range(a, b, true);
       }
-      if (!pages || odd || rows.some(r => !Number.isFinite(r[1]))) return 'read_failed';
+      if (odd || rows.some(r => !Number.isFinite(r[1]))) return 'read_failed';
       const capped = rows.length >= 1000 || total > 1000, short = incomplete || rows.length < total;
       if ((capped || short) && b - a > DAY) { const mid = a + Math.floor((b - a) / 2); return await range(mid, b) ?? await range(a, mid); }
       if (capped) return 'page_limit';

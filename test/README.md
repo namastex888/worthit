@@ -357,15 +357,15 @@ PNG; the render wrapper exited 1, while all ten product CLI runs exited 0.
 Image generation is outside `make check`.
 
 `gh-search-rate-limit` (#185) runs the real CLI with two GitHub accounts and a stub `gh` that counts
-`gh api` search invocations and, after N of them, answers 403 with `X-Ratelimit-Remaining: 0`, `X-Ratelimit-Reset`
+`gh api` search invocations and, after N of them, answers 403 (or 429) with `X-Ratelimit-Remaining` (0 by default), `X-Ratelimit-Reset`
 and optionally `Retry-After` (headers only under `-i`, as `gh api` prints them). It asserts the invocation
 count (2 search ranges per account on an empty store, 1 with a watermark), one wait per run named on
-stderr by class only, one retry, no wait when the reset is past the cap or a short `Retry-After` comes
-with a later reset, `rate_limited` when the retry fails another way (HTTP 500, timeout), and the final
+stderr by class only, one retry, no wait when the reset is past the cap, a short `Retry-After` comes
+with a later reset or a 429 has requests left and no `Retry-After`, a wait when an exhausted bucket's reset is exactly the cap away, `rate_limited` when the retry fails another way (HTTP 500, timeout), and the final
 `rate_limited` reasons with stored PRs still counted and no per-PR comparison. The stub answers page by
 page (one row a page in the completeness cases) and prints the `#page` line the collector's `-q` filter
 asks for (`total_count`, `incomplete_results`), so it also covers a short answer, an incomplete one and a
 capped one: split once and recovered, or `read_failed` / `page_limit` at one day with neither watermark
-moving across the range, and a history range that the next run asks again. Every other `gh` search stub
+moving across the range, and a history range that the next run asks again. A page with no `#page` line, or one with a fourth field, is `read_failed` without a split. Every other `gh` search stub
 prints that `#page` line too. `WORTHIT_TEST_WAIT_CAP_MS` shortens
 the 60 s cap to 1.5 s so the check never sleeps long; it cannot raise it.

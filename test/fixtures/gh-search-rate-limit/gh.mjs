@@ -2,9 +2,11 @@
 // as `gh api --paginate -i -q <filter>` prints it: each page's status line and headers, then that page's filtered body.
 // When the collector's filter asks for total_count, each page body starts with the line the filter prints for it
 // (#page, total_count, incomplete_results); an older filter that drops them gets item rows only.
-// FIXTURE_LIMIT: past `after` search calls, answer 403 with GitHub's rate-limit headers (`always`: every later call;
-// `then`: what the call after that one answers, 500 or timeout). FIXTURE_SEARCH: page size and one fault on the
-// ranges that hold a target row (drop it from the rows, report incomplete_results, or report more than 1,000 results).
+// FIXTURE_LIMIT: past `after` search calls, answer 403 (or `status` 429) with GitHub's rate-limit headers
+// (`remaining`, default 0; `always`: every later call; `then`: what the call after that one answers, 500 or timeout).
+// FIXTURE_SEARCH: page size and one fault on the ranges that hold a target row (drop it from the rows, report
+// incomplete_results, or report more than 1,000 results), and `meta` on those ranges: `missing-second` leaves the
+// #page line off the second page, `extra` adds a fourth field to every #page line.
 import fs from 'node:fs';
 import path from 'node:path';
 const args = process.argv.slice(2), env = process.env;
@@ -25,9 +27,10 @@ if (args.join(' ') === 'auth status --hostname github.com') {
   const limit = JSON.parse(env.FIXTURE_LIMIT || '{}'), reset = Math.floor(Date.now() / 1000) + (limit.resetIn ?? 30);
   const json = { 'Content-Type': 'application/json; charset=utf-8', 'X-Ratelimit-Limit': '30', 'X-Ratelimit-Reset': String(reset), 'X-Ratelimit-Resource': 'search' };
   if (limit.after != null && n > limit.after && (limit.always || n === limit.after + 1)) {
-    head('403 Forbidden', { ...json, 'X-Ratelimit-Remaining': '0', ...(limit.retryAfter ? { 'Retry-After': limit.retryAfter } : {}) });
-    console.log(JSON.stringify({ message: 'API rate limit exceeded for user ID 1.', documentation_url: 'https://docs.github.com/rest/overview/rate-limits-for-the-rest-api', status: '403' }));
-    console.error('gh: API rate limit exceeded for user ID 1. (HTTP 403)');
+    const status = String(limit.status || 403), message = status === '429' ? 'You have exceeded a secondary rate limit.' : 'API rate limit exceeded for user ID 1.';
+    head(status === '429' ? '429 Too Many Requests' : '403 Forbidden', { ...json, 'X-Ratelimit-Remaining': String(limit.remaining ?? 0), ...(limit.retryAfter ? { 'Retry-After': limit.retryAfter } : {}) });
+    console.log(JSON.stringify({ message, documentation_url: 'https://docs.github.com/rest/overview/rate-limits-for-the-rest-api', status }));
+    console.error(`gh: ${message} (HTTP ${status})`);
     process.exit(1);
   }
   if (limit.then && n === limit.after + 2) {
@@ -44,7 +47,8 @@ if (args.join(' ') === 'auth status --hostname github.com') {
   const all = [...JSON.parse(fs.readFileSync(path.join(env.FIXTURE_SOURCES, 'pull-requests.json'), 'utf8')), ...JSON.parse(env.FIXTURE_EXTRA || '[]')]
     .filter(r => r.author === author && r.merged_at >= range[1] && r.merged_at <= range[2]);
   let rows = all, total = all.length, incomplete = false;
-  const hit = search.fault && all.some(r => r.number === search.target.number && r.author === search.target.author);
+  const hit = (search.fault || search.meta) && all.some(r => r.number === search.target.number && r.author === search.target.author);
+  const meta = hit ? search.meta : null;
   if (hit && (!search.once || count('fault-count') === 1)) {
     if (search.fault === 'drop') rows = all.filter(r => !(r.number === search.target.number && r.author === search.target.author));
     if (search.fault === 'incomplete') incomplete = true;
@@ -54,7 +58,7 @@ if (args.join(' ') === 'auth status --hostname github.com') {
   for (let p = 0; p < pages; p++) {
     head('200 OK', { ...json, 'X-Ratelimit-Remaining': String(Math.max(0, 30 - n)),
       ...(p + 1 < pages ? { Link: `<https://api.github.com/search/issues?page=${p + 2}>; rel="next"` } : {}) });
-    if (withTotals) console.log(`#page\t${total}\t${incomplete}`);
+    if (withTotals && !(meta === 'missing-second' && p === 1)) console.log(`#page\t${total}\t${incomplete}${meta === 'extra' ? '\textra' : ''}`);
     for (const r of rows.slice(p * size, (p + 1) * size)) console.log(`https://api.github.com/repos/example-lab/${r.repo}\t${r.number}\t${r.merged_at}\t${r.title}`);
   }
 } else if (args[0] === 'api' && /^repos\/[^/]+\/[^/]+\/pulls\/\d+$/.test(args[1] || '')) {
