@@ -24,6 +24,7 @@ fixture('a-pass', 'process.exitCode = 0;\n');
 fixture('b-exit-one', 'process.exitCode = 1;\n');
 fixture('c-no-check');
 fixture('d-blank', '  \n\t\n');
+fixture('constructor', 'process.exitCode = 0;\n'); // an Object.prototype name gets the default budget
 
 const line = /^fixture (\S+): (PASS|FAIL) \((.*)\)$/;
 const timed = /(^|, after )\d+\.\ds$/;
@@ -56,8 +57,9 @@ try {
   assert.match(reason(plain.results, 'b-exit-one'), /^exit 1, signal none, after \d+\.\ds$/);
   assert.match(reason(plain.results, 'c-no-check'), /^missing check\.mjs, after \d+\.\ds$/);
   assert.match(reason(plain.results, 'd-blank'), /^empty check\.mjs, after \d+\.\ds$/);
+  assert.match(reason(plain.results, 'constructor'), /^\d+\.\ds$/);
   assert.match(reason(plain.results, 'runner-durations'), /^missing fixture folder, after \d+\.\ds$/);
-  assert.equal(plain.ran, 2);
+  assert.equal(plain.ran, 3);
 
   // Setup exception: with no python3 on PATH the real environment helper throws.
   const empty = path.join(tmp, 'empty-bin');

@@ -35,7 +35,7 @@ for (const name of folders) {
     isolated = isolatedEnvironment();
     console.log(`fixture ${name}: RUN`);
     ran++;
-    const r = spawnSync(process.execPath, [check], { cwd: root, env: isolated.env, encoding: 'utf8', maxBuffer: 16 << 20, timeout: budgets[name] ?? defaultBudget });
+    const r = spawnSync(process.execPath, [check], { cwd: root, env: isolated.env, encoding: 'utf8', maxBuffer: 16 << 20, timeout: Object.hasOwn(budgets, name) ? budgets[name] : defaultBudget });
     if (r.stdout) process.stdout.write(r.stdout);
     if (r.stderr) process.stderr.write(r.stderr);
     report(name, started, r.error || r.status !== 0 ? r.error?.message || `exit ${r.status}, signal ${r.signal || 'none'}` : undefined);
