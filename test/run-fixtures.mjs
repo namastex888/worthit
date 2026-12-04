@@ -25,11 +25,13 @@ for (const name of folders) {
     isolated = isolatedEnvironment();
     console.log(`fixture ${name}: RUN`);
     ran++;
+    const started = performance.now();
     const r = spawnSync(process.execPath, [check], { cwd: root, env: isolated.env, encoding: 'utf8', maxBuffer: 16 << 20, timeout: 120000 });
+    const took = `${((performance.now() - started) / 1000).toFixed(1)}s`;
     if (r.stdout) process.stdout.write(r.stdout);
     if (r.stderr) process.stderr.write(r.stderr);
-    if (r.error || r.status !== 0) fail(name, r.error?.message || `exit ${r.status}, signal ${r.signal || 'none'}`);
-    else console.log(`fixture ${name}: PASS`);
+    if (r.error || r.status !== 0) fail(name, `${r.error?.message || `exit ${r.status}, signal ${r.signal || 'none'}`}, after ${took}`);
+    else console.log(`fixture ${name}: PASS (${took})`);
   } catch (error) { fail(name, error.message); }
   finally { isolated?.cleanup(); }
 }

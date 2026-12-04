@@ -2,7 +2,8 @@
 
 `make check` calls `node test/run-fixtures.mjs`. Every directory under `test/fixtures/`
 must contain a plain `check.mjs`. Checks run sequentially in separate processes; a failure
-names the folder, and the remaining folders still run. The regression folders listed
+names the folder, and the remaining folders still run. Each PASS or FAIL line carries the
+check's wall time, so the slow ones show in the gate output. The regression folders listed
 in `test/run-fixtures.mjs` are required, so deleting a folder or its check fails the gate too. Empty or
 whitespace-only scripts fail with the folder's name while other checks still run. Add another
 folder with a `check.mjs` to add a case; no registration or framework is needed.
