@@ -12,14 +12,15 @@ def price(b, PR, unpriced=None):
         if unpriced is not None:
             unpriced[model_id(model)] += b.get('output', 0) + b.get('lc_output', 0)
         return 0.0
+    model = b.get('model')
     if b['provider'] == 'claude':
-        model = b['model'] if isinstance(b['model'], str) else ''
+        model = model if isinstance(model, str) else ''
         context_1m = model.lower().endswith('[1m]')
         base = model[:-4] if context_1m else model
         base = re.sub(r'-(?:\d{8}|\d{4}-\d{2}-\d{2})$', '', base)
         t = PR['claude'].get(base)
         if not t or (context_1m and not t.get('context_1m')):
-            return missing(b['model'])
+            return missing(model)
         v = 0.0
         for pre in ('', 'lc_'):
             g = lambda k: t.get(pre + k, t[k])
@@ -28,7 +29,7 @@ def price(b, PR, unpriced=None):
                   + w1 * g('cache_write_1h') + b.get(pre + 'output', 0) * g('out'))
         return v / 1e6
     if b['provider'] == 'codex':
-        m = b['model'] or ''
+        m = model or ''
         t = PR['codex'].get(m) or PR['codex'].get(re.sub(r'-\d{4}-\d{2}-\d{2}$', '', m))
         if not t:
             return missing(m)
@@ -38,7 +39,7 @@ def price(b, PR, unpriced=None):
                   + b.get(pre + 'cache_write', 0) * t[pre + 'cache_write'] + b.get(pre + 'output', 0) * t[pre + 'out'])
         return v / 1e6
     if b['provider'] == 'antigravity':
-        m = agy_model(b['model'])
+        m = agy_model(model)
         if m.startswith('claude-'):
             t = PR['claude'].get(m)
             if not t:

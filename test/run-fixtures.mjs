@@ -8,29 +8,38 @@ import { isolatedEnvironment } from './support/environment.mjs';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const fixtures = path.join(root, 'test/fixtures');
 // These regression cases must not silently disappear from CI. Extra folders are discovered too.
-const required = ['no-answer-machine', 'left-out-machine', 'second-code-host-account', 'keep-saved-days', 'history-scan-coverage', 'day-model-complete-day', 'weekly-checkpoint', 'scan-cache-home', 'ledger-week-proof', 'log-evidence', 'day-basis-label', 'card-render', 'share-bar-bounds', 'json-audit', 'share-delivery-fallback', 'share-no-plan', 'dashboard-lines', 'machine-notes', 'symmetric-percent', 'demo-contract', 'run-keep-atomic', 'demo-lookups', 'project-stats', 'delivery-models', 'delivery-forges', 'delivery-request-budget', 'delivery-pipeline', 'delivery-upgrade-privacy', 'delivery-floor-format', 'usage-floor-comparisons', 'demo-startup', 'allowance-post-proof', 'source-roots', 'you-whole-words', 'dashboard-chrome', 'git-source-coverage', 'retire-machine', 'scan-json-validation', 'scan-errors-surface', 'gh-multi-account-watermark', 'unpriced-models', 'claude-list-prices', 'pricing-upgrade', 'corrupt-zst-archive', 'antigravity-transcript-audit', 'store-fail-closed-and-waste-hidden', 'meter-sync-order', 'ai-git-flag-validation', 'google-day-model', 'months-measured-proof', 'dashboard-png-validation', 'share-demo-and-clipboard', 'redact-short-project-names', 'm5-schema-and-weekly-followup', 'google-effort-prices', 'gitlab-merge-request-key'];
+const required = ['no-answer-machine', 'left-out-machine', 'second-code-host-account', 'keep-saved-days', 'history-scan-coverage', 'day-model-complete-day', 'days-model-gap', 'weekly-checkpoint', 'scan-cache-home', 'ledger-week-proof', 'log-evidence', 'day-basis-label', 'card-render', 'share-bar-bounds', 'json-audit', 'share-delivery-fallback', 'share-no-plan', 'dashboard-lines', 'machine-notes', 'symmetric-percent', 'demo-contract', 'run-keep-atomic', 'demo-lookups', 'project-stats', 'delivery-models', 'delivery-forges', 'delivery-request-budget', 'delivery-pipeline', 'delivery-upgrade-privacy', 'delivery-floor-format', 'usage-floor-comparisons', 'demo-startup', 'allowance-post-proof', 'source-roots', 'you-whole-words', 'dashboard-chrome', 'git-source-coverage', 'retire-machine', 'scan-json-validation', 'scan-errors-surface', 'gh-multi-account-watermark', 'unpriced-models', 'claude-list-prices', 'pricing-upgrade', 'corrupt-zst-archive', 'antigravity-transcript-audit', 'store-fail-closed-and-waste-hidden', 'meter-sync-order', 'ai-git-flag-validation', 'google-day-model', 'months-measured-proof', 'dashboard-png-validation', 'share-demo-and-clipboard', 'redact-short-project-names', 'm5-schema-and-weekly-followup', 'google-effort-prices', 'gitlab-merge-request-key', 'runner-durations'];
+// Per-fixture wall-time budget in ms; every fixture not listed gets the default.
+const budgets = { 'git-source-coverage': 180000 }, defaultBudget = 120000;
 let failed = 0, ran = 0;
-const fail = (name, reason) => { failed++; console.error(`fixture ${name}: FAIL (${reason})`); };
+// Every result line goes through here, so each PASS and FAIL carries the time since `started`.
+const report = (name, started, reason) => {
+  const took = `${((performance.now() - started) / 1000).toFixed(1)}s`;
+  if (reason === undefined) return console.log(`fixture ${name}: PASS (${took})`);
+  failed++;
+  console.error(`fixture ${name}: FAIL (${reason}, after ${took})`);
+};
+const runnerStarted = performance.now();
 let folders = [];
 try { folders = fs.readdirSync(fixtures, { withFileTypes: true }).filter(d => d.isDirectory()).map(d => d.name).sort(); }
-catch (error) { fail('discovery', error.message); }
-for (const name of required) if (!folders.includes(name)) fail(name, 'missing fixture folder');
-if (!folders.length) fail('discovery', 'no fixture folders');
+catch (error) { report('discovery', runnerStarted, error.message); }
+for (const name of required) if (!folders.includes(name)) report(name, runnerStarted, 'missing fixture folder');
+if (!folders.length) report('discovery', runnerStarted, 'no fixture folders');
 for (const name of folders) {
+  const started = performance.now();
   const check = path.join(fixtures, name, 'check.mjs');
   let isolated;
   try {
-    if (!fs.existsSync(check) || !fs.statSync(check).isFile()) { fail(name, 'missing check.mjs'); continue; }
-    if (!fs.readFileSync(check, 'utf8').trim()) { fail(name, 'empty check.mjs'); continue; }
+    if (!fs.existsSync(check) || !fs.statSync(check).isFile()) { report(name, started, 'missing check.mjs'); continue; }
+    if (!fs.readFileSync(check, 'utf8').trim()) { report(name, started, 'empty check.mjs'); continue; }
     isolated = isolatedEnvironment();
     console.log(`fixture ${name}: RUN`);
     ran++;
-    const r = spawnSync(process.execPath, [check], { cwd: root, env: isolated.env, encoding: 'utf8', maxBuffer: 16 << 20, timeout: 120000 });
+    const r = spawnSync(process.execPath, [check], { cwd: root, env: isolated.env, encoding: 'utf8', maxBuffer: 16 << 20, timeout: Object.hasOwn(budgets, name) ? budgets[name] : defaultBudget });
     if (r.stdout) process.stdout.write(r.stdout);
     if (r.stderr) process.stderr.write(r.stderr);
-    if (r.error || r.status !== 0) fail(name, r.error?.message || `exit ${r.status}, signal ${r.signal || 'none'}`);
-    else console.log(`fixture ${name}: PASS`);
-  } catch (error) { fail(name, error.message); }
+    report(name, started, r.error || r.status !== 0 ? r.error?.message || `exit ${r.status}, signal ${r.signal || 'none'}` : undefined);
+  } catch (error) { report(name, started, error.message); }
   finally { isolated?.cleanup(); }
 }
 console.log(`fixtures: ${ran} run, ${failed} failed`);

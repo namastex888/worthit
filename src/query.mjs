@@ -87,7 +87,7 @@ export const SCHEMA = {
     scan_errors: 'array of {machine, errors, error_count}: non-empty when any scanner/reader failed internally; makes dependent plans floors and weekly safe_to_post to false',
     unpriced_models_output_tokens: 'In run and weekly JSON, map from model ID to unpriced output tokens in the last seven days, including long-context output. Use unknown for absent IDs or values that cannot safely be shown as model IDs. Keep zero entries when usage was unpriced. Empty object when none.',
     warnings: 'array of human-readable disclosure notes (scan and cache errors, missing prices and a newer store schema)' } },
-  'days.result': { about: 'worthit days returns a bare JSON row array on stdout. Each row includes has_unpriced (MAX of the pricing flags, null when all are unknown). A 1 makes api_usd a lower bound and prints "worthit days: totals flagged 1 are at least the priced dollars shown" on stderr before the day basis. The final stderr line names the selected day basis, in terminals and pipes: "worthit days: local days (day_provider)" for total/tool without --model, or "worthit days: UTC days (day_model)" for --by model OR a --model filter (including --by total/tool). --since/--until and day/week/month grouping use that stored basis. Never compare UTC and local views per day; grouped boundaries can differ too. No dates, values or stored columns are converted.' },
+  'days.result': { about: 'worthit days returns a bare JSON row array on stdout. Each row includes day_basis (local for total/tool without --model, utc for --by model or any --model filter) and has_unpriced (MAX of the pricing flags, null when all are unknown). A 1 makes api_usd a lower bound and prints "worthit days: totals flagged 1 are at least the priced dollars shown" on stderr before the day basis. The final stderr line names the selected basis, in terminals and pipes: "worthit days: local days (day_provider)" or "worthit days: UTC days (day_model)". --since/--until and day/week/month grouping use that stored basis. Compare only matching bases; grouped boundaries can differ too. Usage without a model appears as unknown.' },
   'weekly.result': { about: 'worthit weekly [--hosts all|none|a,b] [--allow-partial] [--no-files]: fresh headless allowance scan; hosts default all, git/AI off. Fixed allowance template, no questions, browser UI, clipboard or posting. Exit 0 safe or explicitly allowed partial, 1 scan/no-data/render/audit/store failure, 3 unsafe with JSON still printed. Chrome/Chromium renders the PNG unless --no-files.', fields: {
     week: '{from, to}: YYYY-MM-DD rolling seven-day window', generated_at: 'ISO checkpoint time', text: 'fixed SHARE_TOPICS.allowance post', image: 'absolute <date>-worthit-share-allowance.png path, or null with --no-files; --demo uses synthetic data with null baseline/image and never reads or writes a store or files',
     audit_log: 'absolute <date>-worthit-audit.log path beside the PNG, same audit format as a plain scan; null with --no-files or --demo; checkpoint store still updated with --no-files',
@@ -178,24 +178,31 @@ export function run(argv, note = () => {}) {
     const g = group === 'day' ? 'day' : group === 'month' ? 'substr(day, 1, 7)' : "strftime('%G-W%V', day)", db = open();
     const normTool = tool === 'antigravity' ? 'google' : tool;
     const providerExpr = "CASE WHEN provider = 'antigravity' THEN 'google' ELSE provider END";
-    const table = by === 'model' || model ? 'day_model' : 'day_provider', keyCol = by === 'model' ? ', model' : by === 'tool' ? `, ${providerExpr} AS tool` : '';
+    const table = by === 'model' || model ? 'day_model' : 'day_provider';
+    const dayBasis = table === 'day_model' ? 'utc' : 'local';
+    const modelExpr = "COALESCE(NULLIF(NULLIF(model, '?'), ''), 'unknown')";
+    const keyCol = by === 'model' ? `, ${modelExpr} AS model` : by === 'tool' ? `, ${providerExpr} AS tool` : '';
     const where = ['day >= ?', 'day <= ?'], args = [since, until];
     if (normTool) {
       if (normTool === 'google') where.push("provider IN ('google', 'antigravity')");
       else { where.push('provider = ?'); args.push(normTool); }
     }
-    if (model) { where.push('model LIKE ?'); args.push('%' + model + '%'); }
+    if (model) {
+      where.push(`(model LIKE ? OR ${modelExpr} LIKE ?)`);
+      const pattern = '%' + model + '%';
+      args.push(pattern, pattern);
+    }
     const flag = db.prepare(`PRAGMA table_info(${table})`).all().some(c => c.name === 'has_unpriced') ? 'has_unpriced' : 'NULL';
     const source = table === 'day_model'
       ? `(SELECT day, model, ${providerExpr} AS provider, MAX(api_usd) AS api_usd, MAX(output_tokens) AS output_tokens,
           CASE WHEN COUNT(${flag})=COUNT(*) THEN MAX(${flag}) END AS has_unpriced FROM day_model GROUP BY 1,2,3)`
       : table;
     const rows = db.prepare(`SELECT ${g} AS period${keyCol}, ROUND(SUM(api_usd), 2) AS api_usd, SUM(output_tokens) AS output_tokens${table === 'day_provider' ? ', SUM(requests) AS requests' : ''}, COUNT(DISTINCT day) AS days
-      , MAX(${flag}) AS has_unpriced FROM ${source} WHERE ${where.join(' AND ')} GROUP BY 1${keyCol ? ', 2' : ''} ORDER BY 1, api_usd DESC`).all(...args);
+      , MAX(${flag}) AS has_unpriced, '${dayBasis}' AS day_basis FROM ${source} WHERE ${where.join(' AND ')} GROUP BY 1${keyCol ? ', 2' : ''} ORDER BY 1, api_usd DESC`).all(...args);
     if (by === 'total' && !tool && !model) { const gd = {}; for (const r of db.prepare(`SELECT ${g} AS period, SUM(prs) AS prs, SUM(commits) AS commits FROM day WHERE day >= ? AND day <= ? GROUP BY 1`).all(since, until)) gd[r.period] = r;
       for (const r of rows) { r.merged_prs = (gd[r.period] || {}).prs ?? null; r.commits = (gd[r.period] || {}).commits ?? null; } }
     if (rows.some(r => r.has_unpriced === 1)) note('worthit days: totals flagged 1 are at least the priced dollars shown');
-    db.close(); note(`worthit days: ${table === 'day_model' ? 'UTC' : 'local'} days (${table})`); return rows;
+    db.close(); note(`worthit days: ${dayBasis === 'utc' ? 'UTC' : 'local'} days (${table})`); return rows;
   }
   if (cmd === 'sql') {
     const q = (argv[1] || '').trim(); if (!/^(select|with)\b/i.test(q) || /;\s*\S/.test(q)) fail('only one read-only SELECT (or WITH … SELECT) statement is accepted. See `worthit schema`.');

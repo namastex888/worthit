@@ -2,7 +2,13 @@
 
 `make check` calls `node test/run-fixtures.mjs`. Every directory under `test/fixtures/`
 must contain a plain `check.mjs`. Checks run sequentially in separate processes; a failure
-names the folder, and the remaining folders still run. The regression folders listed
+names the folder, and the remaining folders still run. Each PASS or FAIL line carries the
+wall time, so the slow ones show in the gate output: `PASS (12.3s)`, `FAIL (exit 1, signal none,
+after 12.3s)`. A fixture's time starts before its folder is validated, so a missing or empty
+`check.mjs` and a setup error carry one too; a missing required folder is timed from the
+runner's start. Each check gets 120 seconds; the `budgets` table in `test/run-fixtures.mjs`
+gives a slower one more (`git-source-coverage`: 180). `runner-durations` runs a copy of the
+runner on a synthetic tree and checks that every result line is timed. The regression folders listed
 in `test/run-fixtures.mjs` are required, so deleting a folder or its check fails the gate too. Empty or
 whitespace-only scripts fail with the folder's name while other checks still run. Add another
 folder with a `check.mjs` to add a case; no registration or framework is needed.
