@@ -61,7 +61,7 @@ These fields apply to run JSON, `get` from `last.json`, weekly checkpoint JSON a
 | `plan_value.has_unpriced` | 1 with unpriced usage, 0 with complete pricing, `NULL` for legacy unknown pricing coverage. |
 | `plans[].not_compared` | Sorted unique reasons. `floor` means either endpoint has floor proof. `unpriced_model` means either endpoint has unpriced usage. Both withhold the change. `invalid_baseline` includes unknown baseline pricing. |
 | `scan_errors` | One `{machine, error_count, errors}` per answering machine with reader failures. Detail groups `{provider, class, count}` without paths. `provider` is the `tools[].key` value, `meter` or `null`. The full count may exceed the detail. Affected plans are floors and the weekly checkpoint is unsafe. Empty array when none. |
-| `warnings` | Plain-run string array explaining scan errors, cache failures, unpriced usage and a newer store schema. Empty when none. Use structured fields for decisions. |
+| `warnings` | Plain-run string array explaining scan errors, cache failures, unpriced usage, a newer store schema and unavailable Antigravity conversation summaries (project attribution only, never a scan error). Empty when none. Use structured fields for decisions. |
 | `unpriced_models_output_tokens` | In run and weekly JSON, map from model ID to unpriced output tokens in the last seven days, including long-context output. Use `unknown` for absent IDs or values that cannot safely be shown as model IDs. Keep zero entries when usage was unpriced. Empty object when none. |
 | `tools[].unpriced_output_tokens` | Output tokens from this tool in the last seven days with no supported price. Included in output totals and excluded from priced dollars. Zero alone does not establish complete pricing. Say at least for `tools[].usd` when `unpriced_output_tokens` is positive or the matching plan has `has_unpriced: true` (match by key, using `google` for `antigravity`). The plan flag covers its allowance observation. If the run lists unpriced models and input-only usage cannot be ruled out for this tool, also say at least. |
 | `weekly.safe_to_post`, `weekly.reasons` | False on a scan error or unpriced usage in a current allowance plan, as well as the existing machine, retained-unit and root blockers. `reasons` explains each blocker. `--allow-partial` changes the exit code only. |
@@ -495,9 +495,13 @@ and drops default ports. No-dot alias hosts, local paths, multiple origin URLs, 
 origin and unreadable configs are origin_not_supported. No remotes is no_origin; existing
 folder outside git is outside_a_repository. Antigravity resolves per conversation from the first
 local file:// folder in conversation_summaries.db workspace_uris, branchless. Missing cwd, omp/dsh
-and an Antigravity conversation without a folder are no_folder_read. A missing summaries file beside
-recent transcripts or an unknown layout is an antigravity read_failed scan error (missing_table when the
-table is absent); usage is still counted as no_folder_read.
+and an Antigravity conversation without a folder are no_folder_read. The summaries file names folders,
+not usage: when it is missing beside recent transcripts, unreadable, corrupt, or has no table or an
+unknown layout, that is not a scan error. Usage, proof, pricing, totals, weekly safety and delivery
+leads are unchanged; its conversations stay no_folder_read (a project attribution floor) and
+`warnings` and the audit log say "Antigravity project attribution only, conversation summaries
+unavailable (<class>, <count>)", class missing_file, missing_table, unknown_layout,
+permission_denied, database_locked or read_failed. A row that does not decode is skipped alone.
 Absent project key on an older saved bucket means saved_before_projects.
 
 Deleted folder: sanitized Codex URL first, then versioned remembered live resolution, else

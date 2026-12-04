@@ -46,6 +46,12 @@ for p in sorted(glob.glob(os.path.join(RUN, '*.json'))):
         hosts[h]['optional_config_errors'] = {kind: count for kind, count in optional.items()
                                                if kind in ('invalid_config', 'permission_denied', 'read_failed')
                                                and type(count) is int and count > 0}
+    # Antigravity's summaries database only names folders: its problems limit project attribution, never usage proof.
+    project = st.get('project_attribution_warnings')
+    if isinstance(project, dict):
+        hosts[h]['project_attribution_warnings'] = {kind: count for kind, count in project.items()
+                                                    if kind in ('missing_file', 'missing_table', 'unknown_layout', 'permission_denied', 'database_locked', 'read_failed')
+                                                    and type(count) is int and count > 0}
     ACC[h] = r.get('accounts') or {}
     homes = ACC[h].get('claude_current_login') or []
     single_login[h] = isinstance(homes, list) and len([h_ for h_ in homes if h_.get('account') not in (None, 'unattributed')]) == 1

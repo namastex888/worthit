@@ -2,8 +2,9 @@
 // (workspace_uris, a JSON list of file:// URIs). Usage of a conversation with a folder gets the
 // folder's project; a conversation without one stays no_folder_read. All data is synthetic.
 // PR #186 review: the folder never crosses SSH, the live database is never opened or locked,
-// a missing or unknown database is a classified scan error, a malformed row never stops a root,
-// and branchless Antigravity project usage never erases a delivery lead.
+// an unavailable summaries database is a classified project-attribution warning (never a scan error),
+// a malformed or undecodable row never stops a root, and branchless Antigravity project usage never
+// erases a delivery lead.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -50,6 +51,7 @@ const scan = (scanHome, extra = {}) => {
   return { s, stderr: r.stderr, stdout: r.stdout, rows: sid => s.buckets.filter(b => b.provider === 'antigravity' && b.session === sid) };
 };
 const leftovers = () => fs.readdirSync(tmp).filter(n => n.startsWith('worthit-agy-'));
+const noWarning = r => assert.equal(r.s.stats.project_attribution_warnings, undefined, 'a readable summaries copy gives no project-attribution warning');
 
 try {
   const agy = path.join(home, '.gemini/antigravity-cli');
@@ -64,6 +66,7 @@ try {
     const before = { list: listing(agy), db: bytes(db) };
     const r = scan(home);
     assert.deepEqual(r.s.errors, []);
+    noWarning(r);
     assert.equal(r.rows('conv-with-folder').length, 2);
     for (const b of r.rows('conv-with-folder')) {
       assert.equal(b.project, 'github.com/acme/app-api', 'a conversation with a folder gets that folder\'s project');
@@ -160,6 +163,7 @@ process.stdin.on('end', () => {
       const started = Date.now();
       const r = scan(lockHome);
       assert.deepEqual(r.s.errors, [], 'reading a private copy takes no lock on the original');
+      noWarning(r);
       assert.equal(r.rows('conv-lock')[0].project, 'github.com/acme/app-api');
       assert.ok(Date.now() - started < 8000, 'the scanner does not wait on the writer');
       assert.deepEqual(listing(base), before, 'nothing is written next to the live database');
@@ -179,6 +183,7 @@ process.stdin.on('end', () => {
       assert.ok(before['conversation_summaries.db-wal'] && 'conversation_summaries.db-shm' in before, 'the writer keeps WAL sidecars');
       const r = scan(walHome);
       assert.deepEqual(r.s.errors, []);
+      noWarning(r);
       assert.equal(r.rows('conv-wal')[0].project, 'github.com/acme/app-api', 'rows still in the WAL are read from the copy');
       const after = Object.fromEntries(listing(base).map(n => [n, fs.statSync(path.join(base, n)).isFile() ? bytes(path.join(base, n)) : null]));
       assert.deepEqual(after, before, 'the database and its sidecars are unchanged');
@@ -196,20 +201,25 @@ process.stdin.on('end', () => {
     assert.equal(r.rows('conv-x')[0].output, 7000);
     assert.equal(r.rows('conv-x')[0].project_why, 'no_folder_read');
     assert.deepEqual(leftovers(), []);
-    return r.s.errors;
+    // The summaries database is not a usage source: never a scan error, only a project-attribution warning.
+    assert.deepEqual(r.s.errors, [], 'an unavailable summaries database is not a scan error');
+    assert.equal(r.s.error_count, 0);
+    const db = path.join(base, 'conversation_summaries.db');
+    assert.ok(!r.stdout.includes(db) && !r.stderr.includes(db), 'the warning carries no path');
+    return r.s.stats.project_attribution_warnings;
   };
-  const only = cls => [{ provider: 'antigravity', class: cls, count: 1 }];
-  test('absent summaries file with recent transcripts is read_failed', () => {
-    assert.deepEqual(errorCase('absent', () => {}), only('read_failed'));
+  const noTable = (_, f) => { const d = new DatabaseSync(f); d.exec('CREATE TABLE other (x text)'); d.close(); };
+  test('absent summaries file is a missing_file project warning', () => {
+    assert.deepEqual(errorCase('absent', () => {}), { missing_file: 1 });
   });
-  test('missing table is missing_table', () => {
-    assert.deepEqual(errorCase('no-table', (_, f) => { const d = new DatabaseSync(f); d.exec('CREATE TABLE other (x text)'); d.close(); }), only('missing_table'));
+  test('missing table is a missing_table project warning', () => {
+    assert.deepEqual(errorCase('no-table', noTable), { missing_table: 1 });
   });
-  test('unknown layout is read_failed', () => {
-    assert.deepEqual(errorCase('no-column', (_, f) => { const d = new DatabaseSync(f); d.exec('CREATE TABLE conversation_summaries (conversation_id text, title text)'); d.close(); }), only('read_failed'));
+  test('unknown layout is an unknown_layout project warning', () => {
+    assert.deepEqual(errorCase('no-column', (_, f) => { const d = new DatabaseSync(f); d.exec('CREATE TABLE conversation_summaries (conversation_id text, title text)'); d.close(); }), { unknown_layout: 1 });
   });
-  test('corrupt file is read_failed', () => {
-    assert.deepEqual(errorCase('corrupt', (_, f) => fs.writeFileSync(f, 'not a database '.repeat(512))), only('read_failed'));
+  test('corrupt file is a read_failed project warning', () => {
+    assert.deepEqual(errorCase('corrupt', (_, f) => fs.writeFileSync(f, 'not a database '.repeat(512))), { read_failed: 1 });
   });
 
   test('malformed rows are skipped one by one, later roots still read', () => {
@@ -219,13 +229,22 @@ process.stdin.on('end', () => {
       'conv-numbers': '[1, null, {"u": "file:///x"}]', 'conv-remote-uri': '["file://elsewhere/x", "https://example.invalid/x"]', 'conv-nul': JSON.stringify(['file:///x%00y']) };
     for (const sid of [...Object.keys(bad), 'conv-good']) jsonl(transcript(cli, sid), [step('10', 1000)]);
     jsonl(transcript(ide, 'conv-ide'), [step('11', 2000)]);
-    writeAgySummaries(cli, [...Object.entries(bad), ['conv-good', uri(folder)]]);
+    jsonl(transcript(cli, 'conv-bad-utf8'), [step('10', 1000)]);
+    writeAgySummaries(cli, Object.entries(bad));
+    // TEXT cells that are not UTF-8 (in either column), stored before the valid row.
+    const raw = new DatabaseSync(path.join(cli, 'conversation_summaries.db'));
+    const hex = s => Buffer.from(s, 'latin1').toString('hex');
+    raw.exec(`INSERT INTO conversation_summaries (conversation_id, workspace_uris) VALUES ('conv-bad-utf8', CAST(X'${hex('["file:///x\xff"]')}' AS TEXT))`);
+    raw.exec(`INSERT INTO conversation_summaries (conversation_id, workspace_uris) VALUES (CAST(X'${hex('conv-\xfe')}' AS TEXT), '${uri(folder).replace(/'/g, "''")}')`);
+    raw.close();
+    writeAgySummaries(cli, [['conv-good', uri(folder)]]);
     writeAgySummaries(ide, [['conv-ide', uri(folder)]]);
     const r = scan(caseHome);
     assert.deepEqual(r.s.errors, [], 'a malformed row is not a scan error and never abandons the reader');
+    noWarning(r);
     assert.equal(r.rows('conv-good')[0].project, 'github.com/acme/app-api', 'a good row after malformed ones still resolves');
     assert.equal(r.rows('conv-ide')[0].project, 'github.com/acme/app-api', 'the later root is still read');
-    for (const sid of Object.keys(bad)) {
+    for (const sid of [...Object.keys(bad), 'conv-bad-utf8']) {
       assert.equal(r.rows(sid).length, 1, `${sid} usage is still counted`);
       assert.equal(r.rows(sid)[0].project_why, 'no_folder_read', `${sid} stays no_folder_read`);
     }
@@ -263,6 +282,81 @@ process.stdin.on('end', () => {
     assert.equal(now.rows.find(r => r.project === project).api_value_usd, 100);
     assert.equal(now.no_repository.api_value_usd, 0);
     assert.equal(before.rows.find(r => r.project === project).api_value_usd, 50);
+  });
+
+  // An otherwise complete run (measured Claude meter, priced usage in both weeks, Claude and Codex
+  // delivery leads) with the summaries database unavailable: only project attribution may change.
+  test('unavailable summaries leave proof, pricing, weekly safety and leads unchanged', () => {
+    const stub = path.join(root, 'test/fixtures/delivery-pipeline/forge-stub.mjs');
+    const pinHome = path.join(tmp, 'home-pin'), meterDir = path.join(pinHome, '.meter'), trace = path.join(tmp, 'pin-trace.jsonl');
+    const pinBin = path.join(tmp, 'pin-bin'); fs.mkdirSync(pinBin, { recursive: true });
+    for (const name of ['gh', 'glab', 'usagemeter']) { write(path.join(pinBin, name), `#!/bin/sh\nexec '${process.execPath}' '${stub}' '${name}' "$@"\n`); fs.chmodSync(path.join(pinBin, name), 0o755); }
+    fs.mkdirSync(meterDir, { recursive: true });
+    const meterDb = new DatabaseSync(path.join(meterDir, 'meter.db'));
+    meterDb.exec('CREATE TABLE pr(repo TEXT,pr INTEGER,merged_ms INTEGER); CREATE TABLE cwd_repo(repo TEXT,cwd TEXT,checked_ms INTEGER)'); meterDb.close();
+    const branch = 'feat/example', reset = Date.parse('2026-11-21T12:00:00Z') / 1000;
+    const claudeCwd = path.join(pinHome, 'web-client');
+    write(path.join(claudeCwd, '.git/config'), '[remote "origin"]\n url = https://forge.example/acme/web-client.git\n');
+    const claudeMsg = (ts, id, output, extra = {}) => ({ timestamp: ts, sessionId: 's1', requestId: 'r-' + id, ...extra, message: { id: 'm-' + id, model: 'claude-sonnet-5-5', usage: { input_tokens: 0, output_tokens: output } } });
+    jsonl(path.join(pinHome, '.claude/projects/p1/s1.jsonl'), [
+      claudeMsg('2026-11-12T10:30:00Z', 'prev', 200000),
+      claudeMsg('2026-11-19T12:00:00Z', 'pr', 100000, { cwd: claudeCwd, gitBranch: branch }),
+      claudeMsg('2026-11-20T08:30:00Z', 'now', 500000),
+    ]);
+    const reading = (ts, session, pct) => ({ ts, session, account: 'acct', model: 'claude-sonnet-5-5', seven_day: { used_percentage: pct, resets_at: reset }, five_hour: { used_percentage: 0, resets_at: reset } });
+    jsonl(path.join(pinHome, '.worthit/claude-limits.jsonl'), [reading('2026-11-20T04:00:00Z', 's1', 0), reading('2026-11-20T04:01:00Z', 's2', 0),
+      reading('2026-11-20T04:02:00Z', 's3', 0), reading('2026-11-20T08:00:00Z', 's1', 50), reading('2026-11-20T12:00:00Z', 's2', 100)]);
+    const tokens = { input_tokens: 200000, cached_input_tokens: 100000, cache_write_input_tokens: 40000, output_tokens: 69000, total_tokens: 269000 };
+    jsonl(path.join(pinHome, '.codex/sessions/synthetic-codex.jsonl'), [
+      { timestamp: '2026-11-19T12:00:00Z', type: 'session_meta', payload: { id: 'synthetic-codex', cwd: path.join(pinHome, 'app-api'), git: { branch, repository_url: 'https://github.com/acme/app-api.git' } } },
+      { timestamp: '2026-11-19T12:00:00Z', type: 'turn_context', payload: { model: 'gpt-6.2-sol' } },
+      { timestamp: '2026-11-19T12:00:00Z', type: 'event_msg', payload: { type: 'token_count', info: { total_token_usage: tokens, last_token_usage: tokens } } },
+    ]);
+    const agyBase = path.join(pinHome, '.gemini/antigravity-cli'), agyDb = path.join(agyBase, 'conversation_summaries.db');
+    jsonl(transcript(agyBase, 'conv-pin'), [{ ...step('10', 40000), created_at: '2026-11-20T10:30:00Z' }]);
+    const pinEnv = { ...env, PATH: pinBin + path.delimiter + env.PATH, HOME: pinHome, CLAUDE_CONFIG_DIR: path.join(pinHome, '.claude'), CODEX_HOME: path.join(pinHome, '.codex'),
+      METER_STATE_DIR: meterDir, FIXTURE_NOW: '2026-11-21T12:00:00Z', FIXTURE_TRACE: trace };
+    const runs = {};
+    for (const [name, setup] of [['control', () => writeAgySummaries(agyBase, [])], ['no-table', () => noTable(null, agyDb)], ['absent', () => {}]]) {
+      fs.rmSync(agyDb, { force: true });
+      setup();
+      const out = path.join(tmp, 'out-pin-' + name); fs.mkdirSync(out);
+      const runEnv = { ...pinEnv, WORTHIT_HOME: path.join(tmp, 'store-pin-' + name) };
+      const cli = args => spawnSync(process.execPath, [path.join(root, 'bin/worthit.mjs'), ...args], { cwd: out, env: runEnv, encoding: 'utf8', maxBuffer: 16 << 20, timeout: 90000 });
+      const main = cli(['--json', '--ai', 'no', '--hosts', 'none']);
+      assert.equal(main.status, 0, `${name}: ${main.stderr}`);
+      const weekly = cli(['weekly', '--hosts', 'none', '--no-files']);
+      assert.ok(weekly.stdout, `${name} weekly printed no JSON: ${weekly.stderr}`);
+      const d = JSON.parse(main.stdout);
+      runs[name] = { d, w: JSON.parse(weekly.stdout), weeklyStatus: weekly.status, log: fs.readFileSync(d.audit_log, 'utf8') };
+    }
+    const view = ({ d, w, weeklyStatus }) => ({
+      plans: d.plans.map(p => ({ key: p.key, proof: p.proof, has_unpriced: p.has_unpriced, usd_per_full_week: p.usd_per_full_week })),
+      scan_errors: d.scan_errors, unpriced: d.unpriced_models_output_tokens,
+      totals: { output_tokens_change_pct: d.totals.output_tokens_change_pct, api_value_change_pct: d.totals.api_value_change_pct, api_value_usd: d.totals.api_value_usd },
+      git: { merged_prs: d.git.merged_prs, usd_per_merged_pr: d.git.usd_per_merged_pr },
+      leads: d.projects.delivery.deliveries.map(x => ({ root: x.root, lead_model: x.lead_model, lead_api_value_usd: x.lead_api_value_usd })).sort((a, b) => a.root.localeCompare(b.root)),
+      weekly: { status: weeklyStatus, safe_to_post: w.safe_to_post, reasons: w.reasons, scan_errors: w.scan_errors, plans: w.plans.map(p => ({ plan: p.plan, proof: p.proof, has_unpriced: p.has_unpriced })) },
+    });
+    const control = view(runs.control);
+    // The control must be complete, so equal values cannot be two nulls.
+    assert.equal(control.plans.find(p => p.key === 'claude').proof, 'measured', 'control: the Claude plan is measured');
+    assert.deepEqual(control.scan_errors, []);
+    assert.notEqual(control.totals.output_tokens_change_pct, null, 'control: tokens are compared week to week');
+    assert.notEqual(control.totals.api_value_change_pct, null, 'control: API value is compared week to week');
+    assert.notEqual(control.git.usd_per_merged_pr, null, 'control: a delivery has a cost');
+    assert.deepEqual(control.leads.map(l => l.lead_model).sort(), ['claude-sonnet-5-5', 'gpt-6.2-sol'], 'control: Claude and Codex each lead a delivery');
+    assert.equal(control.weekly.safe_to_post, true, 'control: the weekly checkpoint is safe');
+    assert.ok(!runs.control.d.warnings.some(w => w.includes('Antigravity project attribution')));
+    for (const [name, kind] of [['no-table', 'missing_table'], ['absent', 'missing_file']]) {
+      assert.deepEqual(view(runs[name]), control, `${name}: usage proof, pricing, totals, weekly safety and leads are unchanged`);
+      const note = `this machine: Antigravity project attribution only, conversation summaries unavailable (${kind}, 1)`;
+      assert.ok(runs[name].d.warnings.includes(note), `${name}: warnings disclose the class and count: ${JSON.stringify(runs[name].d.warnings)}`);
+      assert.ok(runs[name].log.includes(note), `${name}: the audit log discloses the class and count`);
+      assert.ok(!runs[name].log.includes(agyBase) && !runs[name].d.warnings.join('\n').includes(agyBase), `${name}: the warning is path-free`);
+      assert.ok(runs[name].d.projects.no_repository.why_usd.no_folder_read > 0, `${name}: the conversation stays no_folder_read`);
+    }
+    assert.ok(!fs.readFileSync(trace, 'utf8').includes('unexpected'), 'the forge stub saw only expected requests');
   });
 
   if (failures) { console.error(`antigravity-project-folder: ${failures} case(s) failed`); process.exitCode = 1; }

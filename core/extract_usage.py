@@ -743,6 +743,13 @@ def agy_folder(uris):
     return None
 
 AGY_SUMMARIES = 'conversation_summaries.db'
+agy_project_warnings = Counter()
+
+def agy_project_warning(kind):
+    """The summaries database names folders, not usage: a problem reading it limits project attribution only.
+    It is counted by class, never as a scan error, and carries no path."""
+    agy_project_warnings[kind] += 1
+    stats['project_attribution_warnings'] = dict(agy_project_warnings)
 
 def agy_folders(base, root):
     """conversation id -> workspace folder, from conversation_summaries.db. Reads only the id and the folder.
@@ -755,8 +762,8 @@ def agy_folders(base, root):
     try:
         os.stat(dbp)
     except OSError as e:
-        # Recent transcripts with no summaries file: the folder source this reader expects is missing.
-        failed(None if _is_absent(e) else e, 'read_failed' if _is_absent(e) else None)
+        # Recent transcripts with no summaries file: their usage stays no_folder_read.
+        agy_project_warning('missing_file' if _is_absent(e) else error_class(e))
         return {}
     prog('antigravity', 0, 0, '~/.gemini/%s/%s' % (root, AGY_SUMMARIES))
     tmp = None
@@ -773,21 +780,23 @@ def agy_folders(base, root):
         with contextlib.closing(sqlite3.connect(uri, uri=True, timeout=0)) as c:
             tables = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             if 'conversation_summaries' not in tables:
-                failed(kind='missing_table'); return {}
+                agy_project_warning('missing_table'); return {}
             columns = {r[1] for r in c.execute('PRAGMA table_info(conversation_summaries)')}
             if not {'conversation_id', 'workspace_uris'} <= columns:
-                failed(kind='read_failed'); return {}            # an unknown layout
+                agy_project_warning('unknown_layout'); return {}
+            c.text_factory = bytes                        # decoded per row below, so one bad cell loses one row
             rows = c.execute('SELECT conversation_id, workspace_uris FROM conversation_summaries').fetchall()
     except Exception as e:
         # A copy that fails or is corrupt: transcript usage is still counted, as no_folder_read.
-        failed(e)
+        agy_project_warning(error_class(e))
         return {}
     finally:
         if tmp: shutil.rmtree(tmp, ignore_errors=True)
+    text = lambda v: v.decode('utf-8') if isinstance(v, bytes) else v
     out = {}
     for cid, uris in rows:
-        try: folder = agy_folder(uris)
-        except Exception: folder = None                   # one malformed row never stops the others
+        try: cid, folder = text(cid), agy_folder(text(uris))
+        except Exception: continue                        # one malformed or undecodable row never stops the others
         if isinstance(cid, str) and folder: out[cid] = folder
     return out
 

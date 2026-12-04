@@ -3,7 +3,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 // Antigravity keeps conversation_summaries.db next to brain/. A root with recent transcripts and no
-// summaries file is a scan error, so fixtures that write transcripts also write this file.
+// summaries file adds a project-attribution warning, so fixtures that write transcripts also write this file.
 // rows: [[conversation_id, workspace_uris text]]; titles and previews are synthetic placeholders.
 export function writeAgySummaries(base, rows = []) {
   fs.mkdirSync(base, { recursive: true });
