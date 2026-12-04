@@ -263,9 +263,12 @@ async function meterBin(on) {
   audit('write', `${tilde(bin)}  (usagemeter ${lane.version}, sha256 ${sum.slice(0, 16)}… verified)`);
   return { bin, downloaded: true, version: lane.version };
 }
+// Every gh child gets plain output: gh colours header names and account names even on a pipe when CLICOLOR_FORCE is
+// set, and GH_FORCE_TTY makes it act as if on a terminal (#185). A copy of this process's environment; ours is not changed.
+const ghEnv = () => { const env = { ...process.env, NO_COLOR: '1', CLICOLOR: '0', CLICOLOR_FORCE: '0' }; delete env.GH_FORCE_TTY; return env; };
 const runOut = (cmd, args, ms) => new Promise(resolve => {
   let out = '', stderr = '', timedOut = false;
-  const p = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+  const p = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], ...(cmd === 'gh' ? { env: ghEnv() } : {}) });
   const timer = setTimeout(() => { timedOut = true; p.kill(); }, ms);
   p.stdout.on('data', chunk => { out += chunk; });
   // Keep only enough of the private diagnostic to classify the failure.
@@ -282,13 +285,15 @@ function readFailure({ stderr, timedOut, error }) {
 }
 // `gh api -i` writes each page's status line and headers (CRLF, ending in a blank line) before that page's body.
 // Returns the pages in order, each { head, lines } (head names lowercased; a body with no header block before it,
-// as without -i, is one page with head null), and the last page's head. Blank lines are not kept.
+// as without -i, is one page with head null), and the last page's head. Blank lines are not kept. The status and
+// header lines are matched without ANSI escapes (a forced-colour gh writes `ESC[1;34mName ESC[m: value`); body lines are kept as written.
+const ANSI = /\x1b\[[0-?]*[ -\/]*[@-~]/g;
 function ghPages(out) {
   const pages = []; let page = null, head = null;
   for (const raw of String(out).split('\n')) {
-    const line = raw.replace(/\r$/, ''), status = /^HTTP\/[\d.]+ (\d{3})\b/.exec(line);
+    const line = raw.replace(/\r$/, ''), plain = line.replace(ANSI, ''), status = /^HTTP\/[\d.]+ (\d{3})\b/.exec(plain);
     if (status) { head = { status: +status[1] }; pages.push(page = { head, lines: [] }); continue; }
-    if (head) { const h = /^([A-Za-z0-9-]+):\s?(.*)$/.exec(line); if (h) head[h[1].toLowerCase()] = h[2]; else head = null; continue; }
+    if (head) { const h = /^([A-Za-z0-9-]+):\s?(.*)$/.exec(plain); if (h) head[h[1].toLowerCase()] = h[2]; else head = null; continue; }
     if (!line) continue;
     if (!page) pages.push(page = { head: null, lines: [] });
     page.lines.push(line);
@@ -410,7 +415,7 @@ export async function git(cfg, on) {
     // says incomplete_results, is asked again in halves, newer half first; a half that fails ends the range
     // every github.com account logged in to gh is you (the active one first): each is asked, and each keeps its own mark of how far back it got
     audit('run', 'gh auth status --hostname github.com   (reads the gh login; may contact github.com to check the token)');
-    const st = spawnSync('gh', ['auth', 'status', '--hostname', 'github.com'], { encoding: 'utf8', timeout: 10000 });
+    const st = spawnSync('gh', ['auth', 'status', '--hostname', 'github.com'], { encoding: 'utf8', timeout: 10000, env: ghEnv() });
     const txt = (st.stdout || '') + '\n' + (st.stderr || '');
     const logins = [...txt.matchAll(/Logged in to github\.com account (\S+)[^\n]*\n\s*- Active account: (true|false)/g)];
     const authors = [...new Set([

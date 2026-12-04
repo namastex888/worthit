@@ -7,14 +7,21 @@
 // FIXTURE_SEARCH: page size and one fault on the ranges that hold a target row (drop it from the rows, report
 // incomplete_results, or report more than 1,000 results), and `meta` on those ranges: `missing-second` leaves the
 // #page line off the second page, `extra` adds a fourth field to every #page line.
+// Colour, as gh does it: header names are written `ESC[1;34mName ESC[m: value` when CLICOLOR_FORCE is set and not 0
+// (NO_COLOR does not turn that off), or when GH_FORCE_TTY is set and neither NO_COLOR nor CLICOLOR=0 is;
+// FIXTURE_COLOR=always colours them whatever the environment says. Each trace line records the colour variables gh saw.
 import fs from 'node:fs';
 import path from 'node:path';
 const args = process.argv.slice(2), env = process.env;
-fs.appendFileSync(env.FIXTURE_TRACE, JSON.stringify({ command: 'gh', args }) + '\n');
+const seen = Object.fromEntries(['NO_COLOR', 'CLICOLOR', 'CLICOLOR_FORCE', 'GH_FORCE_TTY'].filter(k => k in env).map(k => [k, env[k]]));
+fs.appendFileSync(env.FIXTURE_TRACE, JSON.stringify({ command: 'gh', args, env: seen }) + '\n');
 const accounts = JSON.parse(env.FIXTURE_ACCOUNTS);
+const colour = env.FIXTURE_COLOR === 'always' || (!!env.CLICOLOR_FORCE && env.CLICOLOR_FORCE !== '0')
+  || (!!env.GH_FORCE_TTY && !('NO_COLOR' in env) && env.CLICOLOR !== '0');
+const name = k => colour ? `\x1b[1;34m${k}\x1b[m` : k;
 const head = (status, headers) => {
   if (!args.includes('-i') && !args.includes('--include')) return;
-  process.stdout.write(`HTTP/2.0 ${status}\r\n${Object.entries(headers).sort().map(([k, v]) => `${k}: ${v}\r\n`).join('')}\r\n`);
+  process.stdout.write(`HTTP/2.0 ${status}\r\n${Object.entries(headers).sort().map(([k, v]) => `${name(k)}: ${v}\r\n`).join('')}\r\n`);
 };
 const count = name => {
   const file = path.join(env.FIXTURE_TMP, name), n = (+(fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : 0)) + 1;

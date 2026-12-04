@@ -20,19 +20,20 @@ Object.assign(env, {
 const quote = v => "'" + v.replaceAll("'", "'\\''") + "'";
 const WAIT = /^worthit: git source rate_limited: waiting (\d+)s once, then asking again$/;
 // cap: a per-case WORTHIT_TEST_WAIT_CAP_MS, to put a deadline exactly on the (shortened) cap
-const run = (store, limit, search = {}, extra = [], cap = null) => {
+// more: extra environment for this run (the colour variables of case 14)
+const run = (store, limit, search = {}, extra = [], cap = null, more = {}) => {
   for (const f of ['search-count', 'fault-count']) fs.rmSync(path.join(tmp, f), { force: true });
   const before = fs.existsSync(trace) ? fs.readFileSync(trace, 'utf8').split('\n').filter(Boolean).length : 0;
   const started = performance.now();
   const r = spawnSync(process.execPath, [path.join(root, 'bin/worthit.mjs'), '--json', '--no-files', '--days', '7', '--hosts', 'none', '--git', 'yes', '--ai', 'no'], {
-    cwd: tmp, env: { ...env, WORTHIT_HOME: store, FIXTURE_LIMIT: JSON.stringify(limit), FIXTURE_SEARCH: JSON.stringify(search), FIXTURE_EXTRA: JSON.stringify(extra), ...(cap ? { WORTHIT_TEST_WAIT_CAP_MS: String(cap) } : {}) }, encoding: 'utf8', maxBuffer: 16 << 20, timeout: 60000,
+    cwd: tmp, env: { ...env, WORTHIT_HOME: store, FIXTURE_LIMIT: JSON.stringify(limit), FIXTURE_SEARCH: JSON.stringify(search), FIXTURE_EXTRA: JSON.stringify(extra), ...(cap ? { WORTHIT_TEST_WAIT_CAP_MS: String(cap) } : {}), ...more }, encoding: 'utf8', maxBuffer: 16 << 20, timeout: 60000,
   });
   assert.equal(r.status, 0, r.stderr || r.error || r.stdout);
   const calls = fs.readFileSync(trace, 'utf8').split('\n').filter(Boolean).slice(before).map(JSON.parse);
   const searches = calls.filter(c => c.command === 'gh' && c.args.includes('search/issues')).length;
   const stderr = r.stderr.split('\n').map(l => l.replace(/^\r\x1b\[K/, '')).filter(Boolean);
   const data = JSON.parse(r.stdout), gh = data.git.coverage.sources.filter(s => s.source.startsWith('gh:'));
-  const result = { searches, waits: stderr.filter(l => WAIT.test(l)), stderr, data, gh, secs: (performance.now() - started) / 1000 };
+  const result = { calls, searches, waits: stderr.filter(l => WAIT.test(l)), stderr, data, gh, secs: (performance.now() - started) / 1000 };
   console.log(`  ${JSON.stringify({ ...limit, ...search })}: ${searches} gh api search invocations, waits ${JSON.stringify(result.waits)}, gh ${JSON.stringify(gh.map(s => s.reason ?? 'answered'))}`);
   return result;
 };
@@ -208,6 +209,28 @@ try {
     const s = stored(store, 'coder-a', key);
     assert.equal(s.at, null, 'the recent mark does not move');
     assert.equal(s.from, null, 'the history mark does not move');
+  });
+
+  // 14. F1 (third review): gh colours header names on a pipe when CLICOLOR_FORCE is set, and a coloured name ends
+  //    the header block, losing the reset. Every gh child gets plain output (NO_COLOR=1, CLICOLOR=0, CLICOLOR_FORCE=0,
+  //    no GH_FORCE_TTY): a 429 with remaining 0 and the reset exactly at the (shortened) cap waits once and retries.
+  step('14 CLICOLOR_FORCE=1 and GH_FORCE_TTY=1: gh gets plain output, reset at the cap waits once and retries', () => {
+    const r = run(path.join(tmp, 'store-colour-env'), { after: 0, status: 429, resetIn: 1 }, {}, [], 1000, { CLICOLOR_FORCE: '1', GH_FORCE_TTY: '1' });
+    const gh = r.calls.filter(c => c.command === 'gh');
+    assert.ok(gh.some(c => c.args[0] === 'auth') && gh.some(c => c.args.includes('search/issues')), 'auth discovery and the searches ran');
+    for (const c of gh) assert.deepEqual(c.env, { NO_COLOR: '1', CLICOLOR: '0', CLICOLOR_FORCE: '0' }, `gh ${c.args.slice(0, 2).join(' ')} gets plain output`);
+    assert.deepEqual(r.waits, ['worthit: git source rate_limited: waiting 2s once, then asking again']);
+    assert.equal(r.searches, 5, '4 ranges plus one retry');
+    assert.ok(r.gh.every(s => s.answered));
+    assert.equal(r.data.git.coverage.prs, true);
+  });
+  // 14b. The header parser reads coloured header names even when colour reaches it anyway (FIXTURE_COLOR=always).
+  step('14b header names coloured whatever the env says: reset at the cap waits once and retries', () => {
+    const r = run(path.join(tmp, 'store-colour-always'), { after: 0, status: 429, resetIn: 1 }, {}, [], 1000, { FIXTURE_COLOR: 'always' });
+    assert.deepEqual(r.waits, ['worthit: git source rate_limited: waiting 2s once, then asking again']);
+    assert.equal(r.searches, 5, '4 ranges plus one retry');
+    assert.ok(r.gh.every(s => s.answered));
+    assert.equal(r.data.git.coverage.prs, true);
   });
 
   assert.deepEqual(failures, [], 'failed cases');
