@@ -39,3 +39,4 @@ cuts a release, so a version number says nothing about what a person gets.
 | [0005](0005-day-week-month.md) | Day, week and month: views and the game | Accepted |
 | [0006](0006-extra-source-roots.md) | Extra source roots | Accepted |
 | [0007](0007-scan-errors-and-unpriced-models.md) | Scan errors and unpriced models | Accepted |
+| [0008](0008-workload-export.md) | Export an inference workload | Queued |
