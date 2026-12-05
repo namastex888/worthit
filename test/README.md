@@ -375,3 +375,7 @@ cache writes: the first is read from `last_token_usage`, the second as a delta o
 total. Codex `input_tokens` already holds `cached_input_tokens` and `cache_write_input_tokens`, so
 the scan's uncached input must exclude both, the three input fields must sum to `input_tokens`,
 and `price()` with `core/prices.json` must charge each input token once (issue #203).
+Three more synthetic sessions replay the review's counterexamples: a cumulative delta with less input than
+its cache parts, a reset whose last call is itself invalid, and a cache-write key that disappears. A valid
+last call stands in for an inconsistent delta, a record with no valid split is skipped and counted in
+`stats.codex_invalid_split`, and no bucket holds a negative count.

@@ -24,18 +24,44 @@ try {
   // Second call, read as a delta of the cumulative total: 20000 = 10000 read + 6000 written + 4000 ordinary.
   const second = { input_tokens: 20000, cached_input_tokens: 10000, cache_write_input_tokens: 6000, output_tokens: 1000, reasoning_output_tokens: 0, total_tokens: 21000 };
   const total = Object.fromEntries(Object.keys(first).map(k => [k, first[k] + second[k]]));
-  const lines = [
-    { timestamp: '2026-11-11T12:00:00Z', type: 'session_meta', payload: { id: 'synthetic-cache-write', creator_account_id: 'synthetic-account' } },
-    { timestamp: '2026-11-11T12:00:00Z', type: 'turn_context', payload: { model } },
-    { timestamp: '2026-11-11T12:00:01Z', type: 'event_msg', payload: { type: 'token_count', info: { total_token_usage: first, last_token_usage: first } } },
-    { timestamp: '2026-11-11T12:05:00Z', type: 'event_msg', payload: { type: 'token_count', info: { total_token_usage: total, last_token_usage: second } } },
-  ];
-  const file = path.join(env.CODEX_HOME, 'sessions/2026/11/11/rollout-synthetic-cache-write.jsonl');
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, lines.map(l => JSON.stringify(l)).join('\n') + '\n');
+  // One synthetic session per case: [timestamp, total_token_usage, last_token_usage] per token_count record.
+  const session = (id, records) => {
+    const file = path.join(env.CODEX_HOME, `sessions/2026/11/11/rollout-${id}.jsonl`);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, [
+      { timestamp: '2026-11-11T12:00:00Z', type: 'session_meta', payload: { id, creator_account_id: 'synthetic-account' } },
+      { timestamp: '2026-11-11T12:00:00Z', type: 'turn_context', payload: { model } },
+      ...records.map(([timestamp, tot, last]) => ({ timestamp, type: 'event_msg', payload: { type: 'token_count', info: { total_token_usage: tot, last_token_usage: last } } })),
+    ].map(l => JSON.stringify(l)).join('\n') + '\n');
+  };
+  session('synthetic-cache-write', [['2026-11-11T12:00:01Z', first, first], ['2026-11-11T12:05:00Z', total, second]]);
+  // Review counterexamples to the cumulative split (input, cached read, cache write; output 0, total = input).
+  const u = (input_tokens, cached_input_tokens, cache_write_input_tokens) => ({ input_tokens, cached_input_tokens,
+    ...(cache_write_input_tokens === undefined ? {} : { cache_write_input_tokens }), output_tokens: 0, reasoning_output_tokens: 0, total_tokens: input_tokens });
+  // A: every counter grows, but the delta (10000, 10000, 20000) has less input than its two cache parts: use the valid last call.
+  session('synthetic-bad-delta', [['2026-11-11T12:00:01Z', u(300000, 90000, 180000), u(300000, 90000, 180000)],
+    ['2026-11-11T13:00:01Z', u(310000, 100000, 200000), u(300000, 100000, 200000)]]);
+  // B: input goes backwards (a reset) and the last call itself is not a valid split: skip it and count it.
+  session('synthetic-bad-last', [['2026-11-11T12:00:01Z', u(400000, 100000, 100000), u(400000, 100000, 100000)],
+    ['2026-11-11T13:00:01Z', u(300000, 290000, 20000), u(300000, 290000, 20000)]]);
+  // C: the cache-write key disappears from the next total; that is inconsistent, never a -7000 delta.
+  session('synthetic-write-gone', [['2026-11-11T12:00:01Z', u(12000, 4000, 7000), u(12000, 4000, 7000)],
+    ['2026-11-11T13:00:01Z', u(24000, 8000), u(12000, 4000)]]);
 
   const scan = run([path.join(root, 'core/extract_usage.py'), '21']);
-  const codex = scan.buckets.filter(b => b.provider === 'codex');
+  const fields = ['requests', 'input_uncached', 'cache_read', 'cache_write', 'lc_input_uncached', 'lc_cache_read', 'lc_cache_write'];
+  const of = id => Object.fromEntries(fields.map(f => [f, scan.buckets.filter(b => b.session === id).reduce((n, b) => n + (b[f] || 0), 0)]));
+  const cases = {
+    'synthetic-bad-delta': { requests: 2, input_uncached: 0, cache_read: 0, cache_write: 0, lc_input_uncached: 30000, lc_cache_read: 190000, lc_cache_write: 380000 },
+    'synthetic-bad-last': { requests: 1, input_uncached: 0, cache_read: 0, cache_write: 0, lc_input_uncached: 200000, lc_cache_read: 100000, lc_cache_write: 100000 },
+    'synthetic-write-gone': { requests: 2, input_uncached: 9000, cache_read: 8000, cache_write: 7000, lc_input_uncached: 0, lc_cache_read: 0, lc_cache_write: 0 },
+  };
+  const wrong = Object.entries(cases).filter(([id, want]) => JSON.stringify(of(id)) !== JSON.stringify(want)).map(([id]) => `${id}: ${JSON.stringify(of(id))}`);
+  const negative = scan.buckets.filter(b => Object.values(b).some(v => typeof v === 'number' && v < 0)).map(b => b.session);
+  if (negative.length) wrong.push(`negative token counts in ${[...new Set(negative)].join(', ')}`);
+  if (scan.stats.codex_invalid_split !== 1) wrong.push(`codex_invalid_split ${scan.stats.codex_invalid_split}, want 1`);
+  assert.deepEqual(wrong, [], 'an invalid split is never bucketed');
+  const codex = scan.buckets.filter(b => b.session === 'synthetic-cache-write');
   const sum = key => codex.reduce((n, b) => n + (b[key] || 0), 0);
   assert.equal(sum('requests'), 2, 'both token_count records are read');
   assert.deepEqual({ input_uncached: sum('input_uncached'), cache_read: sum('cache_read'), cache_write: sum('cache_write'), output: sum('output'), lc_input_uncached: sum('lc_input_uncached') },
@@ -53,5 +79,5 @@ print(json.dumps(sum(price(b, prices) for b in json.load(sys.stdin))))
   const usd = run(['-c', priceCode], JSON.stringify(codex));
   // (5000 * 2 + 14000 * 0.1 + 13000 * 2.5 + 3000 * 10) / 1e6. The double charge priced 18000 uncached: 0.0999.
   assert.ok(Math.abs(usd - 0.0739) < 1e-12, `each input token priced once: expected 0.0739 USD, got ${usd}`);
-  console.log('codex-cache-write-once: cache writes leave uncached input and are priced once');
+  console.log('codex-cache-write-once: cache writes leave uncached input, are priced once, and an invalid split is never bucketed');
 } finally { isolated.cleanup(); }
