@@ -124,9 +124,11 @@ Stored usage never decreases on rescan because tools prune their logs. Each usag
 field in `day_provider`, `day_model` and `history.json` keeps its maximum on every
 day. Later price cuts or dedupe fixes cannot lower days already stored; higher
 values still increase them. Git PR and commit counts keep their independent
-14-day, per-metric coverage rules. Saved machines with usage or unreadable saved scans
-stay left out after their SSH alias is removed, until retired or covered by a fresh
-answer from the same machine.
+14-day, per-metric coverage rules. A complete PR scan recounts saved SQLite days
+covered from local midnight using the deduplicated PRs, including days that now
+have zero PRs. Saved machines with usage or unreadable saved scans stay left out
+after their SSH alias is removed, until retired or covered by a fresh answer from
+the same machine.
 
 `worthit days` prints a JSON array with `day_basis` (`local` or `utc`) in each
 row. It also prints the basis on stderr, in terminals and pipes. Total/tool views use **local days** from
