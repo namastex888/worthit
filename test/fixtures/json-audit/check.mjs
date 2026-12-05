@@ -42,15 +42,15 @@ sourceCase(folder, ({ expected, tmp, home, bin, env, root, trace }) => {
     fs.mkdirSync(store); fs.mkdirSync(dir);
     const output = fs.realpathSync(dir), auditFile = path.join(output, fileName);
     fs.writeFileSync(path.join(store, 'hosts.json'), JSON.stringify({ selected: ['box-b'], retired: [] }));
-    // The real scan and pricing complete; buildData then cannot save history.
-    if (failAfterScan) fs.mkdirSync(path.join(store, 'history.json'));
+    // The real scan and pricing complete; buildData then cannot save the finished run.
+    if (failAfterScan) fs.mkdirSync(path.join(store, 'last.json'));
     if (blockAudit) fs.mkdirSync(auditFile);
     const before = trace().length;
     const r = invoke(['--json', ...(noFiles ? ['--no-files'] : [])], store, output), calls = trace().slice(before);
     assert.equal(r.status, failAfterScan || blockAudit ? 1 : 0, r.stderr || r.error || r.stdout);
     if (failAfterScan || blockAudit) {
       assert.equal(r.stdout, '', 'failed scan prints no success JSON');
-      if (failAfterScan) assert.match(r.stderr, /EISDIR.*history\.json/, 'failure really follows scan and pricing');
+      if (failAfterScan) assert.match(r.stderr, /cannot update last\.json/, 'failure really follows scan and pricing');
       if (!noFiles) assert.ok(r.stderr.includes(auditFile), 'exit 1 names its absolute audit destination');
       if (blockAudit) {
         assert.match(r.stderr, /could not write audit log/);
