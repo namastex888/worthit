@@ -16,6 +16,7 @@ if (command === 'usagemeter') {
   }
   // gh search: rows as [repository, number], as the collector's -q template prints them (tab-separated).
   if (spec.gh && args[0] === 'api' && args[1] === '-X' && args[2] === 'GET' && args[3] === 'search/issues') {
+    console.log(`#page\t${spec.gh.length}\tfalse`);   // each page's total_count and incomplete_results come first
     for (const [repo, n] of spec.gh) console.log([`https://api.github.com/repos/${repo}`, n, spec.at, 'fix: synthetic pull request'].join('\t'));
     process.exit(0);
   }
