@@ -869,6 +869,13 @@ export function buildData(report, g, cfg, scanInfo) {
     const upV = db.prepare('INSERT OR REPLACE INTO plan_value (day, provider, plan, usd_per_full_week, times_plan_price, stretches, proof, source_roots, has_unpriced) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
     for (const [k, o] of Object.entries(dp)) { const [day, provider] = k.split('|'); upP.run(day, provider, +o.usd.toFixed(2), Math.round(o.out), o.req, o.flag); }
     for (const [k, o] of Object.entries(hist.days)) upD.run(k, o.prs || 0, o.commits || 0, +gitCovered(k, 'prs'), +gitCovered(k, 'commits'));
+    if (g?.coverage?.prs) {
+      // A legacy SQLite-only day can have a saved count even when this recount found no PRs for it.
+      const savedDays = db.prepare('SELECT day, commits FROM day WHERE day BETWEEN ? AND ? AND prs <> 0').all(dayKey(w0), dayKey(now));
+      for (const { day, commits } of savedDays) {
+        if (!Object.hasOwn(hist.days, day) && gitCovered(day, 'prs')) upD.run(day, 0, commits, 1, 0);
+      }
+    }
     for (const p of plans) upV.run(dayKey(now), p.key, p.plan, p.usd_per_full_week, p.times_plan_price, p.stretches || 1, p.proof, JSON.stringify(sourceRoots), +p.has_unpriced);
     const upM = db.prepare(`INSERT INTO day_model (day,model,provider,output_tokens,api_usd,has_unpriced) VALUES (?,?,?,?,?,?)
       ON CONFLICT(day,model,provider) DO UPDATE SET output_tokens=MAX(output_tokens,excluded.output_tokens),

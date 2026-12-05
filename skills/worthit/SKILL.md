@@ -158,7 +158,9 @@ context may contain only cwd. An unavailable session/file recency query keeps MA
 conservatively while readable checkouts still contribute live git-log counts.
 Within git's 14-day window, each metric replaces stored daily counts only with full
 coverage. Otherwise `history.json` and SQLite `day` keep the per-metric MAX, also
-outside the window. Name sources with `answered: false` when reporting failures;
+outside the window. On a complete PR scan, saved SQLite days covered from local
+midnight are recounted from the deduplicated PRs, including days that now have
+zero PRs. Name sources with `answered: false` when reporting failures;
 use the audit note to explain no-checkout retention. The audit log names each
 source's answer, failure or skip too.
 
