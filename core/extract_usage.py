@@ -676,7 +676,8 @@ def codex():
                 if not any(d.values()): continue
                 b = buckets[('codex', str(last_reset), model, effort, ts[:13], s, a, *resolve_project(cwd, repo), branch or '')]
                 lc = 'lc_' if (lu.get('input_tokens') or d['input_tokens']) > 272000 else ''   # OpenAI long-context tier: >272K input per request
-                b[lc + 'input_uncached'] += d['input_tokens'] - d['cached_input_tokens']
+                # input_tokens already holds cache reads and cache writes (usage.input_tokens_details is its breakdown)
+                b[lc + 'input_uncached'] += d['input_tokens'] - d['cached_input_tokens'] - d['cache_write_input_tokens']
                 b[lc + 'cache_read'] += d['cached_input_tokens']
                 b[lc + 'cache_write'] += d['cache_write_input_tokens']
                 b[lc + 'output'] += d['output_tokens']            # includes reasoning
@@ -1023,7 +1024,7 @@ for name, fn in (('claude', claude), ('codex', codex), ('antigravity', antigravi
 reader = 'claude'
 res['accounts'] = {'claude_current_login': claude_account(), 'antigravity': agy_info}
 res['token_semantics'] = {
-    'input_uncached': 'fresh input, excludes cached (codex: input_tokens - cached_input_tokens)',
+    'input_uncached': 'fresh input, excludes cached (codex: input_tokens - cached_input_tokens - cache_write_input_tokens)',
     'cache_read': 'cached input read', 'cache_write': 'cache creation (claude; codex if reported)',
     'output': 'output; codex includes reasoning, claude includes thinking', 'reasoning': 'subset of output where reported'}
 # 'account' keeps its old meaning (claude: tag, codex: reset anchor, agy: root) so merge_usage.py still works;
