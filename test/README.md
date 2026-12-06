@@ -389,6 +389,7 @@ list price, the suffixed id keeps its own `day_model` row, and it is not in
 
 `settings-unparsable` writes a synthetic `settings.json` with a trailing comma and a known key, then runs
 `install-skill` with a stub `npx`, which saves `skill: installed`. The file's bytes must stay unchanged and
-stderr must hold exactly one line naming the file as unparsable, without its contents. A `share` run on the
-same file keeps the defaults and says once that the file was ignored. A missing file is still created by
+stderr must hold exactly one line naming the file as unparsable, without its contents or any directory. The
+demo dashboard on the same store prints no settings warning and the same output as without the file. A `share` run
+on the same file keeps the defaults and says once that the file was ignored. A missing file is still created by
 the save, and a parsable one keeps its keys (issue #218).
