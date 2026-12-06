@@ -31,6 +31,12 @@ try {
     // Two copies of one request: the copy with a model owns it (its model, input and cache), even when it comes second.
     { type: 'assistant', timestamp: '2026-11-13T08:52:00Z', sessionId: 's6', requestId: 'r7', message: { id: 'm7', role: 'assistant', usage: { input_tokens: 7, cache_read_input_tokens: 9, output_tokens: 10 } } },
     { type: 'assistant', timestamp: '2026-11-13T08:52:00Z', sessionId: 's6', requestId: 'r7', message: { id: 'm7', role: 'assistant', model: 'claude-sonnet-5-5', usage: { input_tokens: 400, output_tokens: 20000 } } },
+    // The model-less copy has the larger output: the request keeps output 900 and so does its session.
+    { type: 'assistant', timestamp: '2026-11-13T08:53:00Z', sessionId: 's7', requestId: 'r8', message: { id: 'm8', role: 'assistant', usage: { input_tokens: 5, output_tokens: 900 } } },
+    { type: 'assistant', timestamp: '2026-11-13T08:53:00Z', sessionId: 's7', requestId: 'r8', message: { id: 'm8', role: 'assistant', model: 'claude-sonnet-5-5', usage: { input_tokens: 50, output_tokens: 100 } } },
+    // The two copies are in different sessions: the session that held only the model-less copy is gone.
+    { type: 'assistant', timestamp: '2026-11-13T08:54:00Z', sessionId: 's8', requestId: 'r9', message: { id: 'm9', role: 'assistant', usage: { input_tokens: 3, output_tokens: 30 } } },
+    { type: 'assistant', timestamp: '2026-11-13T08:54:00Z', sessionId: 's9', requestId: 'r9', message: { id: 'm9', role: 'assistant', model: 'claude-sonnet-5-5', usage: { input_tokens: 60, output_tokens: 60 } } },
   ]);
   // The meter of the unpriced-models fixture: two clean stretches, so the plan is measured when pricing is complete.
   writeJsonl(path.join(home, '.worthit/claude-limits.jsonl'), [
@@ -52,14 +58,20 @@ try {
   const sum = (rows, key) => rows.reduce((n, b) => n + (b[key] || 0), 0);
   const fields = ['requests', 'input_uncached', 'cache_read', 'output'];
   const totals = rows => Object.fromEntries(fields.map(f => [f, sum(rows, f)]));
-  want('claude totals (synthetic skipped)', totals(claude), { requests: 5, input_uncached: 2900, cache_read: 700, output: 2020540 });
+  want('claude totals (synthetic skipped)', totals(claude), { requests: 7, input_uncached: 3010, cache_read: 700, output: 2021500 });
   want('unknown row', totals(claude.filter(b => b.model === 'unknown')), { requests: 2, input_uncached: 500, cache_read: 700, output: 540 });
   want('user record with usage', totals(claude.filter(b => b.session === 's4')), { requests: 0, input_uncached: 0, cache_read: 0, output: 0 });
   want('empty-string model', claude.filter(b => b.session === 's5').map(b => [b.model, b.requests, b.input_uncached, b.output]), [['unknown', 1, 200, 40]]);
   want('two copies, model-less first', claude.filter(b => b.session === 's6').map(b => [b.model, b.requests, b.input_uncached, b.cache_read, b.output]), [['claude-sonnet-5-5', 1, 400, 0, 20000]]);
+  const sessTokens = id => scan.sessions.filter(x => x.provider === 'claude' && x.id === id).map(x => x.tokens);
+  want('model-less output 900, then a model', claude.filter(b => b.session === 's7').map(b => [b.model, b.requests, b.input_uncached, b.output]), [['claude-sonnet-5-5', 1, 50, 900]]);
+  want('session s7 tokens carry output 900', sessTokens('s7'), [950]);
+  want('copies in two sessions', claude.filter(b => ['s8', 's9'].includes(b.session)).map(b => [b.session, b.model, b.requests, b.input_uncached, b.output]), [['s9', 'claude-sonnet-5-5', 1, 60, 60]]);
+  want('session of the moved copy', sessTokens('s8'), []);
+  want('session s9 tokens', sessTokens('s9'), [120]);
   want('no empty rows', claude.filter(b => !b.requests).length, 0);
   want('models', [...new Set(claude.map(b => b.model))].sort(), ['claude-sonnet-5-5', 'unknown']);
-  want('claude_messages', scan.stats.claude_messages, 5);
+  want('claude_messages', scan.stats.claude_messages, 7);
 
   // Layer 2: the run JSON.
   const outDir = path.join(tmp, 'out'); fs.mkdirSync(outDir);
@@ -68,6 +80,7 @@ try {
   });
   assert.equal(r.status, 0, r.stderr);
   const D = JSON.parse(r.stdout);
+  want('tools[].sessions for Claude', D.tools.find(t => t.key === 'claude')?.sessions, 6);
   want('unpriced_models_output_tokens', D.unpriced_models_output_tokens, { unknown: 540 });
   const plan = (D.plans || []).find(p => p.key === 'claude');
   want('claude plan proof', plan?.proof, 'floor');

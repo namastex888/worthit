@@ -533,7 +533,7 @@ def claude():
                 files.setdefault(os.path.realpath(f), acct_tag)   # ~/.claude-2/projects is often a symlink to ~/.claude/projects
     _fl = list(recent(files))
     stats['claude_files'] = len(_fl)
-    seen, seen_ev, nomodel = {}, set(), {}            # nomodel: key -> what a model-less copy booked, taken back when a copy with a model follows
+    seen, seen_ev, nomodel, nbook = {}, set(), {}, Counter()   # nomodel: key -> what a model-less copy booked, taken back when a copy with a model follows; nbook: bookings per session
     for _i, f in enumerate(_fl):
         acct = files[f]
         try:
@@ -577,7 +577,8 @@ def claude():
                     delta[plc + 'output'] = po                    # output as raised by later copies
                     for f2, v in delta.items(): pb[f2] -= v
                     if not any(pb.values()): del buckets[pkey]
-                    sessions[('claude', psid)]['tokens'] -= ptok
+                    sessions[('claude', psid)]['tokens'] -= ptok; nbook[psid] -= 1
+                    if not nbook[psid]: del sessions[('claude', psid)]   # its only booking moved: the session is not counted
                 cc = u.get('cache_creation') or {}
                 od = u.get('output_tokens_details') or {}
                 key = ('claude', acct, model, o.get('effort') or o.get('perTurnEffort') or '', ts[:13], sid, acct, *resolve_project(o.get('cwd')), o.get('gitBranch') or ''); b = buckets[key]; before = None if m.get('model') else dict(b)
@@ -593,7 +594,7 @@ def claude():
                 if o.get('isSidechain'): b['subagent_requests'] += 1
                 if po > out: b[lc + 'output'] += po - out; seen[k] = (b, po, lc)
                 if before is not None: nomodel[k] = (key, sid, i + cw + cr + out, {f2: v - before.get(f2, 0) for f2, v in b.items() if v != before.get(f2, 0)})
-                sess('claude', sid, ts, i + cw + cr + out, cwd=o.get('cwd'), branch=o.get('gitBranch'), account=acct)
+                nbook[sid] += 1; sess('claude', sid, ts, i + cw + cr + max(out, po), cwd=o.get('cwd'), branch=o.get('gitBranch'), account=acct)
     stats['claude_messages'] = len(seen)
 
 def claude_account():
