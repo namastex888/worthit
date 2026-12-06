@@ -567,14 +567,25 @@ def claude():
                 k = h64((m.get('id') or '') + '|' + (o.get('requestId') or o.get('uuid') or ''))
                 if k in seen and not (m.get('model') and k in nomodel):
                     stats['claude_dupes'] += 1
-                    pb, po, plc = seen[k]; no = u.get('output_tokens') or 0
+                    pb, po, plc, prior_thinking, booked_sid = seen[k]
+                    no = u.get('output_tokens') or 0
                     if no > po:
-                        pb[plc + 'output'] += no - po; seen[k] = (pb, no, plc); stats['claude_output_raised'] += 1
+                        output_raise = no - po
+                        thinking = max(prior_thinking, (u.get('output_tokens_details') or {}).get('thinking_tokens') or 0)
+                        pb[plc + 'output'] += output_raise
+                        pb['reasoning'] += thinking - prior_thinking
+                        sessions[('claude', booked_sid)]['tokens'] += output_raise
+                        seen[k] = (pb, no, plc, thinking, booked_sid)
+                        stats['claude_output_raised'] += 1
                     continue
                 po = 0
                 if k in seen:                                     # the copy with a model owns the request, whichever came first (#191)
-                    stats['claude_dupes'] += 1; _, po, plc = seen.pop(k); pkey, psid, ptok, delta = nomodel.pop(k); pb = buckets[pkey]
-                    delta[plc + 'output'] = po                    # output as raised by later copies
+                    stats['claude_dupes'] += 1
+                    pb, po, plc, prior_thinking, _ = seen.pop(k)
+                    pkey, psid, ptok, delta = nomodel.pop(k)
+                    ptok += po - delta.get(plc + 'output', 0)     # include any raises when undoing the old booking
+                    delta[plc + 'output'] = po
+                    delta['reasoning'] = prior_thinking
                     for f2, v in delta.items(): pb[f2] -= v
                     if not any(pb.values()): del buckets[pkey]
                     sessions[('claude', psid)]['tokens'] -= ptok; nbook[psid] -= 1
@@ -585,14 +596,15 @@ def claude():
                 i, cw, cr, out = (u.get('input_tokens') or 0, u.get('cache_creation_input_tokens') or 0,
                                   u.get('cache_read_input_tokens') or 0, u.get('output_tokens') or 0)
                 lc = 'lc_' if i + cw + cr > 100000 else ''        # Anthropic long-context tier (Haiku 5.5): prompt over 100K
-                seen[k] = (b, out, lc)
+                thinking = od.get('thinking_tokens') or 0
+                seen[k] = (b, max(out, po), lc, thinking, sid)
                 b[lc + 'input_uncached'] += i; b[lc + 'cache_write'] += cw; b[lc + 'cache_read'] += cr; b[lc + 'output'] += out
                 b[lc + 'cache_write_1h'] += cc.get('ephemeral_1h_input_tokens') or 0
                 b[lc + 'cache_write_5m'] += cc.get('ephemeral_5m_input_tokens') or 0
-                b['reasoning'] += od.get('thinking_tokens') or 0
+                b['reasoning'] += thinking
                 b['requests'] += 1
                 if o.get('isSidechain'): b['subagent_requests'] += 1
-                if po > out: b[lc + 'output'] += po - out; seen[k] = (b, po, lc)
+                if po > out: b[lc + 'output'] += po - out
                 if before is not None: nomodel[k] = (key, sid, i + cw + cr + out, {f2: v - before.get(f2, 0) for f2, v in b.items() if v != before.get(f2, 0)})
                 nbook[sid] += 1; sess('claude', sid, ts, i + cw + cr + max(out, po), cwd=o.get('cwd'), branch=o.get('gitBranch'), account=acct)
     stats['claude_messages'] = len(seen)
