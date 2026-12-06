@@ -379,3 +379,10 @@ Three more synthetic sessions replay the review's counterexamples: a cumulative 
 its cache parts, a reset whose last call is itself invalid, and a cache-write key that disappears. A valid
 last call stands in for an inconsistent delta, a record with no valid split is skipped and counted in
 `stats.codex_invalid_split`, and no bucket holds a negative count.
+
+`antigravity-claude-effort-price` writes one synthetic Antigravity transcript with `claude-opus-5-5-high`
+next to `claude-opus-5-5` (same tokens). Antigravity logs Claude with an effort suffix (`-low`, `-medium`,
+`-high`, `-xhigh`), and Anthropic's rate does not vary by effort, so both rows carry the `claude-opus-5-5`
+list price, the suffixed id keeps its own `day_model` row, and it is not in
+`unpriced_models_output_tokens` (issue #215). Two controls stay unpriced under the id as logged:
+`claude-9-test-high` (unknown base) and `claude-opus-5-5-turbo` (not an effort level).
