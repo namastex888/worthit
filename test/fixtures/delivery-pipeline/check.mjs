@@ -25,8 +25,9 @@ try {
     { timestamp, sessionId: 'synthetic-claude', requestId: 'request-1', cwd: claudeCwd, gitBranch: branch,
       message: { id: 'message-1', model: 'claude-sonnet-5-5', usage: { output_tokens: 100000 } } },
   ]);
-  const short = { input_tokens: 200000, cached_input_tokens: 100000, cache_write_input_tokens: 40000, output_tokens: 69000, total_tokens: 269000 };
-  const long = { input_tokens: 500000, cached_input_tokens: 100000, cache_write_input_tokens: 40000, output_tokens: 12000, total_tokens: 512000 };
+  // input_tokens holds cache reads and writes (#203): 100000 read + 40000 written + the ordinary rest.
+  const short = { input_tokens: 240000, cached_input_tokens: 100000, cache_write_input_tokens: 40000, output_tokens: 69000, total_tokens: 309000 };
+  const long = { input_tokens: 540000, cached_input_tokens: 100000, cache_write_input_tokens: 40000, output_tokens: 12000, total_tokens: 552000 };
   const total = Object.fromEntries(Object.keys(short).map(key => [key, short[key] + long[key]]));
   const astraCwd = path.join(home, 'sandbox');
   fs.mkdirSync(astraCwd);

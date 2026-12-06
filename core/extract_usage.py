@@ -594,6 +594,12 @@ def claude_account():
         return []
 
 # ---------------- Codex ----------------
+CODEX_KEYS = ('input_tokens', 'cached_input_tokens', 'cache_write_input_tokens', 'output_tokens', 'reasoning_output_tokens')
+
+def codex_split_ok(u):
+    """Every count, and the ordinary input left after cache reads and writes, is zero or more."""
+    return min(u.values()) >= 0 and u['input_tokens'] - u['cached_input_tokens'] - u['cache_write_input_tokens'] >= 0
+
 def codex():
     login_of = {}
     for home, lt in codex_homes():
@@ -664,19 +670,23 @@ def codex():
                 if k in seen:
                     stats['codex_dupes'] += 1; prev = tot; continue
                 seen.add(k)
-                d = {}
                 lu = (p.get('info') or {}).get('last_token_usage') or {}
                 if prev is not None and tot == prev: continue          # meter-only update, no new usage
                 # a forked/resumed file starts with the parent's cumulative total: count only its last call, never the baseline
                 reset = prev is None or any((tot.get(x) or 0) < (prev.get(x) or 0) for x in tot)
-                for x in ('input_tokens', 'cached_input_tokens', 'cache_write_input_tokens', 'output_tokens', 'reasoning_output_tokens'):
-                    d[x] = (lu.get(x) or 0) if reset else (tot.get(x) or 0) - (prev.get(x) or 0)
+                last = {x: lu.get(x) or 0 for x in CODEX_KEYS}
+                d = last if reset else {x: (tot.get(x) or 0) - (prev.get(x) or 0) for x in CODEX_KEYS}
                 if reset: stats['codex_baseline_skipped'] += 1
                 prev = tot
+                # an inconsistent delta (a key that disappears reads as a negative one) falls back to a valid last call
+                if not codex_split_ok(d):
+                    d = last if not reset and codex_split_ok(last) and any(last.values()) else None
+                    if d is None: stats['codex_invalid_split'] += 1; continue
                 if not any(d.values()): continue
                 b = buckets[('codex', str(last_reset), model, effort, ts[:13], s, a, *resolve_project(cwd, repo), branch or '')]
                 lc = 'lc_' if (lu.get('input_tokens') or d['input_tokens']) > 272000 else ''   # OpenAI long-context tier: >272K input per request
-                b[lc + 'input_uncached'] += d['input_tokens'] - d['cached_input_tokens']
+                # input_tokens already holds cache reads and cache writes (usage.input_tokens_details is its breakdown)
+                b[lc + 'input_uncached'] += d['input_tokens'] - d['cached_input_tokens'] - d['cache_write_input_tokens']
                 b[lc + 'cache_read'] += d['cached_input_tokens']
                 b[lc + 'cache_write'] += d['cache_write_input_tokens']
                 b[lc + 'output'] += d['output_tokens']            # includes reasoning
@@ -1023,7 +1033,7 @@ for name, fn in (('claude', claude), ('codex', codex), ('antigravity', antigravi
 reader = 'claude'
 res['accounts'] = {'claude_current_login': claude_account(), 'antigravity': agy_info}
 res['token_semantics'] = {
-    'input_uncached': 'fresh input, excludes cached (codex: input_tokens - cached_input_tokens)',
+    'input_uncached': 'fresh input, excludes cached (codex: input_tokens - cached_input_tokens - cache_write_input_tokens)',
     'cache_read': 'cached input read', 'cache_write': 'cache creation (claude; codex if reported)',
     'output': 'output; codex includes reasoning, claude includes thinking', 'reasoning': 'subset of output where reported'}
 # 'account' keeps its old meaning (claude: tag, codex: reset anchor, agy: root) so merge_usage.py still works;

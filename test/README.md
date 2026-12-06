@@ -369,3 +369,13 @@ capped one: split once and recovered, or `read_failed` / `page_limit` at one day
 moving across the range, and a history range that the next run asks again. A page with no `#page` line, or one with a fourth field, is `read_failed` without a split. Every other `gh` search stub
 prints that `#page` line too. `WORTHIT_TEST_WAIT_CAP_MS` shortens
 the 60 s cap to 1.5 s so the check never sleeps long; it cannot raise it.
+
+`codex-cache-write-once` writes one synthetic Codex session whose two `token_count` records carry
+cache writes: the first is read from `last_token_usage`, the second as a delta of the cumulative
+total. Codex `input_tokens` already holds `cached_input_tokens` and `cache_write_input_tokens`, so
+the scan's uncached input must exclude both, the three input fields must sum to `input_tokens`,
+and `price()` with `core/prices.json` must charge each input token once (issue #203).
+Three more synthetic sessions replay the review's counterexamples: a cumulative delta with less input than
+its cache parts, a reset whose last call is itself invalid, and a cache-write key that disappears. A valid
+last call stands in for an inconsistent delta, a record with no valid split is skipped and counted in
+`stats.codex_invalid_split`, and no bucket holds a negative count.
