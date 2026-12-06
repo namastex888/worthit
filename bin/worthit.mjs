@@ -86,8 +86,12 @@ if (argv.includes('--ai') && !VALID_AI.includes(F_AI)) { console.error(`worthit:
 if (argv.includes('--git') && !VALID_GIT.includes(F_GIT)) { console.error(`worthit: invalid --git value "${F_GIT ?? ''}". Use: ${VALID_GIT.join(', ')}.`); process.exit(2); }
 // the agent skill (skills/worthit/SKILL.md in this package and in the repo): installed into the person's coding agents with the skills CLI
 const SKILL_CMD = ['npx', '-y', 'skills', 'add', 'namastex888/worthit', '-s', 'worthit', '-g', '-y'], SETTINGS_FILE = path.join(HOME, 'settings.json');
-const settings = () => { try { return JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); } catch { return {}; } };
-const saveSettings = patch => { try { fs.mkdirSync(HOME, { recursive: true }); fs.writeFileSync(SETTINGS_FILE, JSON.stringify({ ...settings(), ...patch })); } catch { /* not fatal */ } };
+// a settings.json that exists but cannot be read or parsed is never overwritten; one stderr line says so (never its contents)
+const readSettings = () => { try { return { value: JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')) }; } catch (e) { return e.code === 'ENOENT' ? { value: {} } : { bad: e instanceof SyntaxError ? 'parsed' : 'read' }; } };
+const settingsWarned = new Set(), settingsWarn = (kind, line) => { if (!settingsWarned.has(kind)) { settingsWarned.add(kind); console.error(line); } };
+const settings = () => { const s = readSettings(); if (s.bad) settingsWarn('read', `worthit: ${SETTINGS_FILE} could not be ${s.bad}; it was ignored.`); return s.value || {}; };
+const saveSettings = patch => { const s = readSettings(); if (s.bad) return settingsWarn('save', `worthit: ${SETTINGS_FILE} could not be ${s.bad}; settings were not saved. Repair or remove it.`);
+  try { fs.mkdirSync(HOME, { recursive: true }); fs.writeFileSync(SETTINGS_FILE, JSON.stringify({ ...s.value, ...patch })); } catch { /* not fatal */ } };
 if (argv[0] === 'install-skill') { const r = spawnSync(SKILL_CMD[0], SKILL_CMD.slice(1), { stdio: 'inherit' }); if (r.status === 0) saveSettings({ skill: 'installed', skill_at: new Date().toISOString() }); process.exit(r.status ?? 1); }
 const TTY = !!process.stdin.isTTY && !JSON_MODE;
 const AGENTS = [{ id: 'claude', cli: 'claude', label: 'Claude Sonnet 5.5', model: 'claude-sonnet-5-5' }, { id: 'codex', cli: 'codex', label: 'GPT-6.1 Sol', model: 'gpt-6.1-sol' },

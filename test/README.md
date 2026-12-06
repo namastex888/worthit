@@ -386,3 +386,9 @@ next to `claude-opus-5-5` (same tokens). Antigravity logs Claude with an effort 
 list price, the suffixed id keeps its own `day_model` row, and it is not in
 `unpriced_models_output_tokens` (issue #215). Two controls stay unpriced under the id as logged:
 `claude-9-test-high` (unknown base) and `claude-opus-5-5-turbo` (not an effort level).
+
+`settings-unparsable` writes a synthetic `settings.json` with a trailing comma and a known key, then runs
+`install-skill` with a stub `npx`, which saves `skill: installed`. The file's bytes must stay unchanged and
+stderr must hold exactly one line naming the file as unparsable, without its contents. A `share` run on the
+same file keeps the defaults and says once that the file was ignored. A missing file is still created by
+the save, and a parsable one keeps its keys (issue #218).
