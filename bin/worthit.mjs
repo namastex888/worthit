@@ -25,7 +25,7 @@ import { createRenderer } from '@json-render/ink';
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
 import { blocks, C, W, bar, fg, bold, d, m, w, pad, lpad, len, strip, grad, fmtTok, usd, machineNotes, usageCostWithheld } from '../src/draw.mjs';
-import { scan, analyse, git, buildData, audit, writeAudit, has, tilde, ROOT, HOME, sshHosts, savedHosts, saveHosts } from '../src/collect.mjs';
+import { scan, analyse, git, buildData, readHistory, audit, writeAudit, has, tilde, ROOT, HOME, sshHosts, savedHosts, saveHosts } from '../src/collect.mjs';
 import { activeHosts, readHosts, hostsCommand } from '../src/hosts.mjs';
 import { rootsCommand, sourceRootPolicy } from '../src/source-roots.mjs';
 import { query, runForAgent, QUERY_COMMANDS, normalizeDemoArgs } from '../src/query.mjs';
@@ -115,6 +115,10 @@ const forModel = () => dataForAgent(DATA);   // the hourly grid is drawn by the 
 
 // ---------------------------------------------------------------- headless: --json
 const SHARE = argv[0] === 'share' || flag('--share');
+// Check before scan or Git activity can write. buildData rereads the latest history at merge time.
+if (!DEMO && (WEEKLY || !SHARE)) {
+  try { readHistory(); } catch (error) { console.error('worthit: ' + error.message); process.exit(1); }
+}
 if (JSON_MODE && !SHARE && !WEEKLY) {
   if (DEMO) { console.log(JSON.stringify({ worthit: VERSION, ...demoData({ git: F_GIT !== 'no' }), audit_log: null }, null, 1)); await finish(); }
   const cfg = { days: DAYS, hosts: HOSTS, git: F_GIT !== 'no' };
