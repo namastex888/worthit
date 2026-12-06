@@ -560,8 +560,9 @@ def claude():
                                    'api_error': o.get('apiError'), 'cwd': o.get('cwd'), 'account': acct})
                     continue
                 u = m.get('usage')
-                if not isinstance(u, dict) or m.get('model') in (None, '<synthetic>'):
+                if not isinstance(u, dict) or m.get('model') == '<synthetic>':     # <synthetic> is not an API request
                     continue
+                model = m.get('model') or 'unknown'     # a record without a model keeps its tokens; unknown has no price, so the plan is a floor
                 k = h64((m.get('id') or '') + '|' + (o.get('requestId') or o.get('uuid') or ''))
                 if k in seen:
                     stats['claude_dupes'] += 1
@@ -571,7 +572,7 @@ def claude():
                     continue
                 cc = u.get('cache_creation') or {}
                 od = u.get('output_tokens_details') or {}
-                b = buckets[('claude', acct, m.get('model'), o.get('effort') or o.get('perTurnEffort') or '', ts[:13], sid, acct, *resolve_project(o.get('cwd')), o.get('gitBranch') or '')]
+                b = buckets[('claude', acct, model, o.get('effort') or o.get('perTurnEffort') or '', ts[:13], sid, acct, *resolve_project(o.get('cwd')), o.get('gitBranch') or '')]
                 i, cw, cr, out = (u.get('input_tokens') or 0, u.get('cache_creation_input_tokens') or 0,
                                   u.get('cache_read_input_tokens') or 0, u.get('output_tokens') or 0)
                 lc = 'lc_' if i + cw + cr > 100000 else ''        # Anthropic long-context tier (Haiku 5.5): prompt over 100K
