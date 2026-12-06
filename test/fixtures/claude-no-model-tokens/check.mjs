@@ -24,6 +24,13 @@ try {
     { timestamp: '2026-11-13T08:45:00Z', sessionId: 's2', requestId: 'r4', message: { id: 'm4', model: 'claude-sonnet-5-5', usage: { input_tokens: 1000, output_tokens: 1000000 } } },
     { timestamp: '2026-11-13T08:35:00Z', sessionId: 's1', requestId: 'r2', message: { id: 'm2', usage: { input_tokens: 300, cache_read_input_tokens: 700, output_tokens: 500 } } },
     { timestamp: '2026-11-13T08:40:00Z', sessionId: 's2', requestId: 'r3', message: { id: 'm3', model: '<synthetic>', usage: { input_tokens: 40000, output_tokens: 90000 } } },
+    // A user record (tool result) with nested usage is not a request.
+    { type: 'user', timestamp: '2026-11-13T08:50:00Z', sessionId: 's4', uuid: 'u5', message: { role: 'user', content: [{ type: 'tool_result' }], usage: { output_tokens: 700 } } },
+    // An empty-string model counts under unknown.
+    { type: 'assistant', timestamp: '2026-11-13T08:51:00Z', sessionId: 's5', requestId: 'r6', message: { id: 'm6', role: 'assistant', model: '', usage: { input_tokens: 200, output_tokens: 40 } } },
+    // Two copies of one request: the copy with a model owns it (its model, input and cache), even when it comes second.
+    { type: 'assistant', timestamp: '2026-11-13T08:52:00Z', sessionId: 's6', requestId: 'r7', message: { id: 'm7', role: 'assistant', usage: { input_tokens: 7, cache_read_input_tokens: 9, output_tokens: 10 } } },
+    { type: 'assistant', timestamp: '2026-11-13T08:52:00Z', sessionId: 's6', requestId: 'r7', message: { id: 'm7', role: 'assistant', model: 'claude-sonnet-5-5', usage: { input_tokens: 400, output_tokens: 20000 } } },
   ]);
   // The meter of the unpriced-models fixture: two clean stretches, so the plan is measured when pricing is complete.
   writeJsonl(path.join(home, '.worthit/claude-limits.jsonl'), [
@@ -45,10 +52,14 @@ try {
   const sum = (rows, key) => rows.reduce((n, b) => n + (b[key] || 0), 0);
   const fields = ['requests', 'input_uncached', 'cache_read', 'output'];
   const totals = rows => Object.fromEntries(fields.map(f => [f, sum(rows, f)]));
-  want('claude totals (synthetic skipped)', totals(claude), { requests: 3, input_uncached: 2300, cache_read: 700, output: 2000500 });
-  want('unknown row', totals(claude.filter(b => b.model === 'unknown')), { requests: 1, input_uncached: 300, cache_read: 700, output: 500 });
+  want('claude totals (synthetic skipped)', totals(claude), { requests: 5, input_uncached: 2900, cache_read: 700, output: 2020540 });
+  want('unknown row', totals(claude.filter(b => b.model === 'unknown')), { requests: 2, input_uncached: 500, cache_read: 700, output: 540 });
+  want('user record with usage', totals(claude.filter(b => b.session === 's4')), { requests: 0, input_uncached: 0, cache_read: 0, output: 0 });
+  want('empty-string model', claude.filter(b => b.session === 's5').map(b => [b.model, b.requests, b.input_uncached, b.output]), [['unknown', 1, 200, 40]]);
+  want('two copies, model-less first', claude.filter(b => b.session === 's6').map(b => [b.model, b.requests, b.input_uncached, b.cache_read, b.output]), [['claude-sonnet-5-5', 1, 400, 0, 20000]]);
+  want('no empty rows', claude.filter(b => !b.requests).length, 0);
   want('models', [...new Set(claude.map(b => b.model))].sort(), ['claude-sonnet-5-5', 'unknown']);
-  want('claude_messages', scan.stats.claude_messages, 3);
+  want('claude_messages', scan.stats.claude_messages, 5);
 
   // Layer 2: the run JSON.
   const outDir = path.join(tmp, 'out'); fs.mkdirSync(outDir);
@@ -57,7 +68,7 @@ try {
   });
   assert.equal(r.status, 0, r.stderr);
   const D = JSON.parse(r.stdout);
-  want('unpriced_models_output_tokens', D.unpriced_models_output_tokens, { unknown: 500 });
+  want('unpriced_models_output_tokens', D.unpriced_models_output_tokens, { unknown: 540 });
   const plan = (D.plans || []).find(p => p.key === 'claude');
   want('claude plan proof', plan?.proof, 'floor');
   want('claude plan has_unpriced', plan?.has_unpriced, true);

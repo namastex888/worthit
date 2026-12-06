@@ -296,7 +296,7 @@ def file_present(p, label):
 # ---------------- per-file cache: a log file that has not changed is not read again ----------------
 # The selected store's scan-cache.db keeps, per log file, only the few fields the scanner uses from each relevant line (no prompts, no code).
 # Unchanged file (same size and time) -> replayed from the cache. File that only grew -> only the new lines are read.
-CACHE_VER = 2
+CACHE_VER = 3                                     # 3: model-less Claude rows that are not assistant replies are left out (#191)
 PROJECT_VER = 1
 _cdb = None
 _cput = 0
@@ -426,6 +426,7 @@ def slim_claude(l):
     err = o.get('isApiErrorMessage') or o.get('apiError')
     u = m.get('usage')
     if not err and not isinstance(u, dict): return None
+    if not err and not m.get('model') and (o.get('type') or 'assistant', m.get('role') or 'assistant') != ('assistant', 'assistant'): return None   # a model-less user, attachment or tool result is not a request (#191)
     s = {k: o[k] for k in ('timestamp', 'sessionId', 'session_id', 'uuid', 'requestId', 'effort', 'perTurnEffort', 'isSidechain', 'cwd', 'gitBranch',
                            'isApiErrorMessage', 'apiError', 'error', 'quotaLimits') if o.get(k) is not None}
     if err:
@@ -532,7 +533,7 @@ def claude():
                 files.setdefault(os.path.realpath(f), acct_tag)   # ~/.claude-2/projects is often a symlink to ~/.claude/projects
     _fl = list(recent(files))
     stats['claude_files'] = len(_fl)
-    seen, seen_ev = {}, set()
+    seen, seen_ev, nomodel = {}, set(), {}            # nomodel: key -> what a model-less copy booked, taken back when a copy with a model follows
     for _i, f in enumerate(_fl):
         acct = files[f]
         try:
@@ -564,15 +565,22 @@ def claude():
                     continue
                 model = m.get('model') or 'unknown'     # a record without a model keeps its tokens; unknown has no price, so the plan is a floor
                 k = h64((m.get('id') or '') + '|' + (o.get('requestId') or o.get('uuid') or ''))
-                if k in seen:
+                if k in seen and not (m.get('model') and k in nomodel):
                     stats['claude_dupes'] += 1
                     pb, po, plc = seen[k]; no = u.get('output_tokens') or 0
                     if no > po:
                         pb[plc + 'output'] += no - po; seen[k] = (pb, no, plc); stats['claude_output_raised'] += 1
                     continue
+                po = 0
+                if k in seen:                                     # the copy with a model owns the request, whichever came first (#191)
+                    stats['claude_dupes'] += 1; _, po, plc = seen.pop(k); pkey, psid, ptok, delta = nomodel.pop(k); pb = buckets[pkey]
+                    delta[plc + 'output'] = po                    # output as raised by later copies
+                    for f2, v in delta.items(): pb[f2] -= v
+                    if not any(pb.values()): del buckets[pkey]
+                    sessions[('claude', psid)]['tokens'] -= ptok
                 cc = u.get('cache_creation') or {}
                 od = u.get('output_tokens_details') or {}
-                b = buckets[('claude', acct, model, o.get('effort') or o.get('perTurnEffort') or '', ts[:13], sid, acct, *resolve_project(o.get('cwd')), o.get('gitBranch') or '')]
+                key = ('claude', acct, model, o.get('effort') or o.get('perTurnEffort') or '', ts[:13], sid, acct, *resolve_project(o.get('cwd')), o.get('gitBranch') or ''); b = buckets[key]; before = None if m.get('model') else dict(b)
                 i, cw, cr, out = (u.get('input_tokens') or 0, u.get('cache_creation_input_tokens') or 0,
                                   u.get('cache_read_input_tokens') or 0, u.get('output_tokens') or 0)
                 lc = 'lc_' if i + cw + cr > 100000 else ''        # Anthropic long-context tier (Haiku 5.5): prompt over 100K
@@ -583,6 +591,8 @@ def claude():
                 b['reasoning'] += od.get('thinking_tokens') or 0
                 b['requests'] += 1
                 if o.get('isSidechain'): b['subagent_requests'] += 1
+                if po > out: b[lc + 'output'] += po - out; seen[k] = (b, po, lc)
+                if before is not None: nomodel[k] = (key, sid, i + cw + cr + out, {f2: v - before.get(f2, 0) for f2, v in b.items() if v != before.get(f2, 0)})
                 sess('claude', sid, ts, i + cw + cr + out, cwd=o.get('cwd'), branch=o.get('gitBranch'), account=acct)
     stats['claude_messages'] = len(seen)
 
