@@ -41,7 +41,8 @@ def price(b, PR, unpriced=None):
     if b['provider'] == 'antigravity':
         m = agy_model(model)
         if m.startswith('claude-'):
-            t = PR['claude'].get(m)
+            # Antigravity logs Claude with an effort suffix (claude-opus-5-5-high); Anthropic's rate does not vary by effort.
+            t = PR['claude'].get(m) or PR['claude'].get(CLAUDE_EFFORT.sub('', m))
             if not t:
                 return missing(m)
         else:
@@ -51,6 +52,7 @@ def price(b, PR, unpriced=None):
         return (b.get('input_uncached', 0) * t['in'] + b.get('cache_read', 0) * t['cache_read'] + b.get('output', 0) * t['out']) / 1e6
     return 0.0
 GOOGLE_EFFORT = re.compile(r'-(?:minimal|low|medium|high|xhigh)$')
+CLAUDE_EFFORT = re.compile(r'-(?:low|medium|high|xhigh)$')
 def agy_model(m):
     m = (m or '').strip()
     for k in ('Carbon', 'Argon', 'Hydrogen', 'Neon'):
