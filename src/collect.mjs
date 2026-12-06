@@ -16,6 +16,15 @@ import { unreadCoverage, saveRootCoverage, sourceRootPolicy, rootHash } from './
 
 export const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 export const HOME = process.env.WORTHIT_HOME || path.join(os.homedir(), '.worthit');
+const historyFile = path.join(HOME, 'history.json');
+export function readHistory() {
+  try { return JSON.parse(fs.readFileSync(historyFile, 'utf8')); }
+  catch (error) {
+    if (error.code === 'ENOENT') return { days: {} };
+    if (error instanceof SyntaxError) throw new Error('history.json contains invalid JSON. Repair it or restore it from a backup.');
+    throw new Error('cannot read history.json. Check file access and retry.');
+  }
+}
 export const tilde = p => String(p).startsWith(os.homedir()) ? '~' + String(p).slice(os.homedir().length) : String(p);
 export const AUDIT = [];
 export const audit = (kind, text) => { AUDIT.push(new Date().toISOString() + '  ' + kind.padEnd(5) + ' ' + text); };
@@ -796,7 +805,7 @@ export function buildData(report, g, cfg, scanInfo) {
   if (D.git && (D.projects.floor || buildProjects(priorProjectUsage, null, true, w0, w1).floor)) D.git.usd_per_pr_change_pct = null;
 
   // player history: one small row per day, kept forever; XP, level, streak and bests are computed from it
-  const hf = path.join(HOME, 'history.json'); let hist = { days: {} }; try { hist = JSON.parse(fs.readFileSync(hf, 'utf8')); } catch { /* first run */ }
+  const hist = readHistory();
   const agg = {}; for (const a of act) { const k = dayKey(a.t), o = agg[k] = agg[k] || { out: 0, usd: 0, prs: 0, commits: 0 }; o.out += a.output || 0; o.usd += a.usd || 0; }
   if (g) { for (const t of g.prs) (agg[dayKey(t)] = agg[dayKey(t)] || { out: 0, usd: 0, prs: 0, commits: 0 }).prs++; for (const t of g.commits) (agg[dayKey(t)] = agg[dayKey(t)] || { out: 0, usd: 0, prs: 0, commits: 0 }).commits++; }
   // Tools prune their logs. Even a complete rescan cannot lower saved usage.
@@ -806,7 +815,7 @@ export function buildData(report, g, cfg, scanInfo) {
   for (const [k, old] of Object.entries(hist.days)) if (!agg[k]) agg[k] = { out: old.out || 0, usd: old.usd || 0, prs: 0, commits: 0 };
   const oldValue = (k, f) => (hist.days[k] || {})[f] || 0;
   for (const [k, o] of Object.entries(agg)) hist.days[k] = { out: Math.max(Math.round(o.out), oldValue(k, 'out')), usd: Math.max(Math.round(o.usd), oldValue(k, 'usd')), prs: Math.max(o.prs, gitCovered(k, 'prs') ? 0 : oldValue(k, 'prs')), commits: Math.max(o.commits, gitCovered(k, 'commits') ? 0 : oldValue(k, 'commits')) };
-  fs.mkdirSync(HOME, { recursive: true }); writeFileAtomic(hf, JSON.stringify(hist)); audit('write', tilde(hf) + `  (${Object.keys(hist.days).length} daily rows)`);
+  fs.mkdirSync(HOME, { recursive: true }); writeFileAtomic(historyFile, JSON.stringify(hist)); audit('write', tilde(historyFile) + `  (${Object.keys(hist.days).length} daily rows)`);
   // delivery: what the merged pull requests were (title prefix), ranked, and how features and their cost moved day by day, week by week, month by month
   if (g && g.kinds && g.kinds.length) {
     const K = g.kinds, count = rs => { const c = { prs: rs.length }; for (const [, k] of rs) c[k] = (c[k] || 0) + 1; return c; }, between = (a, b) => K.filter(([t]) => t >= a && t < b);

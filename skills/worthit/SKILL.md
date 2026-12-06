@@ -73,7 +73,7 @@ These fields apply to run JSON, `get` from `last.json`, weekly checkpoint JSON a
 | `report.json`: `project_activity[].cost_complete` | True for a priced usage bucket. For meter rows, true when cost is reported or can be calculated from a fitted rate. |
 | `report.json`: `hosts.*.error_count`, `hosts.*.agy_files`, `hosts.*.cache_error` | Full reader error count, Antigravity files read, and optional cache error class for each host. `scan_stats` mirrors `hosts`. |
 | `meta.store_schema_version`, `meta.gh_kind_from_ms:<user>`, `meta.gh_kind_fetched_ms:<user>` | Store schema version, initially `1`. Per-author GitHub history boundary and last fetch time in Unix milliseconds. Legacy unscoped keys are ignored during backfill and removed once all authors answer. |
-| `--ai`, `--git`, scan failure | Invalid or missing flag values and a requested AI CLI absent from `PATH` exit 2. A failed AI writer uses built-in output. Invalid scan files fail analysis, and store write failures exit 1. |
+| `--ai`, `--git`, scan failure | Invalid or missing flag values and a requested AI CLI absent from `PATH` exit 2. A failed AI writer uses built-in output. Invalid scan files fail analysis, and store write failures exit 1. If history.json contains invalid JSON, the scan exits 1 before writing anything. Repair the file or restore it from a backup. A missing file starts a new history. |
 | `months[].has_unpriced` | Maximum daily flag. Say “at least” for a 1. A 0 or NULL does not certify the entire month. |
 
 When `machines_retained` has a unit inside this week, that week's totals are a lower bound too.

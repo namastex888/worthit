@@ -54,6 +54,8 @@ means **at least**. Monthly weekly limits and changes require measured observati
 complete pricing. Released older builds stop saving daily rows on the upgraded store. Use the
 updated CLI on every machine that writes to that store. A newer schema produces a warning.
 Invalid `--ai` or `--git` arguments exit 2. Store write failures exit 1.
+If `history.json` contains invalid JSON, the scan exits 1 before writing anything.
+Repair the file or restore it from a backup. A missing file starts a new history.
 
 
 PR, feature and commit counts marked **at least** have incomplete Git source coverage for that count, separately from plan measurement. Sources include logged-in code-host accounts, the local usagemeter store and local `git log`; a failed source or a missing recent checkout can leave a count incomplete. Costs labelled **partial PR count** or **partial feature count** use that partial denominator and drop the comparison; the costs themselves are not lower bounds.
