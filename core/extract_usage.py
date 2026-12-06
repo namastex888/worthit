@@ -579,6 +579,8 @@ def claude():
                         stats['claude_output_raised'] += 1
                     continue
                 po = 0
+                od = u.get('output_tokens_details') or {}
+                thinking = od.get('thinking_tokens') or 0
                 if k in seen:                                     # the copy with a model owns the request, whichever came first (#191)
                     stats['claude_dupes'] += 1
                     pb, po, plc, prior_thinking, _ = seen.pop(k)
@@ -586,17 +588,16 @@ def claude():
                     ptok += po - delta.get(plc + 'output', 0)     # include any raises when undoing the old booking
                     delta[plc + 'output'] = po
                     delta['reasoning'] = prior_thinking
+                    thinking = max(thinking, prior_thinking)
                     for f2, v in delta.items(): pb[f2] -= v
                     if not any(pb.values()): del buckets[pkey]
                     sessions[('claude', psid)]['tokens'] -= ptok; nbook[psid] -= 1
                     if not nbook[psid]: del sessions[('claude', psid)]   # its only booking moved: the session is not counted
                 cc = u.get('cache_creation') or {}
-                od = u.get('output_tokens_details') or {}
                 key = ('claude', acct, model, o.get('effort') or o.get('perTurnEffort') or '', ts[:13], sid, acct, *resolve_project(o.get('cwd')), o.get('gitBranch') or ''); b = buckets[key]; before = None if m.get('model') else dict(b)
                 i, cw, cr, out = (u.get('input_tokens') or 0, u.get('cache_creation_input_tokens') or 0,
                                   u.get('cache_read_input_tokens') or 0, u.get('output_tokens') or 0)
                 lc = 'lc_' if i + cw + cr > 100000 else ''        # Anthropic long-context tier (Haiku 5.5): prompt over 100K
-                thinking = od.get('thinking_tokens') or 0
                 seen[k] = (b, max(out, po), lc, thinking, sid)
                 b[lc + 'input_uncached'] += i; b[lc + 'cache_write'] += cw; b[lc + 'cache_read'] += cr; b[lc + 'output'] += out
                 b[lc + 'cache_write_1h'] += cc.get('ephemeral_1h_input_tokens') or 0

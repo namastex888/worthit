@@ -20,10 +20,10 @@ function run(script, arg, overrides) {
   return result.stdout;
 }
 
-function record(output, thinking) {
+function record(output, thinking, model = 'claude-sonnet-5-5') {
   return {
     timestamp: '2026-11-13T08:30:00Z', sessionId: 'session-1', requestId: 'request-1',
-    message: { id: 'message-1', model: 'claude-sonnet-5-5', usage: {
+    message: { id: 'message-1', model, usage: {
       input_tokens: 20, cache_creation_input_tokens: 10, cache_read_input_tokens: 30,
       output_tokens: output, output_tokens_details: { thinking_tokens: thinking },
     } },
@@ -60,5 +60,18 @@ try {
   }, {
     output: 100, reasoning: 28, requests: 1,
     sessionTokens: bucketTokens, raises: 1, weeklyDuplicates: 1, weeklyUsage: [[100, 1]],
+  });
+
+  const promoted = scan('box-c', [record(40, 12, null), record(100, 28, null), record(70, 16)]);
+  assert.equal(promoted.buckets.length, 1);
+  assert.equal(promoted.sessions.length, 1);
+  const [booking] = promoted.buckets;
+  const promotedTokens = booking.input_uncached + booking.cache_write + booking.cache_read + booking.output;
+  assert.deepEqual({
+    model: booking.model, output: booking.output, reasoning: booking.reasoning, requests: booking.requests,
+    sessionTokens: promoted.sessions[0].tokens,
+  }, {
+    model: 'claude-sonnet-5-5', output: 100, reasoning: 28, requests: 1,
+    sessionTokens: promotedTokens,
   });
 } finally { isolated.cleanup(); }
