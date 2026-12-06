@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import test from 'node:test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -73,7 +74,37 @@ try {
   const after = JSON.parse(fs.readFileSync(file, 'utf8'));
   assert.deepEqual(after.projects, { first_pass_exclude: [] });
   assert.equal(after.skill, 'installed');
-  console.log('settings-unparsable: PASS');
+  const scan = () => worthit(['--json', '--git', 'no', '--hosts', 'none', '--no-files'], clock);
+  await test('a malformed projects value stays out of the scan error', () => {
+    fs.writeFileSync(file, '{"projects": PRIVATE_MARKER}');
+    const result = scan();
+    assert.equal(result.status, 1, result.stderr);
+    assert.equal(result.stderr.trim(), `worthit: ${named} could not be parsed.`);
+  });
+
+  fs.unlinkSync(file);
+  const baseline = scan();
+  assert.equal(baseline.status, 0, baseline.stderr);
+  const defaultProjects = JSON.parse(baseline.stdout).projects;
+  for (const input of ['null', '[]', '"x"', '42', 'true']) {
+    await test(`non-object settings (${input}) use defaults and survive a save`, () => {
+      const bytes = Buffer.from(input + '\n');
+      fs.writeFileSync(file, bytes);
+      fs.copyFileSync(new URL('../share-delivery-fallback/saved.json', import.meta.url), path.join(store, 'last.json'));
+      const shared = worthit(['share', 'allowance', '--ai', 'no', '--no-files']);
+      const scanned = scan();
+      const saved = worthit(['install-skill']);
+      assert.equal(saved.status, 0, saved.stderr);
+      assert.deepEqual(fs.readFileSync(file), bytes);
+      assert.equal(saved.stderr, savedLine);
+      assert.equal(shared.status, 0, shared.stderr);
+      assert.equal(shared.stdout, read.stdout);
+      assert.equal(shared.stderr, ignoredLine);
+      assert.equal(scanned.status, 0, scanned.stderr);
+      assert.equal(scanned.stderr, ignoredLine);
+      assert.deepEqual(JSON.parse(scanned.stdout).projects, defaultProjects);
+    });
+  }
 } finally {
   cleanup();
 }

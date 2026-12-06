@@ -392,4 +392,6 @@ list price, the suffixed id keeps its own `day_model` row, and it is not in
 stderr must hold exactly one line naming the file as unparsable, without its contents or any directory. The
 demo dashboard on the same store prints no settings warning and the same output as without the file. A `share` run
 on the same file keeps the defaults and says once that the file was ignored. A missing file is still created by
-the save, and a parsable one keeps its keys (issue #218).
+the save, and a settings object keeps its keys (issue #218). A scan with malformed JSON in the
+`projects` value fails without quoting the input. For valid JSON with a non-object root, the scan and
+`share` each use defaults and print one ignored warning, and a save preserves the original bytes (issue #220).
