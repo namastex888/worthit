@@ -44,6 +44,7 @@ A plan marked **measured** was read from its own meter with every machine accoun
 
 Unlisted model usage keeps its requests and tokens. API-list dollars include priced usage only.
 When `plans[].has_unpriced` is true, read both the dollars and multiple as **at least**.
+A Claude record without a model is counted under `unknown`, which has no price, so that plan is a floor: a plan that was **measured** can turn **at least** after the upgrade.
 A reader error lowers the plans that depend on that source. The run groups errors by machine, tool
 and class in `scan_errors`. Either a scan error or missing prices in a current allowance makes
 `weekly` unsafe. Exit 3 still saves and prints the checkpoint. `--allow-partial` changes only the exit.
