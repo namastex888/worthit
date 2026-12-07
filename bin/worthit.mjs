@@ -26,6 +26,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
 import { blocks, C, W, bar, fg, bold, d, m, w, pad, lpad, len, strip, grad, fmtTok, usd, machineNotes, usageCostWithheld } from '../src/draw.mjs';
 import { scan, analyse, git, buildData, readHistory, audit, writeAudit, has, tilde, ROOT, HOME, sshHosts, savedHosts, saveHosts } from '../src/collect.mjs';
+import { settings, saveSettings } from '../src/settings.mjs';
 import { activeHosts, readHosts, hostsCommand } from '../src/hosts.mjs';
 import { rootsCommand, sourceRootPolicy } from '../src/source-roots.mjs';
 import { query, runForAgent, QUERY_COMMANDS, normalizeDemoArgs } from '../src/query.mjs';
@@ -85,15 +86,8 @@ if (argv.some(a => a.startsWith('--git='))) { console.error('worthit: --git requ
 if (argv.includes('--ai') && !VALID_AI.includes(F_AI)) { console.error(`worthit: invalid --ai value "${F_AI ?? ''}". Use: ${VALID_AI.join(', ')}.`); process.exit(2); }
 if (argv.includes('--git') && !VALID_GIT.includes(F_GIT)) { console.error(`worthit: invalid --git value "${F_GIT ?? ''}". Use: ${VALID_GIT.join(', ')}.`); process.exit(2); }
 // the agent skill (skills/worthit/SKILL.md in this package and in the repo): installed into the person's coding agents with the skills CLI
-const SKILL_CMD = ['npx', '-y', 'skills', 'add', 'namastex888/worthit', '-s', 'worthit', '-g', '-y'], SETTINGS_FILE = path.join(HOME, 'settings.json');
-// a settings.json that exists but cannot be read or parsed is never overwritten; one stderr line says so (never its contents or its directory)
-const SETTINGS_NAME = 'settings.json in your worthit store (WORTHIT_HOME)';
-const readSettings = () => { try { return { value: JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')) }; } catch (e) { return e.code === 'ENOENT' ? { value: {} } : { bad: e instanceof SyntaxError ? 'parsed' : 'read' }; } };
-const settingsWarned = new Set(), settingsWarn = (kind, line) => { if (!settingsWarned.has(kind)) { settingsWarned.add(kind); console.error(line); } };
-const settings = () => { const s = readSettings(); if (s.bad) settingsWarn('read', `worthit: ${SETTINGS_NAME} could not be ${s.bad}; it was ignored.`); return s.value || {}; };
-const saveSettings = patch => { const s = readSettings(); if (s.bad) return settingsWarn('save', `worthit: ${SETTINGS_NAME} could not be ${s.bad}; settings were not saved. Repair or remove it.`);
-  try { fs.mkdirSync(HOME, { recursive: true }); fs.writeFileSync(SETTINGS_FILE, JSON.stringify({ ...s.value, ...patch })); } catch { /* not fatal */ } };
-if (argv[0] === 'install-skill') { const r = spawnSync(SKILL_CMD[0], SKILL_CMD.slice(1), { stdio: 'inherit' }); if (r.status === 0) saveSettings({ skill: 'installed', skill_at: new Date().toISOString() }); process.exit(r.status ?? 1); }
+const SKILL_CMD = ['npx', '-y', 'skills', 'add', 'namastex888/worthit', '-s', 'worthit', '-g', '-y'];
+if (argv[0] === 'install-skill') { const r = spawnSync(SKILL_CMD[0], SKILL_CMD.slice(1), { stdio: 'inherit' }); if (r.status === 0) saveSettings(HOME, { skill: 'installed', skill_at: new Date().toISOString() }); process.exit(r.status ?? 1); }
 const TTY = !!process.stdin.isTTY && !JSON_MODE;
 const AGENTS = [{ id: 'claude', cli: 'claude', label: 'Claude Sonnet 5.5', model: 'claude-sonnet-5-5' }, { id: 'codex', cli: 'codex', label: 'GPT-6.1 Sol', model: 'gpt-6.1-sol' },
   { id: 'omp', cli: 'omp', label: 'omp', model: 'omp · your default model', via: 'omp -p, your default model' }, { id: 'dsh', cli: 'dsh', label: 'dsh', model: 'dsh headless', via: 'dsh headless, your DeepSeek profile' }].filter(a => has(a.cli));
@@ -484,7 +478,7 @@ function Main({ cfg }) {
       fin(1, t1, DATA.plans.length ? DATA.plans.map(p => fg(C.cx, '✓') + ' ' + pad(fg(p.color, p.plan), 17) + m(pad(p.meter, 34)) + d('→ ') + bold(w(usd(p.usd_per_full_week))) + d(' per full week' + (p.proof === 'floor' ? ' · ' + floorLabel(p) : ''))) : [m('No weekly limit ran to its cap inside the scanned days: plans are ranked once one does.')]);
       if (cfg.git) { fin(2, gT, [fg(C.cx, '✓') + ' ' + w((DATA.git.coverage?.prs ? '' : 'at least ') + DATA.git.merged_prs) + m(' merged PRs · ') + w((DATA.git.coverage?.commits ? '' : 'at least ') + DATA.git.commits.toLocaleString('en-US')) + m(' commits · ') + w(DATA.git.repos) + m(' repos') + d('  in the last 7 days'), d(`  sources, 14 days: GitHub ${g.src.github} PRs · usagemeter ${g.src.meter} PRs` + (g.src.gitea ? ` · Gitea ${g.src.gitea}` : '') + (g.src.gitlab ? ` · GitLab ${g.src.gitlab}` : '') + (g.meter ? ` (usagemeter ${g.meter.version}${g.meter.downloaded ? ', downloaded' : ''})` : ''))]); S(2, { secs: gSecs }); }
       setSteps(s => { setPast(p => [{ kind: 'steps', id: 'steps', steps: s }, ...p]); return s; });
-      const finish = (x, done) => { endPet(); if (!DEMO) saveSettings({ last: { hosts: HOSTS, git: !!cfg.git, ai: !!cfg.ai, agent: cfg.agent ? cfg.agent.id : null } }); let files = []; try { files = writeFiles(x.spec); } catch (e) { audit('note', 'files not written: ' + e.message); } setSaved(files); setPast(p => [...p, { kind: 'panel', ...x, done, id: 'dash' }]); return { ...x, done, moved: true }; };
+      const finish = (x, done) => { endPet(); if (!DEMO) saveSettings(HOME, { last: { hosts: HOSTS, git: !!cfg.git, ai: !!cfg.ai, agent: cfg.agent ? cfg.agent.id : null } }); let files = []; try { files = writeFiles(x.spec); } catch (e) { audit('note', 'files not written: ' + e.message); } setSaved(files); setPast(p => [...p, { kind: 'panel', ...x, done, id: 'dash' }]); return { ...x, done, moved: true }; };
       // Tables first: the tables need no model, so they are shown at once; the agent's Verdict and Summary are added below when they arrive.
       // The files keep the agent's full layout (headline on top).
       const textOnly = spec => { const r = ready(spec); if (!r) return false; const E = r.elements, ids = Object.keys(E).filter(k => E[k].type === 'Verdict').concat(Object.keys(E).filter(k => E[k].type === 'Summary')); if (!ids.length) return false;
@@ -523,7 +517,7 @@ function Main({ cfg }) {
 }
 function SkillQ({ onDone }) {      // "Install skill?": runs the skills CLI, which installs the worthit skill into the coding agents it finds
   const [state, setState] = useState('ask'), [msg, setMsg] = useState('');
-  const end = (v, line) => { if (v && !DEMO) saveSettings({ skill: v, skill_at: new Date().toISOString() }); setMsg(line); setState('done'); setTimeout(onDone, 900); };
+  const end = (v, line) => { if (v && !DEMO) saveSettings(HOME, { skill: v, skill_at: new Date().toISOString() }); setMsg(line); setState('done'); setTimeout(onDone, 900); };
   const pick = o => { if (!o.v) return end('declined', 'Skill not installed. Any time: npx worthit install-skill');
     if (DEMO) return end('installed', 'worthit skill installed for your coding agents (demo: nothing was run)');
     setState('run'); audit('run', SKILL_CMD.join(' ') + '   (installs the worthit skill into your coding agents)'); const p = spawn(SKILL_CMD[0], SKILL_CMD.slice(1), { stdio: 'ignore' });
@@ -538,9 +532,9 @@ function App() {
   const preset = () => { const ai = F_AI ? F_AI !== 'no' : AGENTS.length > 0; return { git: F_GIT ? F_GIT !== 'no' : true, ai: ai && AGENTS.length > 0, agent: !ai ? null : (F_AI ? AGENTS.find(a => a.id === F_AI) : AGENTS[0] || null) }; };
   const [cfg, setCfg] = useState((!TTY && !TEST_INPUT) || (F_GIT && F_AI) ? preset() : null);
   // asked once: the answer is remembered in ~/.worthit/settings.json
-  const [skillAsked, setSkillAsked] = useState(!(TTY || TEST_INPUT) || !!(F_GIT && F_AI) || (!DEMO && (!!settings().skill || !has('npx'))));
+  const [skillAsked, setSkillAsked] = useState(!(TTY || TEST_INPUT) || !!(F_GIT && F_AI) || (!DEMO && (!!settings(HOME).skill || !has('npx'))));
   // after one finished run: offer the same answers again; No starts the questions over
-  const last = DEMO ? null : settings().last, [reuse, setReuse] = useState(!cfg && !DEMO && F_GIT == null && F_AI == null && F_HOSTS == null && last ? 'ask' : 'no');
+  const last = DEMO ? null : settings(HOME).last, [reuse, setReuse] = useState(!cfg && !DEMO && F_GIT == null && F_AI == null && F_HOSTS == null && last ? 'ask' : 'no');
   if (reuse === 'ask') { const hosts = (last.hosts || []).filter(a => DETECTED.some(x => x.alias === a)), agent = last.agent ? (AGENTS.find(a => a.id === last.agent) || null) : (AGENTS[0] || null), ai = !!last.ai && !!agent;
     const sum = 'this machine' + (hosts.length ? ' + ' + hosts.join(', ') : ' only') + ' · git ' + (last.git ? 'yes' : 'no') + ' · AI ' + (ai ? agent.label : 'no');
     return h(Choice, { q: 'Same settings as last time?', onPick: o => { if (o.v) { HOSTS = hosts; setCfg({ git: !!last.git, ai, agent }); } setReuse('no'); },
@@ -630,7 +624,7 @@ async function share() {
   if (!ask && tty) { console.log('\n ' + bold(w('What do you want to share?')) + '\n'); keys.forEach((k, i) => console.log(`  ${w(String(i + 1))}  ${pad(fg(C.cl, k), 11)} ${d(SHARE_TOPICS[k].hint)}`)); console.log(d('\n  or type anything: "brag about my streak", "my busiest hours" …\n'));
     const a = await rl(' › '); ask = keys[+a - 1] || a; }
   if (!ask) ask = 'allowance';
-  const st = DEMO ? {} : (settings().last || {}), agent = F_AI === 'no' ? null : F_AI ? AGENTS.find(a => a.id === F_AI) : (st.agent ? (AGENTS.find(a => a.id === st.agent) || null) : (AGENTS[0] || null));
+  const st = DEMO ? {} : (settings(HOME).last || {}), agent = F_AI === 'no' ? null : F_AI ? AGENTS.find(a => a.id === F_AI) : (st.agent ? (AGENTS.find(a => a.id === st.agent) || null) : (AGENTS[0] || null));
   const r = await makeShare(D, ask, { agent, clipOk: tty && !DEMO, files: !NO_FILES, say: t => { if (tty) console.log(d('\n  ' + t)); } });
   if (!tty) { console.log(JSON.stringify({ topic: r.key, written_by: r.by, text: r.text, characters: r.text.length, image: r.image, url: r.url, data_generated_at: D.generated_at, warnings: r.warnings }, null, 1)); return; }
   console.log('\n' + r.card.join('\n')); console.log(shareText(r).join('\n')); console.log(' ' + d('link   ') + m(r.url) + '\n');
