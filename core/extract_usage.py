@@ -547,7 +547,8 @@ def claude():
                 if ts < CUT_TS:
                     continue
                 m = o.get('message') if isinstance(o.get('message'), dict) else {}
-                sid = o.get('sessionId') or o.get('session_id') or os.path.basename(f)[:-6]
+                record_sid = o.get('sessionId') or o.get('session_id')
+                sid = record_sid or os.path.basename(f)[:-6]
                 if o.get('isApiErrorMessage') or o.get('apiError'):
                     info = ((o.get('apiErrorParams') or {}).get('rate_limit_info')) or o.get('quotaLimits') or {}
                     if not info and o.get('error') != 'rate_limit':
@@ -564,7 +565,13 @@ def claude():
                 if not isinstance(u, dict) or m.get('model') == '<synthetic>':     # <synthetic> is not an API request
                     continue
                 model = m.get('model') or 'unknown'     # a record without a model keeps its tokens; unknown has no price, so the plan is a floor
-                k = h64((m.get('id') or '') + '|' + (o.get('requestId') or o.get('uuid') or ''))
+                message_id = m.get('id') or ''
+                request_id = o.get('requestId') or o.get('uuid') or ''
+                if message_id or request_id:
+                    k = h64(message_id + '|' + request_id)
+                else:
+                    # Copies can move between transcripts. Use only fields from the record itself.
+                    k = json.dumps([record_sid, ts, m.get('model') or '', u], sort_keys=True)
                 if k in seen and not (m.get('model') and k in nomodel):
                     stats['claude_dupes'] += 1
                     pb, po, plc, prior_thinking, booked_sid = seen[k]
