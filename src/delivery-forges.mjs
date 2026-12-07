@@ -114,13 +114,6 @@ export async function collectDeliveryEvidence(physical, { run, audit, start, end
       const source = gh ? item.head?.repo?.full_name : item.source_project_id;
       r.same_repository = gh ? typeof source === 'string' && source.toLowerCase() === r.repo : source != null && source === item.target_project_id;
       r.supersedes = supersedes(r.title, r);
-      try {
-        const list = await pages(r, `${itemPath}/commits`, gh ? 250 : Infinity);
-        r.commits = list.map(c => ({ sha: gh ? c.sha : c.id }));
-        if (r.commits.some(c => !SHA.test(c.sha || '')) || new Set(r.commits.map(c => c.sha)).size !== r.commits.length || !r.commits.some(c => c.sha === r.head_sha)) throw new Error('incomplete_commits');
-        if (gh && (!Number.isInteger(item.commits) || item.commits !== list.length)) throw new Error('incomplete_commits');
-        r.completeness.commits = true;
-      } catch (e) { r.reasons.push(e.message === 'api_cap' ? 'github_commits_cap' : e.message); }
       // A normal GitHub merge proves its pre-merge target by the merge's first parent.
       // A squash/rebase does not retain those roles and cannot establish first-pass truth.
       if (gh) {
@@ -134,6 +127,13 @@ export async function collectDeliveryEvidence(physical, { run, audit, start, end
         if (merge.parents.length !== 2 || merge.parents[1] !== r.head_sha || !SHA.test(r.base_before_sha || '')) throw new Error('rewritten_or_unproven_merge');
         r.base_before_sha = merge.parents[0];
       }
+      try {
+        const list = await pages(r, `${itemPath}/commits`, gh ? 250 : Infinity);
+        r.commits = list.map(c => ({ sha: gh ? c.sha : c.id }));
+        if (r.commits.some(c => !SHA.test(c.sha || '')) || new Set(r.commits.map(c => c.sha)).size !== r.commits.length || !r.commits.some(c => c.sha === r.head_sha)) throw new Error('incomplete_commits');
+        if (gh && (!Number.isInteger(item.commits) || item.commits !== list.length)) throw new Error('incomplete_commits');
+        r.completeness.commits = true;
+      } catch (e) { r.reasons.push(e.message === 'api_cap' ? 'github_commits_cap' : e.message); }
       const isBase = async sha => {
         if (sha === r.base_before_sha) return true;
         const v = await request(r, gh ? `${prefix}/compare/${sha}...${r.base_before_sha}?per_page=1` : `${prefix}/repository/compare?from=${sha}&to=${r.base_before_sha}&straight=true`);
