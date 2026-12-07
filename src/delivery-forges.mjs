@@ -104,6 +104,7 @@ export async function collectDeliveryEvidence(physical, { run, audit, start, end
       return [...new Set([...before.keys(), ...after.keys()])].filter(p => before.get(p) !== after.get(p)).map(p => ({ path: p, old_path: p }));
     };
     let item;
+    let readingMerge = false;
     const readCommitList = async () => {
       try {
         const list = await pages(r, `${itemPath}/commits`, gh ? 250 : Infinity);
@@ -125,6 +126,7 @@ export async function collectDeliveryEvidence(physical, { run, audit, start, end
       const source = gh ? item.head?.repo?.full_name : item.source_project_id;
       r.same_repository = gh ? typeof source === 'string' && source.toLowerCase() === r.repo : source != null && source === item.target_project_id;
       r.supersedes = supersedes(r.title, r);
+      readingMerge = true;
       // A normal GitHub merge proves its pre-merge target by the merge's first parent.
       // A squash/rebase does not retain those roles and cannot establish first-pass truth.
       if (gh) {
@@ -138,6 +140,7 @@ export async function collectDeliveryEvidence(physical, { run, audit, start, end
         if (merge.parents.length !== 2 || merge.parents[1] !== r.head_sha || !SHA.test(r.base_before_sha || '')) throw new Error('rewritten_or_unproven_merge');
         r.base_before_sha = merge.parents[0];
       }
+      readingMerge = false;
       await readCommitList();
       const isBase = async sha => {
         if (sha === r.base_before_sha) return true;
@@ -180,7 +183,7 @@ export async function collectDeliveryEvidence(physical, { run, audit, start, end
       r.completeness.parents = true; r.completeness.diffs = true;
     } catch (e) {
       r.reasons.push(e.message);
-      if (e.message === 'rewritten_or_unproven_merge') deferredCommitLists.push(readCommitList);
+      if (readingMerge && e.message !== 'request_budget') deferredCommitLists.push(readCommitList);
     }
     r.reasons = [...new Set(r.reasons)];
   };
@@ -201,9 +204,8 @@ export async function collectDeliveryEvidence(physical, { run, audit, start, end
       if (!key) break;
     }
   }
-  // Spend the remaining budget on commit lists that can still link usage after a rewritten merge.
+  // Commit lists can still link usage when merge evidence is unavailable.
   for (const readCommitList of deferredCommitLists) {
-    if (used >= limit) break;
     await readCommitList();
   }
   // A later walk can still read a stopped predecessor. Its component stays over budget.
