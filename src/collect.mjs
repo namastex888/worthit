@@ -7,6 +7,7 @@ import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'; import { createRequire } from 'node:module';
 const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');   // loaded here, after quiet.mjs, so its 'experimental' warning stays silent
 import { C } from './draw.mjs';
+import { settings } from './settings.mjs';
 import { buildProjects, projectFromKey } from './projects.mjs';
 import { collectDeliveryEvidence } from './delivery-forges.mjs';
 import { roundPercent } from './percent.mjs';
@@ -795,9 +796,7 @@ export function buildData(report, g, cfg, scanInfo) {
       prs_per_day: per, usd_per_pr_per_day: per.map((k, i) => !pricedNow ? null : k ? D.totals.value_per_day[i] / k : 0), sources: g.src, meter: g.meter, coverage: g.coverage };
   }
 
-  let projectSettings = {};
-  try { projectSettings = JSON.parse(fs.readFileSync(path.join(HOME, 'settings.json'), 'utf8')).projects || {}; }
-  catch (e) { if (e.code !== 'ENOENT') throw new Error('cannot read local project settings: ' + e.message); }
+  const projectSettings = settings(HOME, { forScan: true }).projects || {};
   if (projectSettings.first_pass_exclude !== undefined && (!Array.isArray(projectSettings.first_pass_exclude) || projectSettings.first_pass_exclude.some(x => typeof x !== 'string' || /[#!]/.test(x) || projectFromKey(x) !== x))) throw new Error('projects.first_pass_exclude must be an array of canonical repository ids');
   D.projects = buildProjects(report.project_activity || [], g, allMachines, w1, now, { exclude: projectSettings.first_pass_exclude || [], scanStart: Date.parse(report.history_since) });
   // The one per-PR floor policy also excludes usage-only floors at either endpoint.
