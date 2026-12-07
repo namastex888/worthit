@@ -57,6 +57,7 @@ export async function collectDeliveryEvidence(physical, { run, audit, start, end
   };
   const newRecord = (key, merged_ms) => ({ key, ...deliveryIdentity(key), merged_ms, title: '', branch: null, commits: [], lineage: [],
     base_ancestors: [], completeness: { metadata: false, commits: false, parents: false, diffs: false }, reasons: [] });
+  const deferredCommitLists = [];
   const readItem = async r => {
     if (!r.forge || r.forge === 'unsupported') { r.reasons.push('unsupported_forge'); return; }
     const gh = r.forge === 'github', prefix = gh ? `repos/${r.repo}` : `projects/${encodeURIComponent(r.repo)}`;
@@ -102,8 +103,18 @@ export async function collectDeliveryEvidence(physical, { run, audit, start, end
       const before = await tree(c.parents[0]), after = await tree(c.sha);
       return [...new Set([...before.keys(), ...after.keys()])].filter(p => before.get(p) !== after.get(p)).map(p => ({ path: p, old_path: p }));
     };
+    let item;
+    const readCommitList = async () => {
+      try {
+        const list = await pages(r, `${itemPath}/commits`, gh ? 250 : Infinity);
+        r.commits = list.map(c => ({ sha: gh ? c.sha : c.id }));
+        if (r.commits.some(c => !SHA.test(c.sha || '')) || new Set(r.commits.map(c => c.sha)).size !== r.commits.length || !r.commits.some(c => c.sha === r.head_sha)) throw new Error('incomplete_commits');
+        if (gh && (!Number.isInteger(item.commits) || item.commits !== list.length)) throw new Error('incomplete_commits');
+        r.completeness.commits = true;
+      } catch (e) { r.reasons.push(e.message === 'api_cap' ? 'github_commits_cap' : e.message); }
+    };
     try {
-      const item = await request(r, itemPath);
+      item = await request(r, itemPath);
       if (+item[gh ? 'number' : 'iid'] !== r.number || !item.created_at || !item.title || !item[gh ? 'head' : 'diff_refs']) throw new Error('missing_metadata');
       r.title = item.title; r.opened_at = item.created_at;
       if (item.merged_at) r.merged_ms = Date.parse(item.merged_at);
@@ -127,13 +138,7 @@ export async function collectDeliveryEvidence(physical, { run, audit, start, end
         if (merge.parents.length !== 2 || merge.parents[1] !== r.head_sha || !SHA.test(r.base_before_sha || '')) throw new Error('rewritten_or_unproven_merge');
         r.base_before_sha = merge.parents[0];
       }
-      try {
-        const list = await pages(r, `${itemPath}/commits`, gh ? 250 : Infinity);
-        r.commits = list.map(c => ({ sha: gh ? c.sha : c.id }));
-        if (r.commits.some(c => !SHA.test(c.sha || '')) || new Set(r.commits.map(c => c.sha)).size !== r.commits.length || !r.commits.some(c => c.sha === r.head_sha)) throw new Error('incomplete_commits');
-        if (gh && (!Number.isInteger(item.commits) || item.commits !== list.length)) throw new Error('incomplete_commits');
-        r.completeness.commits = true;
-      } catch (e) { r.reasons.push(e.message === 'api_cap' ? 'github_commits_cap' : e.message); }
+      await readCommitList();
       const isBase = async sha => {
         if (sha === r.base_before_sha) return true;
         const v = await request(r, gh ? `${prefix}/compare/${sha}...${r.base_before_sha}?per_page=1` : `${prefix}/repository/compare?from=${sha}&to=${r.base_before_sha}&straight=true`);
@@ -173,7 +178,10 @@ export async function collectDeliveryEvidence(physical, { run, audit, start, end
         at = c.parents[0];
       }
       r.completeness.parents = true; r.completeness.diffs = true;
-    } catch (e) { r.reasons.push(e.message); }
+    } catch (e) {
+      r.reasons.push(e.message);
+      if (e.message === 'rewritten_or_unproven_merge') deferredCommitLists.push(readCommitList);
+    }
     r.reasons = [...new Set(r.reasons)];
   };
   const mergeTimes = new Map(ordered.map(p => [p.key, p.merged_ms]));
@@ -192,6 +200,11 @@ export async function collectDeliveryEvidence(physical, { run, audit, start, end
       key = records.get(key).supersedes?.key;
       if (!key) break;
     }
+  }
+  // Spend the remaining budget on commit lists that can still link usage after a rewritten merge.
+  for (const readCommitList of deferredCommitLists) {
+    if (used >= limit) break;
+    await readCommitList();
   }
   // A later walk can still read a stopped predecessor. Its component stays over budget.
   for (const key of budgetStops) {
