@@ -87,9 +87,10 @@ for b in B:
         unpriced_by_provider[b['provider']] += b['unpriced_output']
 
 def summ(rows):
-    t = defaultdict(int); mix = defaultdict(float); usd = sum(b['usd'] for b in rows)
+    t = defaultdict(int); mix = defaultdict(float); usd = sum(b['usd'] for b in rows); unpriced_only = set()
     for b in rows:
         mix[b['model'] or '?'] += b['usd']
+        if b.get('unpriced'): unpriced_only.add(b['model'] or '?')   # no priced dollars: left out of the dollar mix, not a 0% share (#212)
         for f in ('input_uncached', 'cache_read', 'cache_write', 'output', 'reasoning', 'requests'):
             t[f] += b.get(f, 0) + b.get('lc_' + f, 0)
         t['lc'] += b.get('lc_input_uncached', 0) + b.get('lc_cache_read', 0)
@@ -99,7 +100,7 @@ def summ(rows):
             'hosts': sorted({b['host'] for b in rows}),
             'unpriced_output_tokens': sum(b.get('unpriced_output', 0) for b in rows),
             'has_unpriced': any(b.get('unpriced') for b in rows),
-            'model_mix_by_usd': {k: round(v / usd, 3) for k, v in sorted(mix.items(), key=lambda kv: -kv[1])[:4]} if usd else {}}
+            'model_mix_by_usd': {k: round(v / usd, 3) for k, v in sorted(((k, v) for k, v in mix.items() if v > 0 or k not in unpriced_only), key=lambda kv: -kv[1])[:4]} if usd else {}}
 
 # ---------------------------------------------------------------- Codex: one window = one account-week
 CX = [b for b in B if b['provider'] == 'codex']
@@ -467,7 +468,7 @@ with open(led, 'a') as fh:
                              'prices_read': PR['_sources']}) + '\n')
         added += 1
 
-def mix(w): return ', '.join('%s %d%%' % (k.replace('claude-', '').replace('gpt-', 'GPT-'), round(v * 100)) for k, v in list(w['measured']['model_mix_by_usd'].items())[:2])
+def mix(w): return ', '.join(['%s %d%%' % (k.replace('claude-', '').replace('gpt-', 'GPT-'), round(v * 100)) for k, v in list(w['measured']['model_mix_by_usd'].items())[:2]] + (['unpriced usage not in this split'] if w['measured'].get('has_unpriced') else []))
 
 # ---------------------------------------------------------------- console summary
 print('report  ', os.path.join(outdir, 'report.json'))
