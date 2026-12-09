@@ -1,5 +1,6 @@
 // #179 regression: Gemini 4 Neon has a list price, and Google ids with an effort suffix
 // (gemini-4-neon-high, gemini-4-hydrogen-high) are priced at their base model's rate.
+// #106: Gemini 4 Hydrogen is priced from Google's page, not at the pinned Gemini 4 row.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -54,10 +55,11 @@ try {
 
   const rows = cli(['sql', "SELECT model, output_tokens, api_usd, has_unpriced FROM day_model WHERE day='2026-11-13' AND provider='google'"]);
   const row = model => rows.find(r => r.model === model) || assert.fail(`no day_model row for ${model}: ${JSON.stringify(rows)}`);
-  // USD per 1M tokens: Neon 3 in / 0.15 cached / 15 out; Hydrogen and Flash at the pinned 2 / 0.1 / 10.
+  // USD per 1M tokens: Neon 3 in / 0.15 cached / 15 out; Hydrogen 1.5 / 0.075 / 7.5 from Google's page;
+  // Flash still at the pinned 2 / 0.1 / 10.
   const priced = {
     'gemini-4-neon-high': 0.2 * 3 + 1 * 0.15 + 0.1 * 15,
-    'gemini-4-hydrogen-high': 0.1 * 2 + 2 * 0.1 + 0.3 * 10,
+    'gemini-4-hydrogen-high': 0.1 * 1.5 + 2 * 0.075 + 0.3 * 7.5,
     'gemini-4-neon': 0.3 * 15,               // the plain row plus the settings-label row
     'gemini-3.8-flash-low': 0.1 * 10,
   };

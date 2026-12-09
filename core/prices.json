@@ -2,7 +2,7 @@
  "_sources": {
   "openai": "https://developers.openai.com/api/docs/pricing, read 2026-11-12. GPT-6.2 rates from https://developers.openai.com/api/docs/pricing.md, read 2026-11-30. GPT-6 Luna rates from https://developers.openai.com/api/docs/pricing and https://developers.openai.com/docs/models/gpt-6-luna, read 2026-12-07. Standard tier, 30-minute cache writes. Long context = request input over 272K tokens.",
   "anthropic": "https://platform.claude.com/docs/en/about-claude/pricing, read 2026-12-02. Standard Claude API rates per million tokens. Models with context_1m have published 1M pricing. Haiku 5.5 uses the long-context rates when a prompt exceeds 100K tokens, including cache reads and writes.",
-  "google": "Gemini 4 Argon/Carbon: $2 in, $0.10 cached, $10 out per 1M (introductory, through 30 Nov 2026; $4/$20 from 1 Dec). Third-party trackers, Google page not confirmed for Carbon. The series stays pinned to this table so a Dec price change does not look like a quota change. Gemini 4 Neon: $3 in, $0.15 cached, $15 out per 1M, Standard paid tier, from https://ai.google.dev/gemini-api/docs/pricing (redirects to https://aistudio.google.com/docs/pricing), read 2026-12-03; the page shows no introductory rate for Neon, so it is at list. Effort-suffixed ids (-minimal, -low, -medium, -high, -xhigh) use the base model's price.",
+  "google": "Gemini 4 Argon/Carbon: $2 in, $0.10 cached, $10 out per 1M (introductory, through 30 Nov 2026; $4/$20 from 1 Dec). Third-party trackers, Google page not confirmed for Carbon. The series stays pinned to this table so a Dec price change does not look like a quota change. Gemini 4 Neon: $3 in, $0.15 cached, $15 out per 1M, Standard paid tier, from https://ai.google.dev/gemini-api/docs/pricing (redirects to https://aistudio.google.com/docs/pricing), read 2026-12-03; the page shows no introductory rate for Neon, so it is at list. Gemini 4 Hydrogen: $1.50 in, $0.075 cached, $7.50 out per 1M, Standard paid tier, from https://ai.google.dev/gemini-api/docs/pricing (redirects to https://aistudio.google.com/docs/pricing), read 2026-12-09; the page shows no introductory rate for Hydrogen. This corrects a Hydrogen price that had no source (it had been given the pinned $2/$0.10/$10 row); it is not a rule of following Google's list changes: Gemini 4 Argon, Gemini 4 Carbon and Gemini 3.8 Flash stay pinned to this table. Effort-suffixed ids (-minimal, -low, -medium, -high, -xhigh) use the base model's price.",
   "plans": "Claude Ultra $200/mo (Max 20x renamed 30 Oct 2026, price unchanged; web billing; App Store is $249.99), ChatGPT Pro $200/mo, Google AI Ultra $249.99/mo (check current price); per week = monthly x 12 / 52."
  },
  "plan_usd_per_week": {
@@ -268,9 +268,9 @@
    "out": 15
   },
   "gemini-4-hydrogen": {
-   "in": 2,
-   "cache_read": 0.1,
-   "out": 10
+   "in": 1.5,
+   "cache_read": 0.075,
+   "out": 7.5
   },
   "gemini-3.8-flash": {
    "in": 2,
