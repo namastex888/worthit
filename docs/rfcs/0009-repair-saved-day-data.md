@@ -11,9 +11,9 @@
 
 Every saved day row and every saved scan records the rules version that counted it. A release that fixes
 a count or changes a price adds an entry to a rules list. A saved number older than an entry that affects
-it is **unrepaired**. When the logs for that day are still on the machine, the next run recounts it and
-replaces it. When they are gone, the number stays, marked unrepaired, and is never compared. A repair
-never raises the proof of a number.
+it is **unrepaired**. When a run shows, machine by machine, that no log of that day was lost, it
+recounts the day and replaces it. Otherwise the number stays, marked unrepaired, and is never compared.
+A repair never raises the proof of a number.
 
 ## Problem
 
@@ -33,8 +33,8 @@ for good. The two surfaces get different repairs below.
 |---|---|---|---|
 | #208 | Codex cache writes were counted twice in input before #207, so dollars were too high. | Saved units, and Codex rows in `day_provider`, `day_model`, `history.json` | A fresh unit replaces an older-rules unit instead of competing on value. Codex day rows are recounted once. |
 | #195 | Merged PRs were counted twice before #176's de-duplication. `MAX` keeps that count while any PR source does not answer, and for good after 14 days. | `day.prs`, `history.json` `prs` | The day is recounted from the stored, de-duplicated PR rows that delivery counts. |
-| #214 | A Claude request booked as `unknown` on one day is counted again when its modeled copy lands on another day. | Saved Claude units, and the day rows they fed | A saved unit drops every request the fresh scan already holds. Needs request identity on saved units. |
-| #184 | A raised price re-prices saved days upward; a cut never reaches them. Days mix two price tables. | `api_usd` in `day_provider`, `day_model`, `history.json` | Days whose logs remain are re-priced with the current table. Every day says which table priced it. |
+| #214 | A Claude request booked as `unknown` on one day is counted again when its modeled copy lands on another day. | Saved Claude units, and the day rows they fed | A saved scan drops each model-less booking that the fresh scan holds with a model. Needs request identity in saved scans. |
+| #184 | A raised price re-prices saved days upward; a cut never reaches them. Days mix two price tables. | `api_usd` in `day_provider`, `day_model`, `history.json` | Days in the scan window that lost no logs are re-priced with the current table. Every day says which table priced it. |
 
 **#184 is included.** Its expected result is that a reader can tell a price change from a usage change.
 The stamp that tells a fixed count from an old one does the same for prices, at no extra cost. One limit:
@@ -48,72 +48,95 @@ it can be higher than the truth. It is not a floor, and calling it "at least" wo
 
 Until it is repaired, the output calls such a day **unrepaired**:
 
-- `worthit days`, the `month` view and `months[]` rows carry `unrepaired`: the list of rules that the
-  period's saved rows predate, as `{ rule, issue, kind }` (`kind` is `count` or `prices`). Empty when none.
+- `worthit days` rows and `months[]` rows carry `unrepaired`: the rules that the period's saved rows
+  predate, as `{ rule, issue, kind }` (`kind` is `count` or `prices`). Empty when none. worthit computes
+  it from the rows' stamps and `core/rules.json`. The SQLite `month` view, which cannot read that file,
+  gains only `rules_version`: the lowest stamp of its rows.
 - `worthit days` prints on stderr: `worthit days: rows marked unrepaired were counted before a later fix
-  and may be too high`. The dashboard and the day, week and month views write "older count".
+  or price change and are not compared`. The dashboard and the Markdown report write "older count".
 - An unrepaired period is never compared: no change percentage, no best, no cost per feature.
+  `model_mix` gives no `change_pts` and no `usd_per_m_output` for a week holding an unrepaired
+  `day_model` row.
+- An unrepaired period is not a floor either. Where it also has `has_unpriced` 1, "older count" replaces
+  "at least" and `≥` (`src/query.mjs:204`, `src/draw.mjs:212`, `bin/worthit.mjs:304`).
 - `proof` keeps its two values (RFC 0007). `unrepaired` is a separate flag, never a third proof value.
 
 ## 2. Provenance
 
 **The rules list.** `core/rules.json` ships with worthit. Each entry is one fix or price change:
 `{ "version": 3, "issue": 208, "kind": "count", "providers": ["codex"], "tables": ["day_provider",
-"day_model", "history", "units"], "from": null }`. `kind: "prices"` adds `models`. `from` limits the entry
-to days on or after a date. A release that changes how a stored number is counted, or changes
-`core/prices.json`, adds an entry with the next version. Most releases add none, so most releases repair
-nothing. Delivery 1 adds the entries for #208 (fixed by #207) and #195 (fixed by #176). Deliveries 4
-and 5 add theirs.
+"day_model", "units"], "from": null }`. `kind: "prices"` adds `models`, and never lists `units`: saved
+scans keep tokens and are priced on every run. `from` limits the entry to days on or after a date. A
+release that changes how a stored number is counted, or changes `core/prices.json`, adds an entry with
+the next version. Most releases add none, so most releases repair nothing. Delivery 1 adds the entries
+for #208 (fixed by #207) and #195 (fixed by #176). Deliveries 4 and 5 add theirs. #214's `from` is the
+first day a build with #210 could book `unknown`.
 
 A saved number is **stale** when an entry has a higher version than its stamp and matches its table,
-provider, model and day. A row with no stamp reads as version 0, older than every entry.
+provider, model and day. A row without a model (`day_provider`) matches a `models` entry through those
+models' providers. A row with no stamp reads as version 0, older than every entry.
 
 **The stored fields.** This is a public contract.
 
 | Where | Field | Meaning |
 |---|---|---|
 | `day_provider`, `day_model`, `day` | `rules_version INTEGER` | The rules version of the run that wrote the row's values. `NULL` (older stores) reads as 0. |
-| same tables | `rules_check TEXT` | A short hash of the row's values and `rules_version`. A row whose check does not match reads as 0. |
-| `history.json`, each `days[<day>]` | `rules` | Same as `rules_version`. A missing key reads as 0. |
-| `run-keep/*.json` | `rules_version` | The rules version of the scan. Missing reads as 0. |
-| `run-keep/*.json`, each unit | `request_keys` | Short hashes of the tool's request ids (delivery 4). Missing means unknown identity. |
-| scan output, per machine and tool | `logs_from` | Last-write time of the oldest log file the tool still keeps. Used by the repair rule. |
+| `run-keep/*.json` | `rules_version` | The rules version of the run that wrote the scan. Missing reads as 0. Every unit in it has that version: a run never keeps an older-rules unit (section 3). |
+| scan output, kept in `run-keep/*.json` | `unknown_bookings` | One record per model-less Claude booking, `{ key, bucket, delta }`: a short hash of the request id, the identity fields of its bucket and the counts it added. The scanner already builds this record (`core/extract_usage.py:616`). Delivery 4. |
+| scan output, kept in `run-keep/*.json` | `request_keys` | Short hashes of the Claude requests the scan booked with a model. Delivery 4. |
 | `meta` | `store_schema_version` | Becomes `2`. |
 
-Each table keeps its own day basis: `day_provider`, `day` and `history.json` use local days, `day_model`
-uses UTC days. A `history.json` day is stale when any `day_provider` row or the `day` row of the same local
-day is stale.
+`day_provider` and `day` use local days, `day_model` uses UTC days.
 
-**Older builds and this store.** Released builds name their insert columns. They see store version 2,
-warn and keep writing (`src/collect.mjs:852`). Their `MAX` upsert can raise a repaired row and leave its
-stamp in place. `rules_check` catches that: the values no longer match the check, so the row reads as
-version 0 and is repaired again. Older builds rewrite a scanned `history.json` day without `rules`, and a
-saved scan without `rules_version`, so both read as 0 too. No older write can pass for a repaired number.
+**`history.json` follows the tables.** After the store is written, each `history.json` day is rewritten
+from it: `out` and `usd` from the sum of that day's `day_provider` rows, `prs` and `commits` from its
+`day` row. A field the tables do not hold for that day keeps its value. The file is never read back into
+the tables, which reverses today's order (`day` is written from `history.json`, `src/collect.mjs:885`).
+A `history.json` day is stale when any of its rows is. A day only `history.json` holds reads as version 0.
+
+**Older builds and this store.** Released builds name their insert columns and leave `rules_version`
+empty. Delivery 1 gives `day_provider`, `day_model` and `day` a `BEFORE INSERT` trigger that aborts a row
+without `rules_version`. SQLite runs it for an upsert too (checked with `node:sqlite`). An older build's
+store update then fails. On v0.73.0 its whole run stops with `cannot update worthit.db`
+(`src/collect.mjs:933`), harsher than RFC 0007's audit note, for the same reason: no older write can pass
+for a repaired number. The older build still writes `history.json` and `run-keep` before the store. The
+next run rewrites those history days from the tables, and a scan without `rules_version` reads as 0.
 
 **What agents read.** In the delivery PRs, `worthit schema` and `skills/worthit/SKILL.md` describe
-`rules_version`, `rules_check`, `rules`, `request_keys`, `logs_from` and `unrepaired` with the meanings
+`rules_version`, `unknown_bookings`, `request_keys`, `stale_units` and `unrepaired` with the meanings
 above. These lines change in the same PRs:
 
 - SKILL "Stored usage never decreases on rescan … Later price cuts or dedupe fixes cannot lower days
-  already stored", and the `history.json` rule above it, become the repair rule in section 3.
-- SKILL `machines_retained`: an older-rules unit is replaced, not compared.
+  already stored" becomes the repair rule in section 3, and the `history.json` rule above it becomes
+  "`history.json` follows the tables".
+- SKILL `machines_retained`: an older-rules unit is replaced, not compared; `stale_units` lists the ones
+  the run could not recount in full.
 - RFC 0007 section 3, `day_provider` and `day_model` rows: `MAX` applies only between rows of the same
   rules version.
 
 ## 3. The repair rule
 
+**The test: no log of the day was lost.** Tools prune logs, so a recount can be partial. Only saved
+scans (`run-keep/<alias>.json`) keep counts per machine, and only for the scan window (`--days`, 21 by
+default). A machine passes for a local day and tool when its saved scan and the fresh scan both cover the
+whole day, and the fresh scan holds at least as many requests for them as the saved scan held. The fixes
+in this RFC do not change how many requests there are (#214's moved bookings are dropped first, below),
+so fewer requests means lost logs. Each machine is tested on its own: more usage found on one machine
+never hides a loss on another. A fix that changes the request count fails the test where it applies.
+
 **Day rows.** On a run, each stale row is recounted from the logs with the current rules. The recount
 replaces the row, values and stamp together, when all of these hold:
 
-1. The scan covers the whole day, on that table's day basis.
-2. Every machine answered, as #44 requires for replacing a history day: no machine missing, none left out.
-   A retired machine's frozen scan counts for the days it holds (RFC 0002).
-3. The recount is not lower, or the logs are still there. The logs of a day are still there when each
-   answering machine has a `logs_from` before the day starts. This assumes tools prune whole log files,
-   oldest first. A tool that does not report `logs_from` fails the test.
+1. Every machine answered, as #44 requires for replacing a history day: none in `machines_missing` or
+   `machines_left_out`, none with a scan error (RFC 0007). A saved scan standing in for a machine would
+   pass the test against itself, so it never counts as an answer.
+2. No retired machine's frozen scan holds usage for the day: that scan cannot be recounted (RFC 0002).
+3. Every machine passes the test for the row's tool and day. A `day_model` row is on a UTC day: every
+   local day it overlaps must pass.
 
-Otherwise the row keeps its value and its old stamp, and stays unrepaired. Between rows of the same rules
-version, `MAX` still applies, so pruned logs never lower a day.
+Otherwise the row keeps `MAX` and its old stamp, and stays unrepaired. A day older than the scan window
+cannot be tested, so it stays unrepaired. Repairing it would need per-machine counts the store does not
+keep. Between rows of the same rules version, `MAX` still applies, so pruned logs never lower a day.
 
 **When the logs are gone, keep the row and flag it.** The old value is the only record of that day.
 Dropping it would turn a real day of work into zero: wrong the other way, and not even a floor. The flag
@@ -121,20 +144,34 @@ keeps it out of every comparison and tells the reader why.
 
 **Merged PRs (#195).** PR counts do not come from logs. A stale `day` row is recounted with delivery's
 count path (`pr_kind` and the usagemeter rows, de-duplicated at count time, `src/collect.mjs:570-605`).
-The recount replaces the row when the day is inside the 12 weeks `pr_kind` keeps and every PR source's
-saved watermark (`gh_kind_fetched_ms:<user>`, `forge_fetched_ms:<id>`) is past the day's end. An older
-day stays unrepaired.
+A day inside git's 14 days already takes the recount when every source answers (`:882`). An older day
+inside the 12 weeks `pr_kind` keeps is replaced when all of these hold, and otherwise stays unrepaired:
 
-**Saved units.** In `core/merge_scans.py`, before the #24 comparison:
+1. `coverage.prs` is true for this run: every PR source answered, with no failed discovery and no
+   `ambiguous_identity` (`:578`).
+2. Each GitHub author's `gh_kind_from_ms` is at or before the day's start, and `gh_kind_fetched_ms` is
+   after its end. The second is written before the backfill (`:485`), so alone it proves nothing.
+3. Each forge's `forge_fetched_ms` is after the day's end.
+4. The usagemeter `pr` rows of that day are read (today only 14 days are, `:363`), and question 2
+   allows it.
 
-- A saved unit drops every request whose `request_keys` appear in any fresh unit, on any day (#214).
-- A stale saved unit never competes on value. A fresh unit for the same key replaces it (#208).
-- A stale saved unit with no fresh unit is left out of the plan, and the plan is a floor. Leaving it out
-  gives "at least"; keeping it could overstate. The run names the machine and days, as `machines_retained`
-  does today. Saved units leave with the scan window, so this lasts one window after an upgrade.
+**Saved units.** A saved unit is any unit the run did not read fresh: from `run-keep/<alias>.json`, from
+a missing machine's saved scan standing in for it, or from a retired machine's frozen scan. In
+`core/merge_scans.py`, before the #24 comparison:
 
-**How far back.** A run scans `--days` back (21 by default). After a release adds an entry, the first run
-widens its scan once to the oldest stale day, up to a limit (question 2). Older days stay unrepaired.
+- #214: each `unknown_bookings` record of a saved scan whose `key` is in the fresh scan's `request_keys`
+  is taken out of its bucket (its `delta` subtracted, an emptied bucket dropped). This is the one change
+  to a saved unit before comparison, an exception to "keep ONE whole unit" (`core/merge_scans.py:55`):
+  it only removes a request the fresh scan holds elsewhere. A saved scan without these fields is stale
+  under #214's entry and follows the next two rules.
+- A stale saved unit never competes on value. The fresh unit for the same key replaces it, or nothing
+  does.
+- When that machine fails the test for the unit's day and tool, the rolling week holding that day is a
+  floor, as with `machines_retained` units (`src/collect.mjs:642`). The run lists these units in
+  `stale_units` as `{ machine, day, provider }`. The fresh count is a lower bound; keeping the stale one
+  could overstate. Saved units leave with the scan window, so this lasts one window after an upgrade.
+
+A run never keeps an older-rules unit, so every unit of the scan it saves has the run's rules version.
 
 **A repair never raises proof.**
 
@@ -149,15 +186,15 @@ widens its scan once to the oldest stale day, up to a limit (question 2). Older 
 ## 4. Deliveries
 
 Each delivery is one issue and one PR, complete for the person at merge, in this order. Delivery 3
-depends only on delivery 1.
+depends only on delivery 1 and question 2.
 
 | # | Issue | Delivery | Fixture that proves it |
 |---|---|---|---|
-| 1 | New issue, filed on acceptance | `core/rules.json`, the stamps, `rules_check`, store version 2, `unrepaired` in `days`, months and the views, no comparison of unrepaired periods. No repair yet. | `day-provenance`: a legacy store reads as version 0. Rows a rule affects are marked unrepaired, others are not. New writes are stamped. An older-build `MAX` upsert breaks the check and the row reads as 0. |
-| 2 | #208 | The repair rule for day rows and saved units, `logs_from`, the widened first scan. | `codex-cache-write-repair`: logs present and every machine answered, so the day is lowered and stamped. Logs pruned, so it is kept and unrepaired. One machine missing, so it is kept. A stale saved unit is replaced by the fresh one, and the plan is not a floor because of it. |
-| 3 | #195 | PR recount from the stored rows and watermarks. | `days-merged-prs-repair`: a `day.prs` saved too high, a run where one source did not answer, watermarks past the day. `days`, `git.prs_per_day` and delivery agree. A day older than 12 weeks stays unrepaired. |
-| 4 | #214 | `request_keys` on saved units, and the drop before comparison. | `claude-moved-request`, the synthetic case from #214: an `unknown` booking on day 1 and its modeled copy on day 2 count once. Usage whose log is really gone is still kept. A legacy unit follows question 3. |
-| 5 | #184 | `kind: "prices"` entries. A check in `make check` fails when `core/prices.json` changes without a new entry. | `price-cut-repair`: after a price cut, days with logs are re-priced lower and stamped. Days without logs stay unrepaired with `kind: prices`. |
+| 1 | New issue, filed on acceptance | `core/rules.json`, the stamps and their insert triggers, store version 2, `history.json` written from the tables, `unrepaired` in `days` and `months[]`, "older count" in place of "at least", no comparison of unrepaired periods. No repair yet. | `day-provenance`: a legacy store reads as version 0. Rows a rule affects are marked unrepaired, others are not. New writes are stamped. An insert without a stamp is refused. A history day follows its rows. |
+| 2 | #208 | The test, the repair rule for day rows and saved units, `stale_units`. | `codex-cache-write-repair`: every machine passes and answered, so the day is lowered and stamped. One machine lost the day's logs while another found more, so it stays unrepaired. One machine missing, so it is kept. A stale saved unit replaced by a fresh one with as many requests leaves the plan as it was; one with fewer makes it a floor. |
+| 3 | #195 | PR recount from the stored rows and watermarks, after question 2. | `days-merged-prs-repair`: a `day.prs` saved too high, a run where one source did not answer, watermarks past the day. `days`, `git.prs_per_day` and delivery agree. A `gh_kind_from_ms` after the day, or a day older than 12 weeks, stays unrepaired. |
+| 4 | #214 | `unknown_bookings` and `request_keys` in scans, and the drop before comparison. | `claude-moved-request`, the synthetic case from #214: an `unknown` booking on day 1 and its modeled copy on day 2 count once. Usage whose log is really gone is still kept. A saved scan without the fields is stale: its day-1 unit is replaced and the week is a floor. |
+| 5 | #184 | `kind: "prices"` entries. A check in `make check` fails when `core/prices.json` changes without a new entry. | `price-cut-repair`: after a price cut, days that pass the test are re-priced lower and stamped. Days that fail it stay unrepaired with `kind: prices`. |
 
 Deliveries 2 and 3 update the fixtures that pin today's `MAX` rule (`keep-saved-days`,
 `history-scan-coverage`, `day-model-complete-day`, `days-merged-prs-match`) for stale rows only. Rows of
@@ -168,11 +205,9 @@ the current rules version keep their current cases.
 1. **May a complete recount clear `has_unpriced`?** #208's comment: a day flagged 1 before a model was
    priced stays 1 after a rescan prices every row, so the model mix withholds that day. Recommended: yes,
    only when the recount replaces the row under section 3. Dollars and flag then come from one complete
-   recount. A partial recount, or a row of the same rules version, keeps `MAX`.
-2. **How far back may the first run after a new entry scan?** A wider scan costs time on every machine,
-   once. Recommended: automatic, up to 90 days, with progress shown. The alternative is a command
-   (`worthit repair --since <date>`) that the person runs.
-3. **What happens to saved Claude units without `request_keys`?** #214 shows a moved request and a really
-   lost one look the same without identity. Recommended: treat them as stale, as in section 3 (left out,
-   plan a floor) for one scan window. The alternative keeps them as today: a request can count twice
-   while the plan is still called a floor.
+   recount. A partial recount, or a row of the same rules version, keeps `MAX`. Delivery 5 applies it: a
+   newly priced model is a `kind: "prices"` entry, which makes that model's rows stale.
+2. **May the PR recount trust the usagemeter store past 14 days?** worthit reads its `pr` rows for 14
+   days only (`src/collect.mjs:363`), and nothing in this repository shows how long the store keeps them.
+   A lost meter row and a removed duplicate look the same. Recommended: yes, if usagemeter never deletes
+   `pr` rows. If it does, delivery 3 has nothing to repair that `day` does not already, and is dropped.
