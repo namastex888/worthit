@@ -1,6 +1,7 @@
 // #179 regression: Gemini 4 Neon has a list price, and Google ids with an effort suffix
 // (gemini-4-neon-high, gemini-4-hydrogen-high) are priced at their base model's rate.
 // #106: Gemini 4 Hydrogen is priced from Google's page, not at the pinned Gemini 4 row.
+// #242: Gemini 3.8 Flash is priced at Google's introductory Standard list, not at the pinned Gemini 4 row.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -35,7 +36,7 @@ try {
     { created_at: ts, model: 'gemini-4-neon-high', input_tokens: 200000, cache_read_tokens: 1000000, output_tokens: 100000 },
     { created_at: ts, model: 'gemini-4-hydrogen-high', input_tokens: 100000, cache_read_tokens: 2000000, output_tokens: 300000 },
     { created_at: ts, model: 'gemini-4-neon', input_tokens: 0, output_tokens: 100000 },
-    { created_at: ts, model: 'gemini-3.8-flash-low', input_tokens: 0, output_tokens: 100000 },
+    { created_at: ts, model: 'gemini-3.8-flash-low', input_tokens: 200000, cache_read_tokens: 2000000, output_tokens: 200000 },
     // Controls: an unknown base and a suffix that is not an effort level stay unpriced.
     { created_at: ts, model: 'gemini-9-test-high', input_tokens: 0, output_tokens: 50000 },
     { created_at: ts, model: 'gemini-4-neon-turbo', input_tokens: 0, output_tokens: 70000 },
@@ -56,12 +57,12 @@ try {
   const rows = cli(['sql', "SELECT model, output_tokens, api_usd, has_unpriced FROM day_model WHERE day='2026-11-13' AND provider='google'"]);
   const row = model => rows.find(r => r.model === model) || assert.fail(`no day_model row for ${model}: ${JSON.stringify(rows)}`);
   // USD per 1M tokens: Neon 3 in / 0.15 cached / 15 out; Hydrogen 1.5 / 0.075 / 7.5 from Google's page;
-  // Flash still at the pinned 2 / 0.1 / 10.
+  // Flash 0.75 / 0.075 / 3.75, Google's introductory list through 31 Dec 2026.
   const priced = {
     'gemini-4-neon-high': 0.2 * 3 + 1 * 0.15 + 0.1 * 15,
     'gemini-4-hydrogen-high': 0.1 * 1.5 + 2 * 0.075 + 0.3 * 7.5,
     'gemini-4-neon': 0.3 * 15,               // the plain row plus the settings-label row
-    'gemini-3.8-flash-low': 0.1 * 10,
+    'gemini-3.8-flash-low': 0.2 * 0.75 + 2 * 0.075 + 0.2 * 3.75,
   };
   for (const [model, usd] of Object.entries(priced)) {
     close(row(model).api_usd, usd, model);
