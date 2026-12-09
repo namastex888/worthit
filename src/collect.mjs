@@ -614,7 +614,12 @@ export async function git(cfg, on) {
 const PLAN = { claude: { plan: 'Claude Ultra', tool: 'Claude Code', color: C.cl }, google: { plan: 'Google AI Ultra', tool: 'Antigravity', color: C.go }, codex: { plan: 'ChatGPT Pro', tool: 'Codex', color: C.cx } };
 // unusual events (provider resets, limit changes, launches): a plain list kept in the repo, core/events.csv
 const isOpenModel = n => /deepseek|glm|kimi|^k\d|qwen|llama|mistral|gemma|minimax/i.test(n);
+// usage whose model was not recorded (#191): neither open nor closed in the model mix (#212)
+const isUnrecordedModel = n => n === 'unknown';
+const isClosedModel = n => !isOpenModel(n) && !isUnrecordedModel(n);
 const modelName = m => String(m || '?').toLowerCase().replace(/^claude-/, '');
+// a recorded name that only normalizes to the sentinel (claude-unknown, Unknown) keeps its recorded spelling (#212)
+const mixName = m => m !== 'unknown' && isUnrecordedModel(modelName(m)) ? String(m) : modelName(m);
 function loadEvents() {
   let text; try { text = fs.readFileSync(path.join(ROOT, 'core', 'events.csv'), 'utf8'); } catch { return []; }
   const rows = []; let row = [], cell = '', q = false;
@@ -629,7 +634,8 @@ const isoWeek = t => { const d = new Date(t); d.setUTCHours(0, 0, 0, 0); d.setUT
 const pctChange = (a, b) => b > 0 ? roundPercent(100 * (a - b) / b) : null;
 const dayKey = t => { const d = new Date(t); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
 const TITLES = ['Apprentice', 'Builder', 'Shipper', 'Operator', 'Conductor', 'Maestro', 'Orchestrator', 'Architect', 'Fleet Admiral'];
-const models = mix => Object.entries(mix || {}).slice(0, 2).map(([k, v]) => `${k.replace('claude-', '').replace('gpt-', 'GPT-')} ${Math.round(v * 100)}%`).join(', ');
+// the dollar mix holds priced models only (core/weekly.py summ); unpriced usage is named, never shown as a 0% share
+const models = (mix, unpriced) => [...Object.entries(mix || {}).slice(0, 2).map(([k, v]) => `${k.replace('claude-', '').replace('gpt-', 'GPT-')} ${Math.round(v * 100)}%`), ...(unpriced ? ['unpriced usage not in this split'] : [])].join(', ');
 const ft = n => n >= 1e9 ? (n / 1e9).toFixed(1) + 'B' : n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : Math.round(n / 1e3) + 'K';
 
 // Retained units cover a whole local day, including a day straddling the
@@ -745,7 +751,7 @@ export function buildData(report, g, cfg, scanInfo) {
       meter: pl ? `${pl.stretches} stretches · ${pl.meter_points} points` : key === 'google' ? `no meter · cap after ${w.hours} h` : `meter ${from}% → ${to}% in ${w.hours} h`, priced_usd: pl ? pl.api_usd : w.measured.api_usd, fraction_of_week: pl ? +(pl.meter_points / 100).toFixed(2) : +((to - from) / 100).toFixed(2),
       other_machines_usd: pl && pl.other_machines_usd >= 1 ? Math.round(pl.other_machines_usd) : 0, usd_per_full_week_all_machines: pl && pl.other_machines_usd >= 1 ? pl.usd_per_full_week_all_machines : null,
       stretches: pl ? pl.stretches : 1, range_usd: report.this_week[key + '_range'] || null, resets_this_week: resets,
-      tokens: pl ? `${ft(pl.output_tokens)} out ${ft(pl.cached_input_tokens)} cached` : `${ft(w.measured.output_tokens)} out ${ft(w.measured.cached_input_tokens)} cached`, models: models(w.measured.model_mix_by_usd), history: [...past, v], weeks: [...Object.keys(byWeek).sort().slice(-11).map(k => ({ weeks_ago: 99 - +k, to: new Date(now - (99 - +k) * 7 * DAY).toISOString().slice(0, 10), usd: byWeek[k], ...(rootsPresent || acc[99 - +k].has_unpriced ? { proof: 'floor' } : ledgerProofAt(now - (99 - +k) * 7 * DAY)) })), { weeks_ago: 0, to: new Date(now).toISOString().slice(0, 10), usd: v, proof }], change_vs_last_week_pct: change, not_compared: reasons });
+      tokens: pl ? `${ft(pl.output_tokens)} out ${ft(pl.cached_input_tokens)} cached` : `${ft(w.measured.output_tokens)} out ${ft(w.measured.cached_input_tokens)} cached`, models: models(w.measured.model_mix_by_usd, w.measured.has_unpriced), history: [...past, v], weeks: [...Object.keys(byWeek).sort().slice(-11).map(k => ({ weeks_ago: 99 - +k, to: new Date(now - (99 - +k) * 7 * DAY).toISOString().slice(0, 10), usd: byWeek[k], ...(rootsPresent || acc[99 - +k].has_unpriced ? { proof: 'floor' } : ledgerProofAt(now - (99 - +k) * 7 * DAY)) })), { weeks_ago: 0, to: new Date(now).toISOString().slice(0, 10), usd: v, proof }], change_vs_last_week_pct: change, not_compared: reasons });
   }
 
   // waste: account-weeks that closed in the last 7 days (and ones still open, shown as at risk, never as waste)
@@ -902,7 +908,7 @@ export function buildData(report, g, cfg, scanInfo) {
     const prov = {}, unpriced = Array.from({ length: NW }, () => new Set());
     for (const r of db.prepare('SELECT day, model, provider, output_tokens AS o, api_usd AS u, has_unpriced FROM day_model WHERE day >= ?').all(new Date(tdy - (NW * 7 - 1) * DAY).toISOString().slice(0, 10))) {
       const wk = Math.floor((tdy - Date.parse(r.day + 'T00:00:00Z')) / DAY / 7); if (wk < 0 || wk >= NW) continue;
-      const name = modelName(r.model);
+      const name = mixName(r.model);
       if (r.has_unpriced === 1) unpriced[wk].add(name);
       if (!r.o) continue;
       (seenDays[wk] = seenDays[wk] || new Set()).add(r.day); const b = blk[wk] = blk[wk] || {}, x = b[name] = b[name] || { o: 0, u: 0 }; x.o += r.o; x.u += r.u; prov[name] = prov[name] || {}; prov[name][r.provider] = (prov[name][r.provider] || 0) + r.o; }
@@ -916,10 +922,10 @@ export function buildData(report, g, cfg, scanInfo) {
         const cur = Object.entries(blk[ws[last]]).filter(([n]) => pick(n)).reduce((s, [, x]) => ({ o: s.o + x.o, u: s.u + x.u }), { o: 0, u: 0 });
         const rate = cur.o && ![...unpriced[lastK]].some(pick) ? +(cur.u / (cur.o / 1e6)).toFixed(2) : null;
         return { model: label, open, share_pct: share, change_pts: last ? +(share[last] - share[last - 1]).toFixed(1) : null, output_tokens: cur.o, api_usd: Math.round(cur.u), usd_per_m_output: rate }; };
-      const series = top.map(n => ({ ...mk(n, x => x === n, isOpenModel(n)), tool: Object.entries(prov[n] || {}).sort((a, b) => b[1] - a[1])[0]?.[0] || null }));
+      const series = top.map(n => ({ ...mk(n, x => x === n, isUnrecordedModel(n) ? null : isOpenModel(n)), tool: Object.entries(prov[n] || {}).sort((a, b) => b[1] - a[1])[0]?.[0] || null }));
       const rest = Object.keys(all).filter(n => !top.includes(n)); if (rest.length) series.push({ ...mk(`${rest.length} smaller`, x => !top.includes(x), null), tool: null, models: rest.sort((a, b) => peak(b) - peak(a)).slice(0, 12) });
       D.model_mix = { weeks: ws.map(k => new Date(tdy - (k * 7 + 6) * DAY).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })), metric: 'share of output tokens per 7 days', series,
-        open: mk('open-weight models', isOpenModel, true), closed: mk('closed models', n => !isOpenModel(n), false), open_rule: 'open = DeepSeek, GLM, Kimi (k-series), Qwen, Llama, Mistral, Gemma, MiniMax; everything else counts as closed' };
+        open: mk('open-weight models', isOpenModel, true), closed: mk('closed models', isClosedModel, false), open_rule: 'open = DeepSeek, GLM, Kimi (k-series), Qwen, Llama, Mistral, Gemma, MiniMax; everything else with a recorded model counts as closed; unknown (model not recorded) is neither, so open + closed + unknown = 100%' };
     }
     audit('write', tilde(dbf) + `  (SQLite: ${Object.keys(dp).length} day rows updated, ${months.length} month rows)`);
   } catch (e) {

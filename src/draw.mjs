@@ -16,6 +16,9 @@ export const d = s => fg(C.ink3, s), m = s => fg(C.ink2, s), w = s => fg(C.ink, 
 export const grad = (s, a, b, c) => { const ch = [...s], n = Math.max(1, ch.length - 1); return ch.map((x, i) => x === ' ' ? x : fg(c ? (i / n < .5 ? mix(a, b, i / n * 2) : mix(b, c, (i / n - .5) * 2)) : mix(a, b, i / n), x)).join(''); };
 export const fmtTok = n => n >= 1e9 ? (n / 1e9).toFixed(1) + 'B' : n >= 1e7 ? Math.round(n / 1e6) + 'M' : n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? Math.round(n / 1e3) + 'K' : String(Math.round(n));
 export const strip = s => s.replace(/\x1b\[[0-9;]*m/g, '');
+// output whose model was not recorded (#212): every model sits in a model_mix series row, so what open and closed leave is exact
+export const unrecorded = X => { const all = X.series.reduce((s, x) => s + (x.output_tokens || 0), 0), u = all - X.open.output_tokens - X.closed.output_tokens, p = 100 * u / all;
+  return u > 0 ? { pct: p, text: p < 1 ? '<1%' : Math.round(p) + '%' } : null; };
 export const len = s => [...strip(s)].length;
 export const pad = (s, n) => s + ' '.repeat(Math.max(0, n - len(s)));
 export const lpad = (s, n) => ' '.repeat(Math.max(0, n - len(s))) + s;
@@ -232,6 +235,7 @@ export const blocks = {
       if (out.length < 2 && cur.trim()) out.push(cur.replace(/, $/, '')); for (const l of out) left.push(d(l)); }
     const cr = Math.max(1, Math.min(4, Math.floor((wr - 4 - 7 - 5) / n))), right = [dates(cr, 7)];
     for (const [label, s, color] of [['open', X.open, C.pink], ['closed', X.closed, C.cl]]) { const [t, b] = bars(s.share_pct, 100, color, cr, 0); if (t) right.push('', ' '.repeat(7) + t); right.push(pad(fg(color, label), 7) + b + bold(w(lpad(Math.round(s.share_pct[n - 1]) + '%', 5)))); }
+    const un = unrecorded(X); if (un) right.push(d('model not recorded: ') + bold(w(un.text)), d('(neither open nor closed)'));
     const colW = 9, rowOf = (label, f) => d(pad(label, 13)) + lpad(f(X.open), colW) + lpad(f(X.closed), colW);
     right.push('', pad('', 13) + lpad(fg(C.pink, 'open'), colW) + lpad(fg(C.cl, 'closed'), colW), rowOf('vs last week', s => chg(s)), rowOf('output', s => m(fmtTok(s.output_tokens))), rowOf('API value', s => m(s.usd_per_m_output == null ? '·' : usd(s.api_usd))),
       rowOf('$ per M out', s => m(s.usd_per_m_output == null ? '·' : '$' + (s.usd_per_m_output >= 100 ? Math.round(s.usd_per_m_output) : s.usd_per_m_output))), '', d('open = open-weight models'), d('(DeepSeek, GLM, Kimi, Qwen…)'));

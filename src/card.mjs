@@ -1,7 +1,7 @@
 import { floorLabel } from './evidence.mjs';
 // The share card: one image made to be read in a feed. One headline number, one caption, up to four rows.
 // cardSpec() turns the week's data into that shape per topic; cardHtml() draws it at 1600x900.
-import { C, usd, usageCostWithheld } from './draw.mjs';
+import { C, usd, usageCostWithheld, unrecorded } from './draw.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -96,12 +96,14 @@ export const CARD_TOPICS = {
   ranking(D) { const ps = D.plans.slice().sort((a, b) => b.times_plan_price - a.times_plan_price), h = ps[0];
     return { eyebrow: 'Which AI plan gives more for its price', hero: h.times_plan_price + '×', color: h.color, cap: `${h.plan} gives the most for its price`, sub: 'API-priced usage in one weekly limit ÷ its price', subColor: C.ink3,
       rows: ps.map(p => ({ label: p.plan, pct: p.times_plan_price / (h.times_plan_price || 1), color: p.color, value: p.times_plan_price + '×', note: usd(p.usd_per_full_week) + (measured(p) ? ' measured' : ' ' + floorLabel(p)), ...(measured(p) && p.retirement_note ? { retirement_note: p.retirement_note } : {}) })) }; },
-  open(D) { const o = D.model_mix.open, c = D.model_mix.closed, n = o.share_pct.length - 1, s = Math.round(o.share_pct[n]), ch = o.change_pts;
+  // usage whose model was not recorded is neither open nor closed; with any of it, closed is its own share (#212)
+  open(D) { const o = D.model_mix.open, c = D.model_mix.closed, n = o.share_pct.length - 1, s = Math.round(o.share_pct[n]), un = unrecorded(D.model_mix), k = un ? Math.round(c.share_pct[n]) : 100 - s, ch = o.change_pts;
     return { eyebrow: 'Open vs closed models', hero: s + '%', color: C.cx, cap: 'of my AI coding output ran on open models', sub: ch == null || Math.abs(ch) < 0.5 ? 'this week' : `${ch > 0 ? '▲' : '▼'} ${Math.abs(Math.round(ch))} pts vs last week`, subColor: C.ink3,
-      rows: [{ label: 'open models', pct: s / 100, color: C.cx, value: s + '%', note: o.usd_per_m_output == null ? '' : `$${o.usd_per_m_output} per M output` }, { label: 'closed models', pct: 1 - s / 100, color: C.cl, value: (100 - s) + '%', note: c.usd_per_m_output == null ? '' : `$${c.usd_per_m_output} per M output` }] }; },
-  models(D) { const n = D.model_mix.weeks.length - 1, top = D.model_mix.series.filter(x => !x.models).sort((a, b) => b.share_pct[n] - a.share_pct[n]).slice(0, 4), h = top[0], col = x => x.open ? C.cx : C.cl;
-    return { eyebrow: 'My model mix this week', hero: Math.round(h.share_pct[n]) + '%', color: col(h), cap: `of my output tokens came from ${h.model}`, sub: 'most used first', subColor: C.ink3,
-      rows: top.map(x => ({ label: x.model, pct: x.share_pct[n] / h.share_pct[n], color: col(x), value: Math.round(x.share_pct[n]) + '%', note: x.open ? 'open' : 'closed' })) }; },
+      rows: [{ label: 'open models', pct: s / 100, color: C.cx, value: s + '%', note: o.usd_per_m_output == null ? '' : `$${o.usd_per_m_output} per M output` }, { label: 'closed models', pct: k / 100, color: C.cl, value: k + '%', note: c.usd_per_m_output == null ? '' : `$${c.usd_per_m_output} per M output` },
+        ...(un ? [{ label: 'model not recorded', pct: un.pct / 100, color: C.ink3, value: un.text, note: 'neither open nor closed' }] : [])] }; },
+  models(D) { const n = D.model_mix.weeks.length - 1, top = D.model_mix.series.filter(x => !x.models).sort((a, b) => b.share_pct[n] - a.share_pct[n]).slice(0, 4), h = top[0], col = x => x.open == null ? C.ink3 : x.open ? C.cx : C.cl;
+    return { eyebrow: 'My model mix this week', hero: Math.round(h.share_pct[n]) + '%', color: col(h), cap: h.open == null ? 'of my output tokens had no model recorded' : `of my output tokens came from ${h.model}`, sub: 'most used first', subColor: C.ink3,
+      rows: top.map(x => ({ label: x.model, pct: x.share_pct[n] / h.share_pct[n], color: col(x), value: Math.round(x.share_pct[n]) + '%', note: x.open == null ? 'model not recorded' : x.open ? 'open' : 'closed' })) }; },
   delivery(D) { const v = D.delivery, withheld = usageCostWithheld(D);
     if (!v || (v.usd_per_feature == null && !(v.features >= 5 && withheld))) return cardSpec('allowance', D);
     const covered = !!D.git?.coverage?.prs;
