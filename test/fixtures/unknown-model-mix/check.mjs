@@ -1,6 +1,7 @@
 // Issue #212: `unknown` (usage whose model was not recorded) is neither open nor closed in the model mix,
 // and a dollar mix never shows it as a measured `unknown 0%`.
-// Synthetic week (2026-11-13): 500k output on a priced closed model, 300k with no model, 200k on an open model.
+// Synthetic week (2026-11-13): 400k output on a priced closed model, 100k on a recorded closed model named
+// claude-unknown (normalizes to the sentinel's text, so it must stay apart from it), 300k with no model, 200k on an open model.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -9,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { isolatedEnvironment } from '../../support/environment.mjs';
 import { writeAgySummaries } from '../../support/antigravity.mjs';
 import { cardSpec } from '../../../src/card.mjs';
-import { C } from '../../../src/draw.mjs';
+import { C, blocks, strip } from '../../../src/draw.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const support = path.join(root, 'test/support');
@@ -24,7 +25,8 @@ try {
   const reset = 1794657600;
   writeJsonl(path.join(home, '.claude/projects/p1/s1.jsonl'), [
     { type: 'assistant', timestamp: '2026-11-13T08:30:00Z', sessionId: 's1', requestId: 'r1', message: { id: 'm1', role: 'assistant', model: 'claude-sonnet-5-5', usage: { input_tokens: 1000, output_tokens: 250000 } } },
-    { type: 'assistant', timestamp: '2026-11-13T08:45:00Z', sessionId: 's2', requestId: 'r2', message: { id: 'm2', role: 'assistant', model: 'claude-sonnet-5-5', usage: { input_tokens: 1000, output_tokens: 250000 } } },
+    { type: 'assistant', timestamp: '2026-11-13T08:45:00Z', sessionId: 's2', requestId: 'r2', message: { id: 'm2', role: 'assistant', model: 'claude-sonnet-5-5', usage: { input_tokens: 1000, output_tokens: 150000 } } },
+    { type: 'assistant', timestamp: '2026-11-13T08:50:00Z', sessionId: 's2', requestId: 'r4', message: { id: 'm4', role: 'assistant', model: 'claude-unknown', usage: { input_tokens: 100, output_tokens: 100000 } } },
     // No model recorded: counted under `unknown`, which has no price.
     { type: 'assistant', timestamp: '2026-11-13T08:35:00Z', sessionId: 's1', requestId: 'r3', message: { id: 'm3', role: 'assistant', usage: { input_tokens: 300, output_tokens: 300000 } } },
   ]);
@@ -58,7 +60,9 @@ try {
   assert.ok(unk, `a series row named unknown: ${X.series.map(s => s.model).join(', ')}`);
 
   // 1. Data: unknown is neither open nor closed; the denominator stays all output, so the three add to 100.
-  want('series sonnet-5-5 share', at(X.series.find(s => s.model === 'sonnet-5-5')), 50);
+  want('series sonnet-5-5 share', at(X.series.find(s => s.model === 'sonnet-5-5')), 40);
+  const named = X.series.find(s => s.model === 'claude-unknown');
+  want('recorded claude-unknown keeps its own row', named && [at(named), named.open], [10, false]);
   want('series unknown share', at(unk), 30);
   want('series unknown open flag', unk.open, null);
   want('open share', at(X.open), 20);
@@ -82,6 +86,23 @@ try {
   }
   want('models card closed row note', (models.rows.find(r => r.label === 'sonnet-5-5') || {}).note, 'closed');
   want('models card open row note', (models.rows.find(r => r.label === 'qwen-fixture-open') || {}).note, 'open');
+  want('models card recorded claude-unknown note', (models.rows.find(r => r.label === 'claude-unknown') || {}).note, 'closed');
+
+  // 3b. Rounded shares never decide whether unrecorded output exists: series tokens minus open and closed do.
+  const mix = (o, c, u) => ({ ...D, model_mix: { weeks: ['w'], open: { share_pct: [o / 10], output_tokens: o, change_pts: null, usd_per_m_output: null, api_usd: 0 },
+    closed: { share_pct: [c / 10], output_tokens: c, change_pts: null, usd_per_m_output: null, api_usd: 0 },
+    series: [{ model: 'sonnet-5-5', open: false, share_pct: [c / 10], output_tokens: c, change_pts: null, tool: 'claude' }, { model: 'qwen-fixture-open', open: true, share_pct: [o / 10], output_tokens: o, change_pts: null, tool: 'google' },
+      ...(u ? [{ model: 'unknown', open: null, share_pct: [u / 10], output_tokens: u, change_pts: null, tool: 'claude' }] : [])] } });
+  want('open card 49.4/50.2/0.4', cardSpec('open', mix(494, 502, 4)).rows.map(r => [r.label, r.value]), [['open models', '49%'], ['closed models', '50%'], ['model not recorded', '<1%']]);
+  want('open card 49.5/49.5/1', cardSpec('open', mix(495, 495, 10)).rows.map(r => [r.label, r.value]), [['open models', '50%'], ['closed models', '50%'], ['model not recorded', '1%']]);
+  want('open card without unrecorded', cardSpec('open', mix(494, 506, 0)).rows.map(r => [r.label, r.value]), [['open models', '49%'], ['closed models', '51%']]);
+  want('models card headline when unknown leads', cardSpec('models', mix(0, 0, 1000)).cap, 'of my output tokens had no model recorded');
+
+  // 3c. The dashboard's OPEN vs CLOSED panel names what it leaves out, down to a week of only unrecorded output.
+  const panel = x => blocks.ModelMix(x).map(strip).join('\n');
+  if (!/model not recorded: 30%/.test(panel(D))) wrong.push(`dashboard panel gives no unrecorded note:\n${panel(D)}`);
+  if (!/model not recorded: 100%/.test(panel(mix(0, 0, 1000)))) wrong.push(`dashboard panel for an all-unrecorded week:\n${panel(mix(0, 0, 1000))}`);
+  if (/not recorded/.test(panel(mix(494, 506, 0)))) wrong.push('dashboard panel notes unrecorded output that does not exist');
 
   // 4. The dollar mix: an unpriced model has no dollar share and never reads as a measured 0%.
   const plan = D.plans.find(p => p.key === 'claude');

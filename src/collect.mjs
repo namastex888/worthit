@@ -618,6 +618,8 @@ const isOpenModel = n => /deepseek|glm|kimi|^k\d|qwen|llama|mistral|gemma|minima
 const isUnrecordedModel = n => n === 'unknown';
 const isClosedModel = n => !isOpenModel(n) && !isUnrecordedModel(n);
 const modelName = m => String(m || '?').toLowerCase().replace(/^claude-/, '');
+// a recorded name that only normalizes to the sentinel (claude-unknown, Unknown) keeps its recorded spelling (#212)
+const mixName = m => m !== 'unknown' && isUnrecordedModel(modelName(m)) ? String(m) : modelName(m);
 function loadEvents() {
   let text; try { text = fs.readFileSync(path.join(ROOT, 'core', 'events.csv'), 'utf8'); } catch { return []; }
   const rows = []; let row = [], cell = '', q = false;
@@ -906,7 +908,7 @@ export function buildData(report, g, cfg, scanInfo) {
     const prov = {}, unpriced = Array.from({ length: NW }, () => new Set());
     for (const r of db.prepare('SELECT day, model, provider, output_tokens AS o, api_usd AS u, has_unpriced FROM day_model WHERE day >= ?').all(new Date(tdy - (NW * 7 - 1) * DAY).toISOString().slice(0, 10))) {
       const wk = Math.floor((tdy - Date.parse(r.day + 'T00:00:00Z')) / DAY / 7); if (wk < 0 || wk >= NW) continue;
-      const name = modelName(r.model);
+      const name = mixName(r.model);
       if (r.has_unpriced === 1) unpriced[wk].add(name);
       if (!r.o) continue;
       (seenDays[wk] = seenDays[wk] || new Set()).add(r.day); const b = blk[wk] = blk[wk] || {}, x = b[name] = b[name] || { o: 0, u: 0 }; x.o += r.o; x.u += r.u; prov[name] = prov[name] || {}; prov[name][r.provider] = (prov[name][r.provider] || 0) + r.o; }
