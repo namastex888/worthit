@@ -41,5 +41,5 @@ cuts a release, so a version number says nothing about what a person gets.
 | [0007](0007-scan-errors-and-unpriced-models.md) | Scan errors and unpriced models | Accepted |
 | [0008](0008-workload-export.md) | Export an inference workload | Queued |
 | [0009](0009-repair-saved-day-data.md) | Repair saved day data after a fix, with provenance | Queued |
-| [0010](0010-delivery-evidence-cache.md) | Keep delivery evidence for merged PRs between runs (amends 0004) | In delivery |
+| [0010](0010-delivery-evidence-cache.md) | Keep delivery evidence for merged PRs between runs (amends 0004) | Delivered, 2026-12-10 (#265: `pr_evidence`, the cache rules and the audit line; #263: `projects.delivery.coverage.evidence`) |
 | [0011](0011-one-usagemeter.md) | One usagemeter | Queued |

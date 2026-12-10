@@ -51,8 +51,9 @@ export async function walk(numbers, { generation = 0, predecessor, closed, fail,
     }
     return { code: 0, out: JSON.stringify(value) };
   };
-  const records = await collectDeliveryEvidence(physical, { start, end, storeFile, enabled, maxRequests, run, audit: (...args) => audit.push(args) });
+  let counts;
+  const records = await collectDeliveryEvidence(physical, { start, end, storeFile, enabled, maxRequests, run, audit: (...args) => audit.push(args), onCounts: c => { counts = c; } });
   const activity = numbers.map(n => ({ hour: '2026-11-12T12', project, branch: 'topic-' + n, provider: 'codex', model: 'example-model', usd: 2, cost_complete: true }));
-  const delivery = records && buildDelivery(activity, { project_prs: physical, delivery_evidence: records, coverage: { prs: true } }, { start, end, machines: true });
+  const delivery = records && buildDelivery(activity, { project_prs: physical, delivery_evidence: records, delivery_evidence_counts: counts, coverage: { prs: true } }, { start, end, machines: true });
   return { records, delivery, calls, audit };
 }

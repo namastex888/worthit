@@ -46,6 +46,7 @@ const required = [
   'pr-evidence-parity',
   'pr-evidence-privacy',
   'pr-evidence-opt-out',
+  'pr-evidence-coverage-data',
   'delivery-request-budget',
   'delivery-squash-budget-order',
   'delivery-pipeline',

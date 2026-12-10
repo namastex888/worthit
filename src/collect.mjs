@@ -606,8 +606,9 @@ export async function git(cfg, on) {
   const coverage = { sources: answers, prs: answers.filter(x => x.metrics.includes('prs')).every(x => x.answered), commits: !recentNoCheckout && answers.filter(x => x.metrics.includes('commits')).every(x => x.answered) };
   const project_prs = [...prs].map(([key, merged_ms]) => ({ key, merged_ms }));
   const windowEnd = Date.now();
-  const delivery_evidence = await collectDeliveryEvidence(project_prs, { storeFile: path.join(HOME, 'worthit.db'), run: runOut, audit, enabled: cfg.git !== false, start: windowEnd - 7 * DAY, end: windowEnd });
-  return { coverage, project_prs, delivery_evidence, windowEnd, prs: [...prs.values()], kinds: [...kinds.values()], commits: [...commits.values()], repos, src, meter: meter && { version: meter.version, downloaded: meter.downloaded } };
+  let delivery_evidence_counts = null;
+  const delivery_evidence = await collectDeliveryEvidence(project_prs, { storeFile: path.join(HOME, 'worthit.db'), run: runOut, audit, enabled: cfg.git !== false, start: windowEnd - 7 * DAY, end: windowEnd, onCounts: c => { delivery_evidence_counts = c; } });
+  return { coverage, project_prs, delivery_evidence, delivery_evidence_counts, windowEnd, prs: [...prs.values()], kinds: [...kinds.values()], commits: [...commits.values()], repos, src, meter: meter && { version: meter.version, downloaded: meter.downloaded } };
 }
 
 // ---------------------------------------------------------------- shape the data the dashboard draws
