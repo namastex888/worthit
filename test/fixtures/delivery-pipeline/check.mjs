@@ -53,6 +53,10 @@ try {
   const d = cli(['--json', '--hosts', 'none', '--no-files']);
   assert.equal(d.git.merged_prs, 2); assert.equal(d.projects.rows.reduce((n, r) => n + r.merged_prs, 0), 2);
   assert.equal(d.projects.delivery.coverage.canonical_deliveries, 2);
+  // RFC 0010 delivery 2: the real collector carries the audit counts into the run's data.
+  const { requests_used, ...counts } = d.projects.delivery.coverage.evidence;
+  assert.deepEqual(counts, { from_cache: 0, from_network: 2, revalidated: 0, not_read: 0, request_limit: 1200 });
+  assert.ok(Number.isInteger(requests_used) && requests_used > 0);
   const report = JSON.parse(fs.readFileSync(path.join(env.WORTHIT_HOME, 'weeks/2026-11-21/report.json'), 'utf8'));
   const astra = report.project_activity.find(r => r.provider === 'codex' && r.model === astraModel);
   assert.equal(astra.requests, 2);

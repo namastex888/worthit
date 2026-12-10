@@ -17,7 +17,7 @@ export function supersedes(title, id) {
   return /^Supersedes\b/i.test(text) ? { reason: 'invalid_supersede_reference' } : null;
 }
 
-export async function collectDeliveryEvidence(physical, { run, audit, start, end, enabled = true, maxRequests, maxPages = 30, storeFile } = {}) {
+export async function collectDeliveryEvidence(physical, { run, audit, start, end, enabled = true, maxRequests, maxPages = 30, storeFile, onCounts } = {}) {
   if (!enabled) return null;
   const inWindow = [], outside = [];
   for (const pr of physical) {
@@ -241,6 +241,9 @@ export async function collectDeliveryEvidence(physical, { run, audit, start, end
     }
     evidence?.save(fresh, end - PR_HISTORY_MS);
   } finally { evidence?.close(); }
-  audit('note', `delivery metadata: ${hits} records from cache (${revalidated} revalidated), ${fromNetwork} from network, ${notRead} not read (request_budget); used ${used} of ${limit} requests (${inWindow.length} in-window PRs)`);
+  // One object feeds both the audit line and projects.delivery.coverage.evidence (RFC 0010 section 4).
+  const counts = { from_cache: hits, from_network: fromNetwork, revalidated, not_read: notRead, requests_used: used, request_limit: limit };
+  audit('note', `delivery metadata: ${counts.from_cache} records from cache (${counts.revalidated} revalidated), ${counts.from_network} from network, ${counts.not_read} not read (request_budget); used ${counts.requests_used} of ${counts.request_limit} requests (${inWindow.length} in-window PRs)`);
+  onCounts?.(counts);
   return [...records.values()];
 }

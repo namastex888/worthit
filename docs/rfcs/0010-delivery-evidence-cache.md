@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | In delivery |
+| Status | Delivered |
 | Created | 2026-12-09 |
 | Issue | #167 (refs #160) |
 | Amends | RFC 0004, section 4 ("What leaves the machine"): the 1,200-request budget and the no-cache rule |

@@ -605,6 +605,7 @@ superseded_prs,unresolved_chains; implementation/review {rows,output_tokens,api_
 unlinked same counters plus by_reason (omp_no_branch,dsh_tui_no_branch,missing_branch,
 no_repository,ambiguous_branch,no_matching_branch,review_unverified,incomplete_link_evidence,
 after_merge); forges per host answered,reasons,metadata/commits/parents/diffs {complete,reasons}.
+Global coverage alone also has `evidence`, the delivery metadata request counts described below.
 Branchless Antigravity usage counts as no_repository with project null even when its folder
 resolves a project: never a PR candidate, never unlinked_usage on a delivery, and delivery costs
 stay a project_usage_incomplete floor. Project rows still carry its usage.
@@ -621,10 +622,28 @@ The collector keeps proved merged GitHub PR and GitLab MR evidence in local `wor
 or absent time (including an undiscovered predecessor) costs one item request to revalidate
 the number, head SHA, merge SHA and merge time. A mismatch takes the full walk.
 Hits preserve completeness and reasons. Costs and floors use the current run.
-`WORTHIT_NO_CACHE` disables evidence caching. Agent SQL cannot read this table.
+`WORTHIT_NO_CACHE` disables evidence caching. The built-in `--ai` writer's SQL cannot read this table; `worthit sql` can.
 PRs merged in the rolling seven-day window are visited newest first with their predecessors.
 Other PRs use any remaining requests. When the budget runs out, remaining PRs without usable cached evidence report
 `first_pass` as `unknown` with reason `request_budget`. The audit counts cached, revalidated, network and unread records and gives the limit and requests used.
+The global `projects.delivery.coverage.evidence` (never on aggregate rows) holds the same counts as
+that audit line: `{from_cache, from_network, revalidated, not_read, requests_used, request_limit}`.
+`from_cache` counts records taken from `pr_evidence`, revalidated ones included; `revalidated` is
+the part of `from_cache` that cost one item request. `from_network` counts GitHub and GitLab
+records whose item was requested this run and whose evidence was not taken from the cache. A
+successful revalidation requests the item but counts in `from_cache` and `revalidated`, not here.
+`from_network` includes a failed revalidation, a failed item request, and a PR whose walk
+`request_budget` cut off after its item was read: that PR's evidence is incomplete, it carries
+`request_budget` in its provenance `reasons`, and it is not in `not_read`. `not_read` counts records whose item was never requested because the budget ran out.
+So never derive `not_read` from `request_budget` reasons, and read `not_read: 0` only as "no item
+skipped at the budget gate", never as "all evidence complete". Records include predecessors and
+PRs merged before the seven-day window, and Gitea keys count in none, so the counts need not add
+up to merged PRs. With `not_read` N > 0, say "N PRs not read: the request budget ran out before
+their item was requested". Later runs can pick them up as cache hits free budget; that is not
+guaranteed while newer walks keep failing or running out of budget, because those records are not
+cached. With `WORTHIT_NO_CACHE` set the walk
+still runs (`from_cache` and `revalidated` are 0) but every run starts over. `evidence` is null
+when no forge walk ran (`--demo`); with `--git no`, `projects.delivery` itself is null.
 Limits are 30 pages per inventory, 40 predecessor hops per chain and 250 lineage/base nodes. Exhaustion yields unknown. --git no makes none.
 
 
