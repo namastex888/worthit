@@ -1066,11 +1066,36 @@ def antigravity():
             'model_timeline': [{'ts': t, 'model': m, 'file': fl} for t, m, fl in model_tl], 'step_keys': dict(step_keys),
             'host_tz_offset_hours': TZ_OFF_H, 'model_enums': enum_names, 'conv_model_timeline': dict(conv_models)}
 
+def meter_dirs(include_worthit=False):
+    dirs = []
+    state_dir = os.environ.get('METER_STATE_DIR')
+    if state_dir:
+        dirs.append(state_dir)
+    am_home = os.environ.get('AM_HOME', '')
+    if os.path.isabs(am_home):
+        dirs.append(os.path.join(am_home, 'meter'))
+    if include_worthit:
+        dirs.append(os.path.join(H, '.worthit'))
+    dirs.extend((os.path.join(H, '.automagik', 'meter'),
+                 os.path.join(H, 'Library/Application Support/automagik'),
+                 os.path.join(os.environ.get('XDG_STATE_HOME', os.path.join(H, '.local/state')), 'automagik')))
+
+    seen = set()
+    for directory in dirs:
+        try:
+            info = os.stat(directory)
+        except OSError:
+            # Let file_present handle missing files and report read errors.
+            yield directory
+            continue
+        identity = (info.st_dev, info.st_ino)
+        if identity not in seen:
+            seen.add(identity)
+            yield directory
+
 def meter_log():
     out = []
-    for d in (os.environ.get('METER_STATE_DIR', ''), os.path.join(H, '.worthit'), os.path.join(H, '.automagik', 'meter'), os.path.join(H, 'Library/Application Support/automagik'),
-              os.path.join(os.environ.get('XDG_STATE_HOME', os.path.join(H, '.local/state')), 'automagik')):
-        if not d: continue
+    for d in meter_dirs(include_worthit=True):
         f = os.path.join(d, 'claude-limits.jsonl')
         if not file_present(f, 'meter log'): continue
         try:
@@ -1093,9 +1118,7 @@ def meter_log():
 def meter_usage():
     """omp and dsh usage, hourly rows, from the Automagik usagemeter store on this machine (opened read-only)."""
     out = []
-    for d in (os.environ.get('METER_STATE_DIR', ''), os.path.join(H, '.automagik', 'meter'), os.path.join(H, 'Library/Application Support/automagik'),
-              os.path.join(os.environ.get('XDG_STATE_HOME', os.path.join(H, '.local/state')), 'automagik')):
-        if not d: continue
+    for d in meter_dirs():
         f = os.path.join(d, 'meter.db')
         if not file_present(f, 'meter store'): continue
         prog('meter', 0, 0, f)
