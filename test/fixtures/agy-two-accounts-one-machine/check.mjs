@@ -118,6 +118,65 @@ try {
     // Rows up to the first cap's hour (10): A has C1 10:06 and 10:30; B has C3 10:25, C2 10:06 and C5 10:30.
     assert.deepEqual(weeks, { [A]: [1, 3000], [B]: [2, 110050] });
   });
+
+  // A second machine: one CLI root with both accounts, switches within one second, and malformed stamps.
+  const home2 = path.join(tmp, 'home2'), cli2 = path.join(home2, '.gemini/antigravity-cli');
+  const D1 = 'e1e1e1e1-0000-4000-8000-000000000011';   // switch ordered by subseconds: A at .100, B at .900
+  const D2 = 'e2e2e2e2-0000-4000-8000-000000000012';   // cap between B at .100 and A at .900
+  const D3 = 'e3e3e3e3-0000-4000-8000-000000000013';   // A and B log in at the same instant
+  const D4 = 'e4e4e4e4-0000-4000-8000-000000000014';   // A and B log in within one second, no subsecond part
+  const D5 = 'e5e5e5e5-0000-4000-8000-000000000015';   // named by an A file and a B file; the B file ends on a bad stamp
+  const D6 = 'e6e6e6e6-0000-4000-8000-000000000016';   // A file whose last line says hour 27
+  const D7 = 'e7e7e7e7-0000-4000-8000-000000000017';   // a whole-second step inside a switch at .100 and .900
+  const auth = (hms, who) => `I1113 ${hms} 9 auth.go:1] applyAuthResult: email=dev-${who}@example.test`;
+  const names = (hms, cid) => `I1113 ${hms} 9 agent.go:1] step conversation_id=${cid}`;
+  write(path.join(cli2, 'log/switch-step.log'), lines([
+    names('09:59:00.000000', D1), auth('10:00:00.100000', 'a'), auth('10:00:00.900000', 'b'), names('10:30:00.000000', D1)]));
+  write(path.join(cli2, 'log/switch-cap.log'), lines([
+    names('09:59:00.000000', D2), auth('10:00:00.100000', 'b'), auth('10:00:00.900000', 'a'),
+    'E1113 10:00:00.500000 9 agent.go:1] agent executor error: RESOURCE_EXHAUSTED: quota exhausted. Resets in 100h0m0s',
+    names('10:30:00.000000', D2)]));
+  write(path.join(cli2, 'log/tie.log'), lines([
+    names('09:59:00.000000', D3), auth('10:00:00.500000', 'a'), auth('10:00:00.500000', 'b'),
+    'E1113 10:05:00.000000 9 agent.go:1] agent executor error: RESOURCE_EXHAUSTED: quota exhausted. Resets in 100h0m0s',
+    names('10:30:00.000000', D3)]));
+  write(path.join(cli2, 'log/tie-whole-second.log'), lines([
+    names('09:59:00', D4), auth('10:00:00', 'a'), auth('10:00:00', 'b'), names('10:30:00', D4)]));
+  write(path.join(cli2, 'log/switch-whole-second.log'), lines([
+    names('09:59:00.000000', D7), auth('10:00:00.100000', 'a'), auth('10:00:00.900000', 'b'), names('10:30:00.000000', D7)]));
+  write(path.join(cli2, 'log/conflict-a.log'), lines([auth('10:00:00.000000', 'a'), names('10:01:00.000000', D5), names('11:00:00.000000', D5)]));
+  write(path.join(cli2, 'log/conflict-b.log'), lines([auth('10:00:00.000000', 'b'), names('10:01:00.000000', D5), names('11:00:00.000000', D5),
+    'I1313 11:30:00.000000 9 agent.go:1] month 13 is no date']));
+  write(path.join(cli2, 'log/late.log'), lines([auth('10:00:00.000000', 'a'), names('10:01:00.000000', D6), names('11:00:00.000000', D6),
+    'I1113 27:00:00.000000 9 agent.go:1] hour 27 is no time']));
+  const at = (stamp, output) => ({ created_at: `2026-11-13T${stamp}Z`, model: 'gemini-4-carbon', input_tokens: 100, output_tokens: output });
+  transcript(cli2, D1, [at('10:00:00.950', 1)]);
+  transcript(cli2, D2, [at('10:00:00.500', 2)]);
+  transcript(cli2, D3, [at('10:10:00', 4)]);
+  transcript(cli2, D4, [at('10:10:00', 8)]);
+  transcript(cli2, D5, [at('10:30:00', 16)]);
+  transcript(cli2, D6, [at('12:00:00', 32)]);
+  transcript(cli2, D7, [at('10:00:00', 64)]);
+  writeAgySummaries(cli2, []);
+  const s2 = JSON.parse(run([path.join(root, 'core/extract_usage.py'), '21'], { HOME: home2 }));
+  const login2 = Object.fromEntries(s2.buckets.filter(b => b.provider === 'antigravity').map(b => [b.session, b.login]));
+  const caps2 = Object.fromEntries(s2.events.filter(e => e.provider === 'antigravity' && e.kind === 'cap').map(e => [e.file, [e.ts, e.account]]));
+
+  test('a switch within one second is ordered by its subseconds', () => {
+    assert.equal(login2[D1], B, 'the step at .950 follows the login at .900');
+    assert.equal(login2[D2], B, 'the step at .500 precedes the login at .900');
+    assert.deepEqual(caps2['switch-cap.log'], ['2026-11-13T10:00:00', B], 'the cap at .500 precedes the login at .900');
+  });
+  test('logins that cannot be ordered leave the account unknown', () => {
+    assert.equal(login2[D3], 'unknown', 'two accounts log in at the same instant');
+    assert.equal(login2[D4], 'unknown', 'two accounts log in within a second that has no subsecond part');
+    assert.deepEqual(caps2['tie.log'], ['2026-11-13T10:05:00', 'unknown']);
+    assert.equal(login2[D7], 'unknown', 'a step stamped 10:00:00 may precede either login of that second');
+  });
+  test('a malformed stamp never moves or drops a file span', () => {
+    assert.equal(login2[D5], 'unknown', 'a month-13 last line keeps the B file, which disagrees with the A file');
+    assert.equal(login2[D6], 'unknown', 'an hour-27 last line does not stretch the A file past 11:00');
+  });
 } finally {
   isolated.cleanup();
 }
