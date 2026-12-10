@@ -50,9 +50,11 @@ export function chromeMain() {
   }
   if (mode === 'timeout') {
     // The preload fires the parent's real timeout callback only after this image
-    // is complete. Keep the executable alive until killed, with a bounded fallback.
+    // is complete, and that callback kills this process. Stay alive until then:
+    // no race with machine load (#250). The 12 s safety net only ends a broken
+    // timeout path, whose exit 88 then fails the fixture's SIGTERM assertion.
     fs.writeFileSync(path.join(path.dirname(png), 'ready'), 'ready');
-    setTimeout(() => process.exit(88), 5000);
+    setTimeout(() => process.exit(88), 12000);
   } else if (mode === 'signal') process.kill(process.pid, 'SIGTERM');
   else process.exit(mode === 'exit2' || mode === 'none' ? 2 : 0);
 }
