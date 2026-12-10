@@ -54,7 +54,7 @@ async function checkBudget(maxRequests) {
   assert.deepEqual(new Set(unknown.map(d => d.root)), new Set(newestFirst.slice(expectedKnown)), 'only the oldest PRs report request_budget');
   assert.equal(audit.filter(([kind]) => kind === 'net').length, requests.length);
   assert.deepEqual(audit.filter(([kind]) => kind === 'note'), [
-    ['note', `delivery metadata: used ${requests.length} of ${limit} requests (${windowSize} in-window PRs)`],
+    ['note', `delivery metadata: 0 records from cache (0 revalidated), ${pulls.length} from network, ${physical.length - pulls.length} not read (request_budget); used ${requests.length} of ${limit} requests (${windowSize} in-window PRs)`],
   ]);
 }
 await checkBudget();

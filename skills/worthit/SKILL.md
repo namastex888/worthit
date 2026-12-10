@@ -612,9 +612,15 @@ Gitea unknown/unlinked, host-qualified keys preserved.
 
 Every metadata/commit/parent/compare/tree/chain request and pagination page is audited net and
 named in README. Immutable metadata reused within run. Delivery metadata uses at most 1,200 requests per run.
-PRs merged in the rolling seven-day window are read newest first with their predecessors.
-Other PRs use any remaining requests. When the budget runs out, the remaining PRs report
-`first_pass` as `unknown` with reason `request_budget`. The audit gives the limit and requests used.
+The collector keeps proved merged GitHub PR and GitLab MR evidence in local `worthit.db` table
+`pr_evidence` for 12 weeks. A matching discovery merge time costs zero requests. A changed
+or absent time (including an undiscovered predecessor) costs one item request to revalidate
+the number, head SHA, merge SHA and merge time. A mismatch takes the full walk.
+Hits preserve completeness and reasons. Costs and floors use the current run.
+`WORTHIT_NO_CACHE` disables evidence caching. Agent SQL cannot read this table.
+PRs merged in the rolling seven-day window are visited newest first with their predecessors.
+Other PRs use any remaining requests. When the budget runs out, remaining PRs without usable cached evidence report
+`first_pass` as `unknown` with reason `request_budget`. The audit counts cached, revalidated, network and unread records and gives the limit and requests used.
 Limits are 30 pages per inventory, 40 predecessor hops per chain and 250 lineage/base nodes. Exhaustion yields unknown. --git no makes none.
 
 

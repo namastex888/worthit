@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { openStore } from '../../../src/store.mjs';
 import { isolatedEnvironment } from '../../support/environment.mjs';
 const folder = path.dirname(fileURLToPath(import.meta.url)), root = path.resolve(folder, '../../..');
 const i = isolatedEnvironment(), { env, home, bin, python, tmp } = i;
@@ -44,6 +45,11 @@ try {
     ]);
   }
   write(path.join(env.WORTHIT_HOME, 'settings.json'), JSON.stringify({ projects: { first_pass_exclude: ['forge.example/acme/web-client'] } }));
+  delete env.WORTHIT_NO_CACHE;
+  const evidenceRows = () => {
+    const db = openStore(path.join(env.WORTHIT_HOME, 'worthit.db'), { readOnly: true });
+    try { return db.prepare('SELECT * FROM pr_evidence ORDER BY forge').all(); } finally { db.close(); }
+  };
   const d = cli(['--json', '--hosts', 'none', '--no-files']);
   assert.equal(d.git.merged_prs, 2); assert.equal(d.projects.rows.reduce((n, r) => n + r.merged_prs, 0), 2);
   assert.equal(d.projects.delivery.coverage.canonical_deliveries, 2);
@@ -74,7 +80,10 @@ try {
   const saved = JSON.parse(fs.readFileSync(path.join(env.WORTHIT_HOME, 'last.json'))); assert.deepEqual(saved.projects, d.projects);
   const before = fs.readFileSync(env.FIXTURE_TRACE, 'utf8'); assert.deepEqual(cli(['get', 'projects.delivery.daily']), d.projects.delivery.daily);
   assert.equal(fs.readFileSync(env.FIXTURE_TRACE, 'utf8'), before, 'saved lookup makes no request');
+  const cached = evidenceRows();
+  assert.deepEqual(cached.map(r => r.forge), ['github', 'gitlab']);
   const off = cli(['--json', '--hosts', 'none', '--git', 'no', '--no-files']); assert.equal(off.projects.delivery, null);
   assert.equal(fs.readFileSync(env.FIXTURE_TRACE, 'utf8'), before, 'git off makes no metadata/network calls');
+  assert.deepEqual(evidenceRows(), cached, 'git off leaves both evidence rows untouched');
   assert.ok(!before.includes('unexpected')); console.log('delivery-pipeline: GitHub/self-managed GitLab collect/build/save/config/lookup and git-off passed');
 } finally { i.cleanup(); }

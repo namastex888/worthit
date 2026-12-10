@@ -316,8 +316,9 @@ Antigravity conversations without a workspace folder) and `saved_before_projects
 For a deleted folder, sanitized Codex URL wins, then the machine's versioned remembered map,
 else `folder_gone`. Only live resolution updates `folder_project (path TEXT PRIMARY KEY,
 project TEXT, resolved_at TEXT, ver INTEGER)` in that machine's `scan-cache.db`; it never
-leaves the machine or adds a table to `worthit.db`. `WORTHIT_NO_CACHE` or unwritable cache
-disables remembering. A pre-delivery deleted worktree can stay unresolved; scan every machine
+leaves the machine. The collector keeps merged PR evidence separately in `worthit.db`'s
+`pr_evidence` table. `WORTHIT_NO_CACHE` disables both caches. An unwritable scan cache
+disables folder remembering. A pre-delivery deleted worktree can stay unresolved; scan every machine
 daily with `worthit --json --hosts all` to remember current folders.
 
 Repository names appear only in local project/JSON output, saved scans and audit logs. Repository, implementation/review branch, commit and known short PR/MR references (`#N`/`!N`)
@@ -378,9 +379,14 @@ Delivery 1 project statistics add no network request. Every machine also reads t
   Tree inventories avoid silently capped GitLab commit diffs. Supersede targets and ancestors
   use the same families. Every actual request/page is a per-run audit `net` entry; identical
   immutable requests are reused within the run. Delivery metadata uses at most 1,200 requests per run.
-  PRs merged in the rolling seven-day window are read newest first, following each predecessor chain.
-  Other PRs use any remaining requests. When the budget runs out, the remaining PRs report
-  `first_pass` as `unknown` with reason `request_budget`. The audit logs requests used and the limit. Limits are 30 pages per inventory, 40 predecessor hops per chain and 250 graph nodes.
+  The local `pr_evidence` table keeps proved evidence for merged GitHub PRs and GitLab MRs for
+  12 weeks. A matching discovery merge time costs zero requests. A different or missing time
+  costs one item request to check the number, head SHA, merge SHA and merge time. A mismatch
+  takes the full walk. A title edited after a PR was cached is not seen again, so a later
+  `Supersedes` edit can leave its first-pass result unchanged.
+  PRs merged in the rolling seven-day window are visited newest first, following each predecessor chain.
+  Other PRs use any remaining requests. When the budget runs out, remaining PRs without usable cached evidence report
+  `first_pass` as `unknown` with reason `request_budget`. The audit counts cached, revalidated, network and unread records, requests used and the limit. Limits are 30 pages per inventory, 40 predecessor hops per chain and 250 graph nodes.
   Caps and failures yield named unknowns.
   GitHub commit JSON can return file patch text; worthit ignores it and does not persist it. No separate raw-source, forge review-event or mutation requests are made. `--git no` disables all
   these calls and gives `projects.delivery: null`. See [RFC 0004](docs/rfcs/0004-project-stats.md).
@@ -408,7 +414,7 @@ unchanged. The store is `~/.worthit/` (or `WORTHIT_HOME`):
 | `settings.json` | Remembered dashboard machine, git and AI choices; skill installation choice/status and time |
 | `run-keep/<alias>.json` | Latest active scan, merged with saved whole-day/provider winners |
 | `run-keep/retired/<alias>.json` | Frozen snapshot moved at retirement; no run changes it; unretire restores its bytes |
-| `history.json`, `worthit.db` | Daily usage and git history; the database also holds plan values and weekly checkpoints |
+| `history.json`, `worthit.db` | Daily usage and git history; the database also holds plan values, weekly checkpoints and 12 weeks of merged PR evidence in `pr_evidence` (disabled by `WORTHIT_NO_CACHE`) |
 | `last.json`, `weeks/` | Last run and weekly meter reports/ledger |
 
 Run JSON and weekly JSON include `machines_retired: [{machine, retired_at, last_scan_at,
