@@ -531,6 +531,9 @@ meters = {}                                       # codex meter snapshots per (a
 stats = defaultdict(int)
 errors = Counter()
 
+def is_alex_tier(model):
+    return isinstance(model, str) and re.match(r'alex(?:-|\Z)', model, re.I) is not None
+
 def sess(provider, sid, ts, tok, **kw):
     s = sessions.get((provider, sid))
     if s is None:
@@ -591,15 +594,15 @@ def claude():
                     k = json.dumps([record_sid, ts, m.get('model') or '', u], sort_keys=True)
                 if k in seen and not (m.get('model') and k in nomodel):
                     stats['claude_dupes'] += 1
-                    pb, po, plc, prior_thinking, booked_sid = seen[k]
+                    pb, po, plc, prior_thinking, booked_session = seen[k]
                     no = u.get('output_tokens') or 0
                     if no > po:
                         output_raise = no - po
                         thinking = max(prior_thinking, (u.get('output_tokens_details') or {}).get('thinking_tokens') or 0)
                         pb[plc + 'output'] += output_raise
                         pb['reasoning'] += thinking - prior_thinking
-                        sessions[('claude', booked_sid)]['tokens'] += output_raise
-                        seen[k] = (pb, no, plc, thinking, booked_sid)
+                        sessions[booked_session]['tokens'] += output_raise
+                        seen[k] = (pb, no, plc, thinking, booked_session)
                         stats['claude_output_raised'] += 1
                     continue
                 po = 0
@@ -607,22 +610,24 @@ def claude():
                 thinking = od.get('thinking_tokens') or 0
                 if k in seen:                                     # the copy with a model owns the request, whichever came first (#191)
                     stats['claude_dupes'] += 1
-                    pb, po, plc, prior_thinking, _ = seen.pop(k)
-                    pkey, psid, ptok, delta = nomodel.pop(k)
+                    pb, po, plc, prior_thinking, prior_session = seen.pop(k)
+                    pkey, ptok, delta = nomodel.pop(k)
                     ptok += po - delta.get(plc + 'output', 0)     # include any raises when undoing the old booking
                     delta[plc + 'output'] = po
                     delta['reasoning'] = prior_thinking
                     thinking = max(thinking, prior_thinking)
                     for f2, v in delta.items(): pb[f2] -= v
                     if not any(pb.values()): del buckets[pkey]
-                    sessions[('claude', psid)]['tokens'] -= ptok; nbook[psid] -= 1
-                    if not nbook[psid]: del sessions[('claude', psid)]   # its only booking moved: the session is not counted
+                    sessions[prior_session]['tokens'] -= ptok; nbook[prior_session] -= 1
+                    if not nbook[prior_session]: del sessions[prior_session]   # its only booking moved: the session is not counted
                 cc = u.get('cache_creation') or {}
-                key = ('claude', acct, model, o.get('effort') or o.get('perTurnEffort') or '', ts[:13], sid, acct, *resolve_project(o.get('cwd')), o.get('gitBranch') or ''); b = buckets[key]; before = None if m.get('model') else dict(b)
+                provider = 'alex' if is_alex_tier(model) else 'claude'
+                session = (provider, sid)
+                key = (provider, acct, model, o.get('effort') or o.get('perTurnEffort') or '', ts[:13], sid, acct, *resolve_project(o.get('cwd')), o.get('gitBranch') or ''); b = buckets[key]; before = None if m.get('model') else dict(b)
                 i, cw, cr, out = (u.get('input_tokens') or 0, u.get('cache_creation_input_tokens') or 0,
                                   u.get('cache_read_input_tokens') or 0, u.get('output_tokens') or 0)
                 lc = 'lc_' if i + cw + cr > 100000 else ''        # Anthropic long-context tier (Haiku 5.5): prompt over 100K
-                seen[k] = (b, max(out, po), lc, thinking, sid)
+                seen[k] = (b, max(out, po), lc, thinking, session)
                 b[lc + 'input_uncached'] += i; b[lc + 'cache_write'] += cw; b[lc + 'cache_read'] += cr; b[lc + 'output'] += out
                 b[lc + 'cache_write_1h'] += cc.get('ephemeral_1h_input_tokens') or 0
                 b[lc + 'cache_write_5m'] += cc.get('ephemeral_5m_input_tokens') or 0
@@ -630,8 +635,8 @@ def claude():
                 b['requests'] += 1
                 if o.get('isSidechain'): b['subagent_requests'] += 1
                 if po > out: b[lc + 'output'] += po - out
-                if before is not None: nomodel[k] = (key, sid, i + cw + cr + out, {f2: v - before.get(f2, 0) for f2, v in b.items() if v != before.get(f2, 0)})
-                nbook[sid] += 1; sess('claude', sid, ts, i + cw + cr + max(out, po), cwd=o.get('cwd'), branch=o.get('gitBranch'), account=acct)
+                if before is not None: nomodel[k] = (key, i + cw + cr + out, {f2: v - before.get(f2, 0) for f2, v in b.items() if v != before.get(f2, 0)})
+                nbook[session] += 1; sess(provider, sid, ts, i + cw + cr + max(out, po), cwd=o.get('cwd'), branch=o.get('gitBranch'), account=acct)
     stats['claude_messages'] = len(seen)
 
 def claude_account():
@@ -732,7 +737,8 @@ def codex():
                     d = last if not reset and codex_split_ok(last) and any(last.values()) else None
                     if d is None: stats['codex_invalid_split'] += 1; continue
                 if not any(d.values()): continue
-                b = buckets[('codex', str(last_reset), model, effort, ts[:13], s, a, *resolve_project(cwd, repo), branch or '')]
+                provider = 'alex' if is_alex_tier(model) else 'codex'
+                b = buckets[(provider, str(last_reset), model, effort, ts[:13], s, a, *resolve_project(cwd, repo), branch or '')]
                 lc = 'lc_' if (lu.get('input_tokens') or d['input_tokens']) > 272000 else ''   # OpenAI long-context tier: >272K input per request
                 # input_tokens already holds cache reads and cache writes (usage.input_tokens_details is its breakdown)
                 b[lc + 'input_uncached'] += d['input_tokens'] - d['cached_input_tokens'] - d['cache_write_input_tokens']
@@ -741,7 +747,7 @@ def codex():
                 b[lc + 'output'] += d['output_tokens']            # includes reasoning
                 b['reasoning'] += d['reasoning_output_tokens']
                 b['requests'] += 1
-                sess('codex', s, ts, d['input_tokens'] + d['output_tokens'], cwd=cwd, branch=branch, repo=repo, account=a, login=login)
+                sess(provider, s, ts, d['input_tokens'] + d['output_tokens'], cwd=cwd, branch=branch, repo=repo, account=a, login=login)
 
 # ---------------- alex ----------------
 # ~/.alex/sessions/<folder slug>/<run id>.jsonl, and <run id>/<subagent>.jsonl for each subagent (its own session_meta and turns).
