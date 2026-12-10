@@ -626,14 +626,19 @@ The global `projects.delivery.coverage.evidence` (never on aggregate rows) holds
 that audit line: `{from_cache, from_network, revalidated, not_read, requests_used, request_limit}`.
 `from_cache` counts records taken from `pr_evidence`, revalidated ones included; `revalidated` is
 the part of `from_cache` that cost one item request. `from_network` counts GitHub and GitLab
-records requested from the forge this run, whether or not the walk completed, including a failed
-revalidation, a failed item request, and a PR whose walk `request_budget` cut off after its item
-was read (that PR reports `unknown` with `request_budget` yet is not in `not_read`). `not_read`
-counts records whose item was never fetched because the budget ran out. So never derive
-`not_read` from `request_budget` reasons. Records include predecessors and PRs merged before
-the seven-day window, and Gitea keys count in none, so the counts need not add up to merged PRs.
-With `not_read` N > 0, say "N PRs not read yet: they resolve on later runs"; that holds while
-the cache is on, because a cached PR costs nothing next run. With `WORTHIT_NO_CACHE` set the walk
+records whose item was requested this run and whose evidence was not taken from the cache. A
+successful revalidation requests the item but counts in `from_cache` and `revalidated`, not here.
+`from_network` includes a failed revalidation, a failed item request, and a PR whose walk
+`request_budget` cut off after its item was read: that PR's evidence is incomplete, its
+`first_pass` is `unknown` with `request_budget` (unless its repository opted out) and it is not in
+`not_read`. `not_read` counts records whose item was never requested because the budget ran out.
+So never derive `not_read` from `request_budget` reasons, and read `not_read: 0` only as "no item
+skipped at the budget gate", never as "all evidence complete". Records include predecessors and
+PRs merged before the seven-day window, and Gitea keys count in none, so the counts need not add
+up to merged PRs. With `not_read` N > 0, say "N PRs not read: the request budget ran out before
+their item was requested". Later runs can pick them up as cache hits free budget; that is not
+guaranteed while newer walks keep failing or running out of budget, because those records are not
+cached. With `WORTHIT_NO_CACHE` set the walk
 still runs (`from_cache` and `revalidated` are 0) but every run starts over. `evidence` is null
 when no forge walk ran (`--demo`); with `--git no`, `projects.delivery` itself is null.
 Limits are 30 pages per inventory, 40 predecessor hops per chain and 250 lineage/base nodes. Exhaustion yields unknown. --git no makes none.
