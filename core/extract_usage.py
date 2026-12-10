@@ -308,7 +308,7 @@ def file_present(p, label):
 # Unchanged file (same size and time) -> replayed from the cache. File that only grew -> only the new lines are read.
 CACHE_VER = 3                                     # 3: model-less Claude rows that are not assistant replies are left out (#191)
 PROJECT_VER = 1
-CLAUDE_IDENTITY_VER = 1
+CLAUDE_IDENTITY_VER = 2
 _cdb = None
 _cput = 0
 def cache_db():
@@ -340,21 +340,32 @@ def cache_put(f, tool, size, mtime, tail, objs):
     except Exception as e:
         stats['cache_error'] = error_class(e)
 
-def claude_transcript_account(f, account, org, remember=True):
-    """Keep the first-seen tags, even when the cached transcript contents expire."""
+def claude_transcript_account(f, account, org, remember=True, *, ambiguous=False, partial=False, grew=False):
+    """Version 2 records a known account with full coverage, or a confirmed conflict."""
+    if ambiguous:
+        account, org = 'unattributed', None
     db = cache_db()
     if not db: return account
-    key = (f, CLAUDE_IDENTITY_VER)
-    lookup = 'SELECT account FROM claude_identity WHERE path = ? AND ver = ?'
+    sure = ambiguous or (not partial and account != 'unattributed')
+    lookup = 'SELECT account, org FROM claude_identity WHERE path = ? AND ver = ?'
     try:
-        row = db.execute(lookup, key).fetchone()
-        if row is not None:
-            return row[0]
-        if not remember:
-            return account
-        db.execute('INSERT OR IGNORE INTO claude_identity (path,ver,account,org) VALUES (?,?,?,?)', (*key, account, org))
-        db.commit()
-        return db.execute(lookup, key).fetchone()[0]
+        saved = db.execute(lookup, (f, CLAUDE_IDENTITY_VER)).fetchone()
+        # Appended rows may belong to the other account when the homes disagree.
+        if saved is not None and not (ambiguous and grew):
+            return saved[0]
+        if not ambiguous:
+            legacy = db.execute(lookup, (f, 1)).fetchone()
+            if legacy is not None:
+                account, org = legacy
+                if not sure:
+                    return account
+            elif not remember:
+                return account
+        ver = CLAUDE_IDENTITY_VER if sure else 1
+        with db:
+            db.execute('DELETE FROM claude_identity WHERE path = ?', (f,))
+            db.execute('INSERT INTO claude_identity (path,ver,account,org) VALUES (?,?,?,?)', (f, ver, account, org))
+        return account
     except Exception as e:
         stats['cache_error'] = error_class(e)
         return account
@@ -577,11 +588,24 @@ def sess(provider, sid, ts, tok, **kw):
 
 # ---------------- Claude Code ----------------
 def claude():
-    files = {}
+    files, ambiguous, partial = {}, set(), set()
     for home, acct_tag, meta, config_ok in claude_homes():
+        identity = (acct_tag, meta['org'], config_ok)
         for root in ('projects', 'session-archive'):
             for f in walk(os.path.join(home, root), '.jsonl'):
-                files.setdefault(os.path.realpath(f), (acct_tag, meta['org'], config_ok))   # ~/.claude-2/projects is often a symlink to ~/.claude/projects
+                # A projects directory can be symlinked from several homes. Only known accounts can disagree.
+                real = os.path.realpath(f)
+                if acct_tag == 'unattributed':
+                    partial.add(real)
+                prior_account, _, prior_ok = files.setdefault(real, identity)
+                if acct_tag == prior_account:
+                    if config_ok and not prior_ok:
+                        files[real] = identity
+                elif acct_tag != 'unattributed':
+                    if prior_account == 'unattributed':
+                        files[real] = identity
+                    else:
+                        ambiguous.add(real)
     _fl = list(recent(files))
     stats['claude_files'] = len(_fl)
     seen, seen_ev, nomodel, nbook = {}, set(), {}, Counter()   # nomodel: key -> what a model-less copy booked, taken back when a copy with a model follows; nbook: bookings per session
@@ -590,7 +614,7 @@ def claude():
             objs, how = file_objs('claude', f)
         except Exception as e:
             failed(e, 'corrupt_archive' if f.endswith('.zst') and not isinstance(e, PermissionError) else None); continue
-        acct = claude_transcript_account(f, *files[f])
+        acct = claude_transcript_account(f, *files[f], ambiguous=f in ambiguous, partial=f in partial, grew=how == 'tail')
         prog('claude', _i + 1, len(_fl), f, how)
         if True:
             for o in objs:

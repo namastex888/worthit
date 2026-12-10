@@ -55,6 +55,7 @@ These fields apply to run JSON, `get` from `last.json`, weekly checkpoint JSON a
 
 | Field or command | Meaning |
 |---|---|
+| `report.json` → `google_weeks`, `plans[].usd_per_full_week` | Google account-weeks require a cap and usage tied to the same known account. Unattributed Antigravity usage still counts in tool totals. If no Google week qualifies, `plans` omits Google. |
 | `plans[].proof`, `compared_with.plans[].proof`, `plan_value.proof` | `measured` requires the plan's own meter and complete machine, source and pricing evidence. `floor` means at least and applies whenever `has_unpriced` is true. Legacy monetary observations with unknown pricing coverage cannot serve as baselines. |
 | `plans[].has_unpriced`, `compared_with.plans[].has_unpriced` | True when usage in that observation has no supported price. `proof` is `floor` and the dollars and multiple include priced usage only. False means pricing was complete. An absent flag in older data means unknown. A Claude record without a model is counted under `unknown`, which has no price, so a plan that was `measured` can turn `floor` after the upgrade. |
 | `plans[].weeks[]`, `plans[].history`, `weeks/ledger.jsonl` | Week 0 carries the plan's proof. An earlier week is a floor when any of its ledger rows has `has_unpriced: true` or the existing historical rules make it one. Otherwise it has no proof label. `history` stays numeric. For display, use the matching week's proof or the current plan's proof and mark floors “at least”. Use `change_vs_last_week_pct` for changes. |
