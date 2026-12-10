@@ -625,8 +625,9 @@ Other PRs use any remaining requests. When the budget runs out, remaining PRs wi
 The global `projects.delivery.coverage.evidence` (never on aggregate rows) holds the same counts as
 that audit line: `{from_cache, from_network, revalidated, not_read, requests_used, request_limit}`.
 `from_cache` counts records taken from `pr_evidence`, revalidated ones included; `revalidated` is
-the part of `from_cache` that cost one item request. `from_network` counts records whose item was
-read this run: a failed revalidation, and a PR whose walk `request_budget` cut off after its item
+the part of `from_cache` that cost one item request. `from_network` counts GitHub and GitLab
+records requested from the forge this run, whether or not the walk completed, including a failed
+revalidation, a failed item request, and a PR whose walk `request_budget` cut off after its item
 was read (that PR reports `unknown` with `request_budget` yet is not in `not_read`). `not_read`
 counts records whose item was never fetched because the budget ran out. So never derive
 `not_read` from `request_budget` reasons. Records include predecessors and PRs merged before
