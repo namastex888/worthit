@@ -86,6 +86,7 @@ const required = [
   'gh-search-rate-limit',
   'codex-cache-write-once',
   'claude-account-survives-logout',
+  'claude-shared-projects-two-accounts',
   'claude-no-model-tokens',
   'claude-no-id-records',
   'claude-dup-raise',
