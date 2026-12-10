@@ -31,36 +31,40 @@ establish reachability before the move. The cutover must also compare pinned byt
 
 ### What happens to each URL?
 
-GitHub requires the destination name to be free. A transfer carries GitHub records such as issues, PRs and releases.
-Renames redirect web and Git traffic, but reusing the old name breaks its redirect. Recreating a repository or fork
-at the old transfer location permanently removes its transfer redirect. An import of Git history alone cannot carry
-release assets or issue and PR records. [Transfer rules][transfer], [rename and name reuse][rename], [releases and tags][about]
+**Recommend B′.** Keep `automagik-si/usagemeter` at its current address. Transfer `namastex888/worthit` to
+`automagik-si/worthit` under its own name, after confirming the name is free. With both repositories under one owner,
+move each open issue with `gh issue transfer <issue-url> automagik-si/usagemeter`. Import the code under `report/`
+by an unsquashed subtree merge that retains both histories, then archive `automagik-si/worthit`. This keeps the
+discussion with the people working on each issue. Protect the old repository name for as long as links depend on it.
+[GitHub repository transfers][transfer], [GitHub issue transfers][issue-transfer]
 
-| Contract | A · Transfer worthit, rename it usagemeter, import the meter as a subtree | B · Keep the meter, import worthit as a subtree |
-|---|---|---|
-| Raw installer, both spellings | Must first vacate the meter name. Once reused, the canonical raw path is served by the incoming repository, which must supply the root script. The older spelling must also be tested through its existing route. | Same repository and branch serve the root script. Keep the old spelling reserved and test the shipped script's literal URLs. |
-| Pinned asset and installer URLs | The incoming repository already owns the five tag names. Renaming imported tags cannot satisfy old URLs. Each release would need the exact old files under its bare tag, and Git source at those tags would still describe worthit. | Original tags, release records and assets stay together. Preserve each checksum, file and tag target. |
-| Latest page and latest downloads | Latest changes from meter to report release as soon as the name is reused. A tarball-only latest breaks installers even if old files were copied. | Latest remains the meter release until the first complete joint release is promoted. All six names remain available thereafter. |
-| Lane manifest and its binary URLs | Repository redirects cannot repair this independent route. Keep serving the existing manifest and referenced binaries. | Same obligation. Keep the lane serving existing clients and the same checksum and platform contract for new clients. |
+Option B imports the same code and archives worthit in place. Option A would instead transfer worthit, vacate and reuse
+the meter name, and rebuild five releases at colliding tags. Even with identical assets those Git tags would describe
+worthit. Reusing the name also breaks the meter redirect. [GitHub renames][rename], [releases and tags][about]
 
-**Recommend B.** Keep the meter repository at its current address, including root `install.sh` on `dev`. Import the
-report CLI under `report/` with an unsquashed subtree merge whose parents retain both original histories. Keep its issues, PRs,
-release notes and tarballs readable in the original repository. Record the original URL beside each carried-over
-issue or PR, since the trackers have independent numbers. Move new work to the surviving tracker. Archive the original after cutover. This costs a second, read-only issue history, but avoids
-rebuilding five public releases or relying on a redirect at a reused name. Option B requires no GitHub transfer or rename.
+| Contract | A · Move worthit into the meter name | B · Archive worthit in place | B′ · Transfer worthit under its own name |
+|---| --- |---|---|
+| Raw installer, both spellings | Recreate the root script at the reused name and test the former owner's raw URL. | Keep root `install.sh` on the meter's `dev`. Reserve and test the earlier spelling. | Same branch, file and paths. |
+| Pinned tags, installers and binaries | Reattach exact asset bytes to colliding bare tags. Their source trees still describe worthit. | Preserve the original meter release records, tag objects and asset bytes. | Same tags, releases and bytes. |
+| Latest page and downloads | Latest switches to a report release when the name is reused. Its tarball alone breaks installers. | Keep the meter release latest until a joint release has all six files. Keep those names on every release. | Same latest page and files. |
+| Independent lane manifest and binary URLs | The lane is independent of both repositories. Keep serving it. | Keep the existing manifest, absolute asset URLs and SHA-256 checks working. | Same external host and checksum contract. |
+| Open issue URLs and threads | Worthit threads move with the repository. The displaced meter has its own tracker. | Re-file open work in the successor with links both ways. The original discussion stays in the archive. | Same-owner issue transfer keeps comments and assignees. The issue gets a successor URL and its previous URL redirects. |
+| Old repository URL, PRs and release pages/assets | Worthit PRs and releases move with the repository. Old worthit links depend on redirects. | Original URLs serve the archive directly. PR reviews and releases stay there. | Old URLs redirect to the transferred archive, which retains PR reviews and releases. Creating a repository or fork at the old location permanently deletes the repository redirect. Verify old PR, release and download links before archiving. |
+| npm provenance ([#251][pr251]) | Rebind and verify the publisher for the new repository identity. | Rebind the publisher for each maintained name to the surviving repository (§8). | Same rebind. The repository redirect cannot establish provenance. |
+| herdr.dev catalog entry | Update the catalog source and verify the old entry. | Point the old listing at the successor or retire it after verifying its replacement (§9). | Same catalog step. Verify the entry independently of the GitHub redirect. |
 
 ## 2. Tags, versions and latest
 
 Leave the meter's bare tags in place. Preserve **every** imported worthit tag as `worthit/v…`, pointing at its
 original Git object, including annotated tag objects. Record and compare the tag object and peeled commit IDs.
 For example, the two original `v0.5.0` commits are [meter 61165ba][release-tree] and [worthit 4067e93][worthit5].
-Keep the names in both repositories reserved. Keep historical worthit release pages and assets at their original URLs. A namespaced Git tag alone supplies neither.
+Keep the names in both repositories reserved. Keep historical worthit releases and assets reachable from their original URLs as specified in §1. A namespaced Git tag alone supplies neither.
 
-Seed the unified version counter with the higher of the last worthit and meter release at the freeze. At the
-examined heads that is `0.75.0`, so the first joint shipping release would be `v0.76.0`. After that, use one
-`v0.N.0` series. The first cut must explicitly read the imported high-water tag and both cutover commits as its
-baseline. The current bare-tag matcher would otherwise see only the meter's series. Thereafter count only unified
-shipping changes from the last joint tag. One job sets and checks `package.json`, `package-lock.json`, `Cargo.toml` and `Cargo.lock`
+For every cut, match both `v0.N.0` and `worthit/v0.N.0`, strip the optional prefix and choose N one above the largest numeric match.
+At the examined heads the next bare tag would be `v0.76.0`. Share that version rule across the release jobs,
+`scripts/version.mjs` and `make status`/`make publish`. Keep the original ref when looking up a tag object.
+Publish/status select only a complete joint release for npm. Delivery 4 defines the first shipping range.
+One job sets and checks `package.json`, `package-lock.json`, `Cargo.toml` and `Cargo.lock`
 and builds from that same tag. Keep RFC 0001's non-shipping commit exemptions.
 (`package.json:2–8`, `scripts/version.mjs:16–23,39–50`, `.github/workflows/release.yml:48–92`,
 `docs/rfcs/0001-how-worthit-ships.md:23–29`; [Cargo version writer][mv], [meter release job][mr].)
@@ -93,21 +97,25 @@ available through their respective tools. Keep the native name and the report al
 
 ## 4. npm ownership
 
-Publish future report releases as `usagemeter` alone. After the first working successor is on npm and tested,
-the owner deprecates all versions of `worthit` with the message “Renamed to usagemeter. Run npx usagemeter@latest.”
-Keep all published versions installable indefinitely. An old `npx worthit` continues to run its last published
-version with npm's deprecation notice. The maintained `worthit` executable comes with the successor package.
-Keep `make publish` as the owner's release step and `make status` as its receipt. CI may prepare a release or
-stage a package as in §8. Only the owner makes it public.
-(`Makefile:28–51`, `.github/workflows/release.yml:85–94`; [npm deprecation][deprecate].)
+**Recommend a deprecated, maintained npm alias.** Keep both package names in `NAMES`. Publish the same report code
+from each joint tag under both names. Once the successor works, deprecate all published `worthit` versions with
+“Use npx usagemeter@latest.” Apply the notice to each new alias version and keep old versions installable.
+The installed mod's `npx -y worthit@latest` and scheduled `npx worthit@latest weekly` then receive current prices
+and store logic. A scheduler calling a global `worthit weekly` needs its installed package updated through npm.
+
+Freezing the alias saves a publisher binding and a second publish per release, but leaves latest callers on old code.
+On a newer shared store the frozen collector warns, skips schema setup, then attempts daily upserts and plan-value
+replacements using its old pricing and plan logic, including rows marked measured. The §5 link exposes those rows to
+both CLIs. Keep owner-run `make publish` and `make status` for both names. Retry a missing version independently.
+(`Makefile:11,30–49`, `herdr-mod/mods/worthit/main.js:7,27`, `README.md:104`, `src/collect.mjs:852–858,880–895`; [npm deprecation][deprecate].)
 
 ## 5. Report store, meter store and audit
 
 Use `USAGEMETER_HOME` for the **report** store, with `WORTHIT_HOME` as the indefinite fallback. The first nonempty
 override wins, even if the other variable or a default directory exists. An override selects one directory and
-never initiates migration from another. Keep internal filenames, including `worthit.db`, SQLite sidecars, settings,
+never initiates migration from another. If the overrides select different directories, name the winning variable on stderr. Keep internal filenames, including `worthit.db`, SQLite sidecars, settings,
 retired scans, history and weekly ledgers. The whole directory is the unit of compatibility.
-(`src/collect.mjs:19–26`, `src/store.mjs:5–13`, `README.md:393–411`.)
+(`src/collect.mjs:19–20,402,849,949`, `README.md:393–411`.)
 
 | Default paths, with neither override | What the CLI does |
 |---|---|
@@ -116,16 +124,12 @@ retired scans, history and weekly ledgers. The whole directory is the unit of co
 | Both resolve to the same directory | Use it once. No copy, second scan or repeated migration. |
 | Both exist and are distinct, or a path is broken, inaccessible or not a directory | Preserve both entries. Stop before a default-store write or ambiguous query. Identify the conflict on stderr and in the scan audit, and name the explicit override that selects one store. Never pick by size or modification time. |
 
-Serialize adoption, recheck path identities on contention, and never replace a directory entry. Append to `store-migration.jsonl` in the selected store.
-Record a durable intent before creating a link, then its outcome under the same operation ID. Include the time, action and logical path names.
-Include the migration in the normal run audit whenever one is emitted.
-If recording intent fails, leave the paths alone. After interruption reconcile the actual link with the migration audit
-before retrying. An unsupported link leaves an existing store usable at its original path and records the fallback.
-Queries resolve a single existing store without creating links. Demo bypasses store selection. With `--no-files`,
-record adoption in the store migration audit only, consistent with the existing allowance for store writes.
-(`src/collect.mjs:29–35`, `README.md:393–402`.)
+Create the link exclusively. After contention or interruption, recheck both path identities using the table above.
+Record adoption or an unsupported-link fallback in the normal run audit when emitted. If links are unsupported,
+keep using the existing real directory and name it on stderr. Queries only resolve existing paths. Demo bypasses
+store selection. `--no-files` keeps its current store-write and audit behavior. (`src/collect.mjs:29–35`, `README.md:393–402`.)
 
-Use the same resolution for Node readers/writers, Python's cache and meter-log search, query help, settings,
+Use the same path resolution for Node readers/writers, Python's cache and meter-log search, query help, settings,
 the mod and isolated fixtures. Pass the resolved path to local children. An SSH scanner resolves defaults **on
 that machine**. Keep the old per-host cache usable. (`src/collect.mjs:149,163–165,252`, `src/query.mjs:84`,
 `src/settings.mjs:4`, `core/extract_usage.py:310,1065–1085`, `README.md:387–391`.)
@@ -141,15 +145,18 @@ limit-log discovery and deduplication across the old locations. (`core/extract_u
 Ship `skills/usagemeter/SKILL.md` and `usagemeter-report schema` (also `npx usagemeter@latest schema`) together.
 Keep `skills/worthit` as a discoverable compatibility skill and `worthit schema` as the same JSON contract
 indefinitely. The canonical guide, installed skill, `--skill` and schema must agree on fields, proof and exit codes.
-Change the repository and skill selector used by `install-skill`. Keep both skills discoverable at the repository
-root and include them in the npm tarball. (`AGENTS.md:30–31`, `skills/worthit/SKILL.md:1–28`,
-`bin/worthit.mjs:88–90`, `src/query.mjs:152,163`, `README.md:79–87,103–118`.)
+Point `install-skill` at the successor and its root skill selectors. The repository root owns the only tracked copies
+of `skills/` and `herdr-mod/`. When packing from `report/`, copy both trees into the package staging directory and
+include both in its npm files list. Installed `--skill` reads the guide under the package's own `skills/`.
+(`AGENTS.md:30–36`, `bin/worthit.mjs:88–90`, `package.json:10–17`, `src/query.mjs:152,163`.)
 
-Publish the report mod as `herdr-mod/mods/usagemeter`. Keep `herdr-mod/mods/worthit` loadable as a compatibility
-entry invoking the same implementation indefinitely. Preserve existing shortcuts and saved mod IDs. Update the
-report command and saved-run lookup in both entry points. Keep `herdr-mod/` free of `layouts/`, use a demo preview,
-and run `herdr-app check` on both mod directories. The meter's [bot configuration][bots] is separate from the catalog mod.
-(`AGENTS.md:32–36`, `herdr-mod/keys.json:3`, `herdr-mod/mods/worthit/mod.json:1`, `herdr-mod/mods/worthit/main.js:2–7,27`.)
+Ship `herdr-mod/mods/usagemeter` and keep `mods/worthit` as an entry to the same implementation. Keep
+`ctrl-alt-w` bound to `mod.open:worthit`. An existing install can keep its old command through the §4 alias and
+read the same `~/.worthit/last.json` when the default store paths are linked (§5). Verify an existing install and a fresh catalog install in §9.
+Use a demo preview, keep `herdr-mod/` free of `layouts/` and check both mod directories with `herdr-app check`.
+The meter's [bot configuration][bots] is separate. (`herdr-mod/keys.json:3`, `herdr-mod/mods/worthit/main.js:7,27`.)
+
+Keep measured and floor semantics, `machines_missing` and `machines_left_out`. The move adds no network request.
 
 ## 7. Existing meter installations
 
@@ -167,37 +174,43 @@ verification and audit entries. Test the shipped installer as well as the new on
 and environment `npm`. The base manifest still identifies the original repository (`package.json:51–58`).
 After the import, set manifest repository, homepage and bugs links to the surviving repository (including the
 package subdirectory where appropriate). Recreate the protected environment and bind the npm publisher for
-`usagemeter` to the surviving repository identity, exact workflow filename and environment. Retire old trust
+each of `usagemeter` and `worthit` to the surviving repository identity, exact workflow filename and environment. Retire old trust
 after checking pending stages. Never use a redirect as proof of origin. [Proposed workflow at #251's head][stage],
 [npm trusted publishers][trust], [npm provenance][prov]
 
 For the first eligible new tag, stage with provenance, have the owner approve with 2FA within the initial two-day
-publisher validation window, and check the public attestation against the surviving repository, workflow and tag
+publisher validation window, and check each package's public attestation against the surviving repository, workflow and tag
 commit. With staging enabled, `make publish` must select owner approval of the matching stage. Keep direct manual
 publishing as a deliberate recovery path, never a competing publish of that version. Old attestations stay historical.
 
 ## 9. Deliveries, in order
 
-Each PR gets its own issue, synthetic fixture and independent exact-head review (`AGENTS.md:41–49`).
+File each delivery issue and its PR together. Deliveries 1 and 2 use `namastex888/worthit` before any transfer.
+Deliveries 3–8 use `automagik-si/usagemeter`. Link both trackers from the cutover issue. Each PR gets an independent
+review on its exact head. Fixture data is synthetic.
 
-1. **PR · Compatibility baseline.** Capture the URL families, pinned asset digests and tag map. Exercise an old installer against a local release mirror, with pinned, latest, corrupt, already-installed and no-downgrade fixtures. Exercise the separate lane JSON with all four platform keys, digest failure and Git disabled.
-2. **Owner · GitHub cutover window.** After the open queue, record both heads, tags and release inventories. Pause competing cuts and npm stages. Keep both repository names reserved. Under B, leave ownership and names in place. A transfer and rename belong solely to the owner if A is ever reconsidered.
-3. **PR · Source and history import.** Join the original histories on an integration branch, keep the root installer and isolate the imported workflow files. Compare synthetic colliding annotated tags and both parents. Owner installs the verified namespaced refs, with no force updates. Hold release automation until the joint job is ready.
-4. **PR · One release.** Use the freeze baseline, one version writer and a complete draft from one tag. Fixture two tag series, docs-only changes, a missing architecture, failure/retry and an older pinned download. Keep the cutter paused until the successor tarball is ready. Run report and Rust gates before cutting a joint tag.
-5. **PR · npm and command names.** Pack the report from its subdirectory. Update bins, package metadata, publish/status and the README. Install the tarball in a fixture prefix alongside a stand-in native meter. Exercise both report bins, npm exec, native lookup and a failed owner publish without contacting npm. After a successful rehearsal the owner enables the joint cutter.
-6. **PR · Store adoption.** Cover old-only, new-only, empty, dual, override, broken link, concurrent and interrupted cases with fixture homes. Compare the original files and query results through both names. Check old writers, SSH cache selection, migration audit, demo and no-files behavior.
-7. **PR · Skills and catalog.** Exercise both skill selectors, schema JSON equality, both mod IDs, shortcuts and saved-run selection on a fixture home. Check the packed skill files and render the demo preview. Keep the catalog mod discoverable at repository root.
-8. **PR · Port #251.** Stage only the successor. Fixture the repository/workflow/tag binding, pending or failed stage, and owner approval path.
+1. **Compatibility baseline.** Record the URL families, pinned asset digests and tag map. Exercise the independent lane manifest's four platforms, digest failure and Git-disabled behavior.
+2. **Final worthit commit and owner cutover.** After the queue clears, pause both release jobs and npm stages. Verify the existing `npx -y usagemeter@latest` runs the report. Land a final commit on `namastex888/worthit` that points the mod's `CMD` there and the README at the successor, retaining the mod ID and shortcut. Record both final heads, tags and release inventories. Under B′ transfer worthit, then transfer its open issues as in §1. Under B re-file open work with backlinks.
+3. **Source and history import.** Join the recorded heads, retain the root installer and isolate imported workflow files. Check both parents and colliding annotated tags. The owner installs verified namespaced refs without force updates. Keep release automation paused.
+4. **One release.** Test both tag series and docs-only changes. For the first joint tag, use `git log <joint-tag> ^<worthit-cutover-head> ^<meter-cutover-head>` for release notes and the same exclusions for shipping detection. Fixture one new shipping change and historical commits on both sides, and check that only new work appears. Later cuts use the preceding joint tag. Exercise missing assets and retry on the draft. Run the shipped installer against a local mirror of the first joint latest and check a pinned download. Run both report and Rust gates.
+5. **npm and command names.** Pack from `report/`, update bins, metadata, README and publish/status. Install both package names in fixture prefixes alongside a native meter. Exercise npm exec, the global weekly command, native lookup and a partial publish/retry without contacting npm.
+6. **Store adoption.** Cover the path table, overrides and link contention in fixture homes. Check file identity after retry, old writers, SSH cache selection, normal audit, demo and no-files behavior.
+7. **Skills and catalog.** Check both skill selectors, packed files, installed `--skill`, schema equality and demo preview. Exercise the old installed mod and shortcut against the alias and shared saved run. Repeat with both successor mod IDs.
+8. **Port #251.** Fixture both package bindings, failed or pending stages and owner approval. Once both packages and the complete draft pass rehearsal, the owner enables the joint cutter.
 
-- **Owner · GitHub.** Set up the destination environment and protected tag deployment rules after the move.
-- **Owner · npm.** Bind the stage-only publisher, approve and verify the first attested successor as in §8. Smoke-test
-  npm and all URL families, then deprecate `worthit` on npm.
-- **Owner · GitHub archive.** Post the successor pointer and archive the former source repository, preserving the old release URLs.
+- **Owner · GitHub and npm.** Configure the destination environment and tag protections. Bind both stage-only publishers. Approve and verify both attestations, both npm names and the §1 URLs, then apply the alias deprecation notice (§4).
+- **Owner · herdr.dev and archive.** Re-point the existing catalog entry to the successor, or publish and verify its replacement before retiring the old entry. Check discovery, install, `ctrl-alt-w` and a saved run from the catalog. Verify old issue, PR and release links. Archive worthit at its chosen location last.
 
-## 10. Owner question
+## 10. Owner questions
 
-Which post-queue release window can hold both release jobs and npm publishing while the two histories and the first joint release are verified?
+Accepting this RFC accepts B′ and the maintained, deprecated npm alias. The owner settles the following at scheduling.
 
+- Keep publishing the deprecated alias each release, or freeze it with the shared-store consequence in §4?
+- Keep open issue threads active under B′ and protect the old URL's redirect, or choose B and retain the archive at its original address?
+- How will the herdr.dev entry be re-pointed, or its replacement verified and the old listing retired?
+- Which post-queue release window can hold both release jobs and npm publishing through verification of the first joint release?
+
+[issue-transfer]: https://docs.github.com/en/issues/tracking-your-work-with-issues/administering-issues/transferring-an-issue-to-another-repository
 [dev]: https://github.com/namastex888/worthit/tree/02ce5949bcd2fb6eb179a35013fa2e5f6e2ec91b
 [meter]: https://github.com/automagik-si/usagemeter/tree/fdc67598b9824bacb0a71efb940b513cf93887a2
 [base]: https://github.com/automagik-si/usagemeter/blob/fdc67598b9824bacb0a71efb940b513cf93887a2/install.sh#L16-L22
