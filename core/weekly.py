@@ -292,6 +292,8 @@ def model_at(cid, ts):
 gcaps = [e for e in E if e['provider'] == 'antigravity' and e.get('kind') == 'cap' and e.get('resets_in_hours', 0) > 24]
 pools = []
 for e in sorted(gcaps, key=lambda e: e['ts']):
+    # A shared placeholder cannot tie caps and usage to one account.
+    if e.get('account') in (None, '', 'unknown', 'unattributed'): continue
     e['model'] = model_at(e.get('session'), e['ts'])
     for pl in pools:
         if abs(pl['reset'] - e['resets_at']) <= 1800 and pl['account'] == e.get('account'): pl['caps'].append(e); break
