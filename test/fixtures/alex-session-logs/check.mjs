@@ -96,9 +96,9 @@ try {
     assert.equal(free.length, 1);
     assert.equal(free[0].project_why, 'no_folder_read');
     assert.equal(row('2026-11-14T08', 'unknown')[0].output, 20, 'a run without a model keeps its tokens as unknown');
-    assert.equal(sum(alex, 'output'), 900 + 100 + 250 + 150 + 20, 'run summaries, tool results and turns before the window are not requests');
-    assert.equal(sum(alex, 'requests'), 6);
-    assert.equal(s.sessions.filter(x => x.provider === 'alex').length, 4);
+    assert.equal(sum(alex, 'output'), 900 + 100 + 250 + 150 + 20 + 90, 'run summaries, tool results and turns before the window are not requests');
+    assert.equal(sum(alex, 'requests'), 7);
+    assert.equal(s.sessions.filter(x => x.provider === 'alex').length, 5);
     const reads = stderr.split('\n').filter(l => l.split('\t')[1] === 'alex');
     assert.equal(reads.length, 4, 'one progress (audit) line per alex session log');
     noMarkers(stdout, 'scan output'); noMarkers(stderr, 'progress');
@@ -129,11 +129,11 @@ try {
     assert.equal(t.priced, 'not priced');
     assert.equal(t.found, true);
     assert.equal(t.files, 4);
-    assert.equal(t.requests, 6);
-    assert.equal(t.output, 1420);
-    assert.equal(t.unpriced_output_tokens, 1420, 'every alex output token is unpriced');
+    assert.equal(t.requests, 7);
+    assert.equal(t.output, 1510);
+    assert.equal(t.unpriced_output_tokens, 1510, 'every alex output token is unpriced');
     assert.equal(t.usd, 0);
-    assert.equal(D.unpriced_models_output_tokens.alex, 1000 + 90, 'alex is listed as unpriced, never priced at zero (the bridged Claude Code record has no price either)');
+    assert.equal(D.unpriced_models_output_tokens.alex, 1000 + 90, 'native and bridged alex output is listed as unpriced');
     assert.equal(D.unpriced_models_output_tokens['alex-eco'], 250);
   });
 
@@ -169,7 +169,7 @@ try {
     const r = cli('days', '--tool', 'alex');
     assert.equal(r.status, 0, r.stderr);
     const rows = JSON.parse(r.stdout);
-    assert.equal(sum(rows, 'output_tokens'), 1420);
+    assert.equal(sum(rows, 'output_tokens'), 1510);
     assert.equal(sum(rows, 'api_usd'), 0);
     assert.ok(rows.every(x => x.has_unpriced === 1));
   });
@@ -182,9 +182,9 @@ try {
 
   test('no double count with a bridged request', () => {
     const c = D.tools.find(x => x.key === 'claude');
-    assert.equal(c.requests, 1, 'the bridged request is counted once, under Claude Code');
-    assert.equal(c.output, 90);
-    assert.equal(D.tools.find(x => x.key === 'alex').requests, 6, 'and not again under alex');
+    assert.equal(c.requests, 0, 'the bridged request belongs to alex');
+    assert.equal(c.output, 0);
+    assert.equal(D.tools.find(x => x.key === 'alex').requests, 7, 'six native alex requests and one bridged request');
     assert.equal(D.totals.output_tokens, 1420 + 90);
   });
 } finally {

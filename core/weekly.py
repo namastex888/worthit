@@ -14,7 +14,7 @@ Claude : no log names the account a request used, and switches swap accounts und
 import sys, os, json, glob, time, calendar, statistics, math
 from collections import defaultdict, Counter
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from scan_result import read_scan, diagnostics
+from scan_result import read_scan, diagnostics, normalize_alex_bridges
 from pricing import price, model_id, agy_model, fit_meter_prices, meter_price
 
 D = os.path.dirname(os.path.abspath(__file__))
@@ -35,6 +35,7 @@ def hr(e): return time.strftime('%Y-%m-%dT%H', time.gmtime(e))
 hosts, B, M, E, S, R, ACC, MU, single_login = {}, [], [], [], [], [], {}, {}, {}
 for p in sorted(glob.glob(os.path.join(RUN, '*.json'))):
     r = read_scan(p, saved_only=True)
+    normalize_alex_bridges(r)
     h = r['host'] if r.get('host') is not None else os.path.basename(p)[:-5]
     st = r.get('stats') or {}
     hosts[h] = {'ssh_alias': os.path.basename(p)[:-5], 'since': r['since'], **diagnostics(r),

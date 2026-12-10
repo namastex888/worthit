@@ -5,7 +5,7 @@ import os
 import sys
 from collections import defaultdict
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from scan_result import read_scan, valid_run_scan
+from scan_result import bucket_tokens, normalize_alex_bridges, read_scan, valid_run_scan
 from pricing import price, fit_meter_prices, meter_price
 
 
@@ -14,14 +14,11 @@ def day(ts):
     return dt.datetime.fromisoformat(ts[:19] + '+00:00').astimezone().date().isoformat()
 
 
-def tokens(b):
-    # Reasoning and cache_write_1h/5m are subsets, not additional tokens.
-    return sum(b.get(pre + k, 0) for pre in ('', 'lc_') for k in ('input_uncached', 'cache_read', 'cache_write', 'output'))
-
-
 def merge(saved, fresh, prices, meter_prices=None):
     if not saved.get('since') or not fresh.get('since'):
         return fresh, []
+    normalize_alex_bridges(saved)
+    normalize_alex_bridges(fresh)
     def rows(scan):
         units = defaultdict(lambda: defaultdict(list))
         for field, stamp in (('buckets', 'hour'), ('meters', 'hour'), ('events', 'ts')):
@@ -39,7 +36,7 @@ def merge(saved, fresh, prices, meter_prices=None):
     def score(unit):
         bs, mu = unit.get('buckets', []), unit.get('meter_usage', [])
         return (sum(price(b, prices) for b in bs) + sum(meter_price(r, meter_prices or {}) or 0 for r in mu),
-                sum(tokens(b) for b in bs) + sum(sum(r[4:8]) for r in mu))
+                sum(bucket_tokens(b) for b in bs) + sum(sum(r[4:8]) for r in mu))
 
     old, new = rows(saved), rows(fresh)
     # Only days the fresh scan fully covers can be compared; older days left its window, they were not lost.
@@ -72,7 +69,7 @@ def merge(saved, fresh, prices, meter_prices=None):
             if k not in sessions:
                 sessions[k] = dict(m, provider=k[0], id=k[1], first=first, last=last, tokens=0)
             s = sessions[k]
-            s['tokens'] += tokens(b)
+            s['tokens'] += bucket_tokens(b)
             s['first'], s['last'] = min(s['first'], first), max(s['last'], last)
     if not kept:
         return fresh, []
