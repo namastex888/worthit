@@ -40,3 +40,4 @@ cuts a release, so a version number says nothing about what a person gets.
 | [0006](0006-extra-source-roots.md) | Extra source roots | Accepted |
 | [0007](0007-scan-errors-and-unpriced-models.md) | Scan errors and unpriced models | Accepted |
 | [0008](0008-workload-export.md) | Export an inference workload | Queued |
+| [0009](0009-repair-saved-day-data.md) | Repair saved day data after a fix, with provenance | Queued |
