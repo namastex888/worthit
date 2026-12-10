@@ -5,7 +5,7 @@ description: Answer questions about AI coding usage, cost and productivity with 
 
 # worthit
 
-`worthit` measures AI coding usage on this machine (and chosen ssh machines): Claude Code, Codex, Antigravity, omp, dsh. Every request is priced at API list rates. Everything is local.
+`worthit` measures AI coding usage on this machine (and chosen ssh machines): Claude Code, Codex, Antigravity, alex, omp, dsh. Every request is priced at API list rates, except alex's, which has no list price yet. Everything is local.
 
 Run it as `worthit` (or `npx worthit`). All commands below print JSON on stdout; errors go to stderr with a non-zero exit code.
 
@@ -36,7 +36,7 @@ Parts of the last run. Dots walk into objects and arrays (`plans.0.usd_per_full_
 |---|---|
 | `plans` | Per plan: `usd_per_full_week` (API-list dollars one full weekly limit is worth), `times_plan_price`, `proof` (`measured`, `floor`), `not_compared` (reasons including `floor`, `unpriced_model`, `roots_changed`, `no_baseline`, `invalid_baseline`), `stretches`, `meter`, `priced_usd`, `models`, `history` (earlier 7-day blocks, oldest first, then this week), `weeks` (the same with dates and gaps: `weeks_ago`, `to`, `usd`, `proof`, up to 12; a missing week had no meter reading), `change_vs_last_week_pct`, and when machines without a meter log were busy in the same hours: `other_machines_usd`, `usd_per_full_week_all_machines` (an upper figure) |
 | `totals` | Last 7 days against the 7 before: output tokens, API value, changes in % |
-| `tools` | Per tool, last 7 days: requests, output, cached and fresh input, dollars, `unpriced_output_tokens`, where the data came from. Codex fresh input excludes both cache reads and cache writes |
+| `tools` | Per tool, last 7 days: requests, output, cached and fresh input, dollars, `unpriced_output_tokens`, where the data came from (`source`) and how it is priced (`priced`). Codex fresh input excludes both cache reads and cache writes. An `alex` row (source `session logs`, priced `not priced`) appears only when alex logs are found |
 | `months` | Per month and plan: API value used, times the monthly plan price, days tracked, and `weekly_limit_usd` / `weekly_limit_readings` (averaged over measured `plan_value` rows with `has_unpriced = 0` only; `null` / `0` otherwise) |
 | `model_mix` | `weeks`, `series` (per model: `share_pct` per week, `change_pts`, `open`: true, false, or null for `unknown` and the smaller-models row), `open`, `closed` (share, tokens, dollars, dollars per million output). Shares are of all output tokens. `unknown` (usage whose model was not recorded) is neither open nor closed: it is in neither `open` nor `closed`, so open + closed + unknown = 100%; never call it closed. For each series and group, `usd_per_m_output` is null when the current block includes a row flagged for unpriced usage or has no output tokens. When `usd_per_m_output` is null and `output_tokens` is positive, `api_usd` covers priced usage only: say at least. |
 | `git` | Merged PRs, commits, repos, cost per merged PR, per-day series, `sources` (GitHub, the usagemeter store, Gitea when `tea` is logged in, and every GitLab host `glab` is logged in to) |
@@ -64,6 +64,7 @@ These fields apply to run JSON, `get` from `last.json`, weekly checkpoint JSON a
 | `warnings` | Plain-run string array explaining scan errors, cache failures, unpriced usage, a newer store schema and unavailable Antigravity conversation summaries (project attribution only, never a scan error). Empty when none. Use structured fields for decisions. |
 | `unpriced_models_output_tokens` | In run and weekly JSON, map from model ID to unpriced output tokens in the last seven days, including long-context output. Use `unknown` for absent IDs or values that cannot safely be shown as model IDs. Keep zero entries when usage was unpriced. Empty object when none. |
 | `tools[].unpriced_output_tokens` | Output tokens from this tool in the last seven days with no supported price. Included in output totals and excluded from priced dollars. Zero alone does not establish complete pricing. Say at least for `tools[].usd` when `unpriced_output_tokens` is positive or the matching plan has `has_unpriced: true` (match by key, using `google` for `antigravity`). The plan flag covers its allowance observation. If the run lists unpriced models and input-only usage cannot be ruled out for this tool, also say at least. |
+| `tools[].source`, `tools[].priced` | `source` is `session logs` or `usagemeter store`. `priced` is `API list price`, the cost omp reports (dsh at the rates those costs imply), or `not priced` for alex: alex has no list price yet, so its tokens are counted, its `usd` stays 0 and its output is in `unpriced_output_tokens`. Say at least for any dollar total that includes it. Every alex model counts as open-weight in `model_mix`. |
 | `weekly.safe_to_post`, `weekly.reasons` | False on a scan error or unpriced usage in a current allowance plan, as well as the existing machine, retained-unit and root blockers. `reasons` explains each blocker. `--allow-partial` changes the exit code only. |
 | `months[].weekly_limit_usd`, `months[].weekly_limit_readings` | Average and count of measured observations with known complete pricing. `null` and `0` when none qualify. |
 | `day_provider.api_usd`, `day_model.api_usd`, `day_provider.has_unpriced`, `day_model.has_unpriced`, `worthit days`, `month`, `months[].api_usd_used` | On days first stored after the upgrade, API dollars cover usage with a known price. The flag is 1 for unpriced usage, 0 for complete pricing and `NULL` for unknown coverage. Say “at least” for a day or total that includes a row flagged 1. Older saved days may contain fallback-priced dollars, which rescans retain and their flag stays `NULL`. Totals spanning both bases are historical ledger totals with mixed pricing. The `month` view exposes `MAX(has_unpriced) AS has_unpriced`. A 1 makes the month "at least"; any other value does not certify complete pricing. |
@@ -178,7 +179,7 @@ worthit days --group day --tool codex --since 2026-11-05
 
 - `--group day|week|month` (default day; week is ISO, `2026-W45`)
 - `--by total|tool|model` (default total; `total` also returns `merged_prs` and `commits` when neither `--tool` nor `--model` is set)
-- `--tool claude|codex|google|omp|dsh`, `--model <part of the id>` (`google` covers Antigravity in both `day_provider` and `day_model`)
+- `--tool claude|codex|google|alex|omp|dsh`, `--model <part of the id>` (`google` covers Antigravity in both `day_provider` and `day_model`)
 - `--model` also matches `unknown` for usage without a model ID.
 - Each row has `api_usd`, `output_tokens`, `has_unpriced` (the maximum pricing flag, null when all are unknown), `days` (days with data in the period), and `day_basis` (`local` or `utc`). Rows from `day_provider` also have `requests`. Usage without a model appears as `unknown`.
 
@@ -410,7 +411,8 @@ Query it with `worthit sql "SELECT generated_at, week_to, safe FROM weekly ORDER
 - **Months:** "times plan price" is against one subscription. A user with several accounts on a plan should divide by the number of accounts.
 - **Resets** are listed in `events` and never assumed used. Usage counts in the period it happened.
 - **omp and dsh** come from the Automagik usagemeter store. omp's own reported cost is used; dsh is priced at the rates those costs imply. Their source history only goes back as far as that store; no fixed retention period is assumed.
-- **Open vs closed:** open = DeepSeek, GLM, Kimi, Qwen, Llama, Mistral, Gemma, MiniMax. Everything else with a recorded model is closed; `unknown` (model not recorded) is neither, so open + closed + unknown = 100%.
+- **alex** is read from its session logs (`~/.alex/sessions`, one JSONL file per run and per subagent). It has no list price yet, so its tokens are counted and never priced: its `tools` row says `not priced`, its usage is in `unpriced_models_output_tokens`, and any total that includes it is "at least". Every alex model counts as open-weight.
+- **Open vs closed:** open = DeepSeek, GLM, Kimi, Qwen, Llama, Mistral, Gemma, MiniMax and every alex model. Everything else with a recorded model is closed; `unknown` (model not recorded) is neither, so open + closed + unknown = 100%.
 - A partial period is partial: check `days` before comparing months or weeks.
 
 ## Answering well
@@ -502,7 +504,8 @@ supports http/https/ssh/git and user@host:path, strips scheme/user/credentials/t
 and drops default ports. No-dot alias hosts, local paths, multiple origin URLs, remotes without
 origin and unreadable configs are origin_not_supported. No remotes is no_origin; existing
 folder outside git is outside_a_repository. Antigravity resolves per conversation from the first
-local file:// folder in conversation_summaries.db workspace_uris, branchless. Missing cwd, omp/dsh
+local file:// folder in conversation_summaries.db workspace_uris, branchless. alex resolves per run
+from session_meta.cwd, branchless. Missing cwd, omp/dsh
 and an Antigravity conversation without a folder are no_folder_read. The summaries file names folders,
 not usage: when it is missing beside recent transcripts, unreadable, corrupt, or has no table or an
 unknown layout, that is not a scan error. Usage, proof, pricing, totals, weekly safety and delivery

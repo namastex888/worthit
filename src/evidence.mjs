@@ -1,6 +1,6 @@
 // Stored observations may predate pricing coverage and classified reader errors.
 const classes = new Set(['permission_denied', 'invalid_config', 'corrupt_archive', 'database_locked', 'missing_table', 'read_failed']);
-const providers = new Set(['claude', 'codex', 'antigravity', 'omp', 'dsh', 'meter']);
+const providers = new Set(['claude', 'codex', 'antigravity', 'alex', 'omp', 'dsh', 'meter']);
 export const safeClass = value => classes.has(value) ? value : 'read_failed';
 export function diagnostics(info) {
   const groups = new Map();

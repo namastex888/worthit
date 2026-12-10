@@ -50,6 +50,8 @@ def price(b, PR, unpriced=None):
             t = PR['google'].get(m) or PR['google'].get(GOOGLE_EFFORT.sub('', m))
             if not t: return missing(m)
         return (b.get('input_uncached', 0) * t['in'] + b.get('cache_read', 0) * t['cache_read'] + b.get('output', 0) * t['out']) / 1e6
+    if b['provider'] == 'alex':
+        return missing(model)                 # no list price yet (#253): tokens are counted, never a zero-dollar value
     return 0.0
 GOOGLE_EFFORT = re.compile(r'-(?:minimal|low|medium|high|xhigh)$')
 CLAUDE_EFFORT = re.compile(r'-(?:low|medium|high|xhigh)$')

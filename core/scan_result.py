@@ -5,7 +5,7 @@ import json
 import re
 
 CLASSES = {'permission_denied', 'invalid_config', 'corrupt_archive', 'database_locked', 'missing_table', 'read_failed'}
-PROVIDERS = {'claude', 'codex', 'antigravity', 'omp', 'dsh', 'meter'}
+PROVIDERS = {'claude', 'codex', 'antigravity', 'alex', 'omp', 'dsh', 'meter'}
 
 
 def valid_run_scan(row, saved_only=False):

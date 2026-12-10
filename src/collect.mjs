@@ -68,7 +68,7 @@ export const savedHosts = () => { if (!fs.existsSync(HOSTS_FILE)) return null; c
 export const saveHosts = sel => { writeHosts(HOME, { ...readHosts(HOME), selected: activeHosts(HOME, sel) }); audit('write', tilde(HOSTS_FILE) + `  (${sel.length} machines remembered)`); };
 
 // ---------------------------------------------------------------- step 1: scan
-const SPAN = { claude: [0, .68], codex: [.68, .97], antigravity: [.97, 1] }, TOOL = { claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity', omp: 'omp', dsh: 'dsh', meter: 'usagemeter store' };
+const SPAN = { claude: [0, .68], codex: [.68, .97], antigravity: [.97, .99], alex: [.99, 1] }, TOOL = { claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity', alex: 'alex', omp: 'omp', dsh: 'dsh', meter: 'usagemeter store' };
 const readScan = file => { try { const value = JSON.parse(fs.readFileSync(file, 'utf8')); return value && typeof value === 'object' && !Array.isArray(value) ? value : null; } catch { return null; } };
 const validScan = v => !!v && typeof v === 'object' && !Array.isArray(v) && typeof v.host === 'string' && v.host.length > 0 && typeof v.since === 'string' && v.since.length > 0 && Array.isArray(v.buckets);
 function savedLeftOut(keepDir, selected, retired, freshHosts) {
@@ -107,7 +107,7 @@ export async function scan(cfg, on) {
   const runs = path.join(HOME, 'run'), runDir = path.join(runs, String(process.pid)); fs.mkdirSync(runs, { recursive: true });
   for (const x of fs.readdirSync(runs)) { let alive = false; try { process.kill(+x, 0); alive = /^\d+$/.test(x); } catch { /* gone */ } if (!alive || +x === process.pid) fs.rmSync(path.join(runs, x), { recursive: true, force: true }); }
   fs.mkdirSync(runDir, { recursive: true });
-  const script = path.join(ROOT, 'core', 'extract_usage.py'), counts = { claude: 0, codex: 0, antigravity: 0 };
+  const script = path.join(ROOT, 'core', 'extract_usage.py'), counts = { claude: 0, codex: 0, antigravity: 0, alex: 0 };
   const cache = path.join(HOME, 'run-counts.json'), keepDir = path.join(HOME, 'run-keep');
   if (!declared.size && !cfg.fresh && !retirement.length && process.env.WORTHIT_REUSE && fs.existsSync(path.join(keepDir, 'local.json'))) {
     const keepFiles = fs.readdirSync(keepDir, { withFileTypes: true }).filter(f => f.isFile() && f.name.endsWith('.json'));
@@ -613,7 +613,7 @@ export async function git(cfg, on) {
 // ---------------------------------------------------------------- shape the data the dashboard draws
 const PLAN = { claude: { plan: 'Claude Ultra', tool: 'Claude Code', color: C.cl }, google: { plan: 'Google AI Ultra', tool: 'Antigravity', color: C.go }, codex: { plan: 'ChatGPT Pro', tool: 'Codex', color: C.cx } };
 // unusual events (provider resets, limit changes, launches): a plain list kept in the repo, core/events.csv
-const isOpenModel = n => /deepseek|glm|kimi|^k\d|qwen|llama|mistral|gemma|minimax/i.test(n);
+const isOpenModel = n => /deepseek|glm|kimi|^k\d|qwen|llama|mistral|gemma|minimax|^alex(-|$)/i.test(n);   // every alex model is open-weight (#253)
 // usage whose model was not recorded (#191): neither open nor closed in the model mix (#212)
 const isUnrecordedModel = n => n === 'unknown';
 const isClosedModel = n => !isOpenModel(n) && !isUnrecordedModel(n);
@@ -787,10 +787,11 @@ export function buildData(report, g, cfg, scanInfo) {
     warnings.push(`unpriced models excluded from API dollars: ${listStr}`);
     audit('note', `unpriced models excluded from API dollars: ${listStr}`);
   }
-  const tools = ['claude', 'codex', 'antigravity', 'omp', 'dsh'].filter(p => p !== 'omp' && p !== 'dsh' || (report.other_tools || {})[p]).map(p => { const r = cur.filter(a => a.provider === p), ot = (report.other_tools || {})[p];
+  // alex, omp and dsh get a row only when found; alex has no list price yet (#253), so its row is not priced
+  const tools = ['claude', 'codex', 'antigravity', 'alex', 'omp', 'dsh'].filter(p => p === 'omp' || p === 'dsh' ? (report.other_tools || {})[p] : p !== 'alex' || (scanInfo.counts.alex || 0) > 0 || cur.some(a => a.provider === p) || (report.sessions_by_provider || {})[p]).map(p => { const r = cur.filter(a => a.provider === p), ot = (report.other_tools || {})[p];
     const sessions = (report.sessions_by_provider || {})[p] || 0, requests = sum(r, 'requests');
     const unpricedOut = sum(r, 'unpriced_output');
-    return { tool: TOOL[p], key: p, found: ot ? true : (scanInfo.counts[p] || 0) > 0 || requests > 0 || sessions > 0, files: scanInfo.counts[p] || 0, source: ot ? 'usagemeter store' : 'session logs', priced: ot ? (ot.usd_fitted ? 'cost reported by omp; dsh priced at the rates those costs imply' : 'cost reported by the tool') : 'API list price', unpriced_output_tokens: unpricedOut, sessions, requests, output: sum(r, 'output'), cached: sum(r, 'cache_read'), fresh: sum(r, 'input_uncached'), usd: Math.round(sum(r, 'usd')) }; });
+    return { tool: TOOL[p], key: p, found: ot ? true : (scanInfo.counts[p] || 0) > 0 || requests > 0 || sessions > 0, files: scanInfo.counts[p] || 0, source: ot ? 'usagemeter store' : 'session logs', priced: ot ? (ot.usd_fitted ? 'cost reported by omp; dsh priced at the rates those costs imply' : 'cost reported by the tool') : p === 'alex' ? 'not priced' : 'API list price', unpriced_output_tokens: unpricedOut, sessions, requests, output: sum(r, 'output'), cached: sum(r, 'cache_read'), fresh: sum(r, 'input_uncached'), usd: Math.round(sum(r, 'usd')) }; });
   const D = { source_roots: sourceRoots, generated_at: new Date(now).toISOString(), week: { from: new Date(w1).toISOString().slice(0, 10), to: new Date(now).toISOString().slice(0, 10) }, machines: 1 + (scanInfo.hosts || []).filter(x => x.ok).length, machines_missing: missing, machines_left_out: leftOut, machines_retained: scanInfo.retained || [], machines_retired: scanInfo.retired || [], retirement_conflicts: scanInfo.retirement_conflicts || [], scan_errors: scanErrors, unpriced_models_output_tokens: unpricedModels, warnings, days_scanned: cfg.days,
     plans, events, months: [], tools, waste, waste_hidden: hidden, totals: { output_tokens: sum(cur, 'output'), output_tokens_change_pct: usageCompared ? pctChange(sum(cur, 'output'), sum(prev, 'output')) : null, api_value_usd: Math.round(sum(cur, 'usd')), api_value_change_pct: pricedNow && pricedBefore ? pctChange(sum(cur, 'usd'), sum(prev, 'usd')) : null,
       tokens_per_day: perDay(act, 'output'), value_per_day: perDay(act, 'usd').map(Math.round) },
@@ -925,7 +926,7 @@ export function buildData(report, g, cfg, scanInfo) {
       const series = top.map(n => ({ ...mk(n, x => x === n, isUnrecordedModel(n) ? null : isOpenModel(n)), tool: Object.entries(prov[n] || {}).sort((a, b) => b[1] - a[1])[0]?.[0] || null }));
       const rest = Object.keys(all).filter(n => !top.includes(n)); if (rest.length) series.push({ ...mk(`${rest.length} smaller`, x => !top.includes(x), null), tool: null, models: rest.sort((a, b) => peak(b) - peak(a)).slice(0, 12) });
       D.model_mix = { weeks: ws.map(k => new Date(tdy - (k * 7 + 6) * DAY).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })), metric: 'share of output tokens per 7 days', series,
-        open: mk('open-weight models', isOpenModel, true), closed: mk('closed models', isClosedModel, false), open_rule: 'open = DeepSeek, GLM, Kimi (k-series), Qwen, Llama, Mistral, Gemma, MiniMax; everything else with a recorded model counts as closed; unknown (model not recorded) is neither, so open + closed + unknown = 100%' };
+        open: mk('open-weight models', isOpenModel, true), closed: mk('closed models', isClosedModel, false), open_rule: 'open = DeepSeek, GLM, Kimi (k-series), Qwen, Llama, Mistral, Gemma, MiniMax and every alex model; everything else with a recorded model counts as closed; unknown (model not recorded) is neither, so open + closed + unknown = 100%' };
     }
     audit('write', tilde(dbf) + `  (SQLite: ${Object.keys(dp).length} day rows updated, ${months.length} month rows)`);
   } catch (e) {
