@@ -92,6 +92,7 @@ const required = [
   'settings-unparsable',
   'unknown-model-mix',
   'alex-bridge-requests',
+  'agy-two-accounts-one-machine',
 ];
 // Per-fixture wall-time budget in ms; every fixture not listed gets the default.
 const budgets = { 'git-source-coverage': 180000 }, defaultBudget = 120000;

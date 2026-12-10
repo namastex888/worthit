@@ -6,7 +6,8 @@ v3 (2026-11-12): codex login = creator_user_id|creator_account_id; codex long-co
 v2 (accounts): every session/bucket carries a salted-hash account tag ('acct-xxxxxxxxxx'), never a raw id or email.
   claude : one tag per config dir (~/.claude, ~/.claude-*, $CLAUDE_CONFIG_DIR) from <dir>/.claude.json oauthAccount.accountUuid
   codex  : session_meta.creator_account_id (per session) + login of the CODEX_HOME the file lives in (auth.json tokens.account_id)
-  agy    : login timeline from 'applyAuthResult: email=' log lines; each step gets the login active at its timestamp
+  agy    : 'applyAuthResult: email=' log lines, per log file (one process); a step gets the login of the files that name
+           its conversation and span its time, or its root's only account; anything else stays unknown
 Set USAGE_ACCT_SALT to the same value on every host so tags match across machines."""
 import sys, os, stat, errno, json, time, socket, hashlib, re
 from collections import defaultdict, Counter
@@ -801,7 +802,8 @@ def glog_utc(line, year):
     m = GLOG.match(line)
     if not m: return None
     import calendar
-    ep = calendar.timegm((year, int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4)), int(m.group(5)))) - TZ_OFF_H * 3600
+    try: ep = calendar.timegm((year, int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4)), int(m.group(5)))) - TZ_OFF_H * 3600
+    except (ValueError, OverflowError): return None      # an impossible date stamps nothing
     return time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(ep))
 
 AGY_NAME = re.compile(rb'(gemini-4-[a-z]+|gemini-3\.\d-flash|claude-(?:opus|sonnet|haiku)-\d-\d)')
@@ -923,28 +925,54 @@ def antigravity():
     yr = int(time.strftime('%Y', time.gmtime(NOW)))
     log_files_by_root = {}
     unreadable_logs = set()
+    # Login evidence is kept per log file: one file is one process, and its login lines say which account that
+    # process ran as. A file also names the conversations it ran (AGY_CID) and spans its first to last stamped line.
+    log_rec, by_cid, root_logins = {}, defaultdict(lambda: defaultdict(list)), defaultdict(list)
     for root in ('antigravity-cli', 'antigravity'):
         base = os.path.join(H, '.gemini', root)
         log_files_by_root[root] = sorted(recent(dir_entries(os.path.join(base, 'log'), '.log') + dir_entries(base, '.log')))
         for f in log_files_by_root[root]:
             prog('antigravity', 0, 0, f)
+            rec = {'logins': [], 'first': None, 'cids': set()}
+            last_l = None
             try:
                 with open(f, errors='replace') as fh:
                     for l in fh:
+                        if 'cascade' in l or 'conversation' in l or 'trajectory' in l: rec['cids'].update(AGY_CID.findall(l))
+                        if not GLOG.match(l): continue
+                        last_l = l
+                        if rec['first'] is None: rec['first'] = glog_utc(l, yr)
                         ma = AUTH.search(l)
-                        if ma:
-                            t = glog_utc(l, yr)
-                            if t: logins.append((t, tag(ma.group(1))))
+                        t = glog_utc(l, yr) if ma or 'Gemini' in l else None
+                        if ma and t: rec['logins'].append((t, tag(ma.group(1))))
                         for mm in MRE.findall(l):
-                            t = glog_utc(l, yr)
                             if t and len(model_tl) < 50000: model_tl.append((t, mm.strip(), os.path.basename(f)))
             except OSError as e:
                 unreadable_logs.add(f)
                 failed(e)
-    logins.sort(); lt = [t for t, _ in logins]
-    def login_at(ts):
-        i = bisect.bisect_right(lt, ts[:19]) - 1
-        return logins[i][1] if i >= 0 else 'unknown'
+                continue
+            rec['last'] = glog_utc(last_l, yr) if last_l else None
+            rec['logins'].sort(); rec['lt'] = [t for t, _ in rec['logins']]
+            log_rec[f] = rec
+            logins.extend(rec['logins']); root_logins[root].extend(rec['logins'])
+            if rec['first'] and rec['last']:      # a file with no stamped line spans no time and binds no step
+                for cid in rec['cids']: by_cid[root][cid].append(rec)
+    logins.sort()
+    for v in root_logins.values(): v.sort()
+    def file_login(rec, ts):
+        i = bisect.bisect_right(rec['lt'], ts) - 1
+        return rec['logins'][i][1] if i >= 0 else None
+    def root_only(root, ts):
+        """The root's account when every login line of the root names the same one, from its first login on."""
+        tl = root_logins[root]
+        return tl[0][1] if tl and tl[0][0] <= ts and len({a for _, a in tl}) == 1 else None
+    def step_login(root, sid, ts):
+        """The account whose evidence binds a step: every log file of the root that names the conversation and spans
+        the step's time agrees on one account, or no file does and the root has one account. Else unknown."""
+        ts = ts[:19]
+        found = {file_login(r, ts) or root_only(root, ts) for r in by_cid[root].get(sid, ()) if r['first'] <= ts <= r['last']}
+        if not found: return root_only(root, ts) or 'unknown'
+        return found.pop() if len(found) == 1 and None not in found else 'unknown'
     for root in ('antigravity-cli', 'antigravity'):
         base = os.path.join(H, '.gemini', root)
         gens = {}
@@ -1023,7 +1051,7 @@ def antigravity():
                     if project is None:
                         try: project = resolve_project(folders.get(sid), label='antigravity workspace folder')
                         except Exception: project = (None, 'no_folder_read')
-                    b = buckets[('antigravity', root, step_model or model, '' if step_model else 'settings_label', ts[:13], sid, login_at(ts), *project, '')]
+                    b = buckets[('antigravity', root, step_model or model, '' if step_model else 'settings_label', ts[:13], sid, step_login(root, sid, ts), *project, '')]
                     b['input_uncached'] += i; b['cache_read'] += cr; b['output'] += out
                     b['reasoning'] += o.get('thinking_tokens') or 0
                     b['requests'] += 1
@@ -1054,7 +1082,7 @@ def antigravity():
                 ep_ = calendar.timegm(time.strptime(t[:19], '%Y-%m-%dT%H:%M:%S'))
                 events.append({'provider': 'antigravity', 'kind': 'cap', 'ts': t, 'session': cid, 'file': os.path.basename(f),
                                'resets_at': int(ep_ + left), 'resets_in_hours': round(left / 3600, 2),
-                               'text': l[l.find('RESOURCE_EXHAUSTED'):][:160], 'account': login_at(t)})
+                               'text': l[l.find('RESOURCE_EXHAUSTED'):][:160], 'account': (file_login(log_rec[f], t) or root_only(root, t) or 'unknown') if f in log_rec else 'unknown'})
     if config_errors:
         if not model and stats['agy_steps_without_model']:
             for kind, count in config_errors.items():
