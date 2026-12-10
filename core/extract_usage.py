@@ -6,7 +6,8 @@ v3 (2026-11-12): codex login = creator_user_id|creator_account_id; codex long-co
 v2 (accounts): every session/bucket carries a salted-hash account tag ('acct-xxxxxxxxxx'), never a raw id or email.
   claude : one tag per config dir (~/.claude, ~/.claude-*, $CLAUDE_CONFIG_DIR) from <dir>/.claude.json oauthAccount.accountUuid
   codex  : session_meta.creator_account_id (per session) + login of the CODEX_HOME the file lives in (auth.json tokens.account_id)
-  agy    : login timeline from 'applyAuthResult: email=' log lines; each step gets the login active at its timestamp
+  agy    : 'applyAuthResult: email=' log lines, per log file (one process); a step gets the login of the files that name
+           its conversation and span its time, or its root's only account; anything else stays unknown
 Set USAGE_ACCT_SALT to the same value on every host so tags match across machines."""
 import sys, os, stat, errno, json, time, socket, hashlib, re
 from collections import defaultdict, Counter
@@ -793,16 +794,46 @@ def alex():
 QRE = re.compile(r'RESOURCE_EXHAUSTED|quota|rate.?limit|exhausted|limit reached|usage limit', re.I)
 MRE = re.compile(r'Gemini [0-9][A-Za-z0-9 .()\-]{0,30}')
 
-GLOG = re.compile(r'^[IWEF](\d\d)(\d\d) (\d\d):(\d\d):(\d\d)')
+# A whole stamp, with no fraction or glog's six digits, then whitespace or the end of the line:
+# '10:00:099.000000' or '10:00:09.1234567' is no stamp, never a shorter one.
+# glog writes ASCII digits only: a fullwidth or other non-ASCII digit is no stamp either.
+GLOG = re.compile(r'^[IWEF]([0-9]{2})([0-9]{2}) ([0-9]{2}):([0-9]{2}):([0-9]{2})(?:\.([0-9]{6}))?(?=\s|$)')
 AUTH = re.compile(r'applyAuthResult: email=([^,\s]+)')
+ISO_AT = re.compile(r'(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(?:\.(\d+))?')
 
-def glog_utc(line, year):
-    """glog prefix 'I1108 16:09:31' is host-local time without a year -> UTC ISO."""
+def _utc_epoch(*fields, _memo={}):
+    """UTC epoch seconds of (year, month, day, hour, minute, second), or None when a field is out of range:
+    month 13, Feb 30 or hour 27 is rejected, never rolled over into a later time."""
+    if fields not in _memo:
+        import calendar, datetime
+        try: _memo[fields] = calendar.timegm(datetime.datetime(*fields).timetuple())
+        except (ValueError, OverflowError): _memo[fields] = None
+    return _memo[fields]
+
+def _span_us(ep, frac):
+    """The microseconds a stamp can stand for: one instant with six fraction digits, the whole second with none."""
+    base = int(ep) * 10**6
+    if not frac: return (base, base + 10**6 - 1)
+    frac = frac[:6]
+    unit = 10 ** (6 - len(frac))
+    return (base + int(frac) * unit, base + int(frac) * unit + unit - 1)
+
+def glog_at(line, year):
+    """glog prefix 'I1108 16:09:31.123456' (host-local, no year) -> (first, last) UTC microsecond it can stand for."""
     m = GLOG.match(line)
     if not m: return None
-    import calendar
-    ep = calendar.timegm((year, int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4)), int(m.group(5)))) - TZ_OFF_H * 3600
-    return time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(ep))
+    ep = _utc_epoch(year, *(int(g) for g in m.groups()[:5]))
+    return None if ep is None else _span_us(ep - TZ_OFF_H * 3600, m.group(6))
+
+def iso_at(ts):
+    """A transcript's UTC 'created_at' -> (first, last) microsecond it can stand for, or None."""
+    m = ISO_AT.match(ts or '')
+    if not m: return None
+    ep = _utc_epoch(*(int(g) for g in m.groups()[:6]))
+    return None if ep is None else _span_us(ep, m.group(7))
+
+def us_iso(us):
+    return time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(us // 10**6))
 
 AGY_NAME = re.compile(rb'(gemini-4-[a-z]+|gemini-3\.\d-flash|claude-(?:opus|sonnet|haiku)-\d-\d)')
 AGY_LSI = re.compile(rb'\n\x0flast_step_index\x12([\x00-\x7f])')
@@ -906,7 +937,6 @@ def agy_folders(base, root):
     return out
 
 def antigravity():
-    import bisect
     model = ''
     config_errors = Counter()
     def config_error(error=None, kind=None):
@@ -923,28 +953,62 @@ def antigravity():
     yr = int(time.strftime('%Y', time.gmtime(NOW)))
     log_files_by_root = {}
     unreadable_logs = set()
+    # Login evidence is kept per log file: one file is one process, and its login lines say which account that
+    # process ran as. A file also names the conversations it ran (AGY_CID) and spans its first to last stamped line.
+    log_rec, by_cid, root_logins = {}, defaultdict(lambda: defaultdict(list)), defaultdict(list)
     for root in ('antigravity-cli', 'antigravity'):
         base = os.path.join(H, '.gemini', root)
         log_files_by_root[root] = sorted(recent(dir_entries(os.path.join(base, 'log'), '.log') + dir_entries(base, '.log')))
         for f in log_files_by_root[root]:
             prog('antigravity', 0, 0, f)
+            rec = {'logins': [], 'first': None, 'last': None, 'cids': set()}
             try:
                 with open(f, errors='replace') as fh:
                     for l in fh:
+                        if 'cascade' in l or 'conversation' in l or 'trajectory' in l: rec['cids'].update(AGY_CID.findall(l))
+                        if not GLOG.match(l): continue
+                        at = glog_at(l, yr)
+                        if not at: continue               # a malformed stamp neither moves the span nor binds a login
+                        if rec['first'] is None: rec['first'] = at
+                        rec['last'] = at
                         ma = AUTH.search(l)
-                        if ma:
-                            t = glog_utc(l, yr)
-                            if t: logins.append((t, tag(ma.group(1))))
+                        if ma: rec['logins'].append((*at, tag(ma.group(1))))
                         for mm in MRE.findall(l):
-                            t = glog_utc(l, yr)
-                            if t and len(model_tl) < 50000: model_tl.append((t, mm.strip(), os.path.basename(f)))
+                            if len(model_tl) < 50000: model_tl.append((us_iso(at[0]), mm.strip(), os.path.basename(f)))
             except OSError as e:
                 unreadable_logs.add(f)
                 failed(e)
-    logins.sort(); lt = [t for t, _ in logins]
-    def login_at(ts):
-        i = bisect.bisect_right(lt, ts[:19]) - 1
-        return logins[i][1] if i >= 0 else 'unknown'
+                continue
+            rec['logins'].sort()
+            log_rec[f] = rec
+            logins.extend((us_iso(lo), a) for lo, _, a in rec['logins']); root_logins[root].extend(rec['logins'])
+            if rec['first']:      # a file with no valid stamped line spans no time and binds no step
+                for cid in rec['cids']: by_cid[root][cid].append(rec)
+    logins.sort()
+    for v in root_logins.values(): v.sort()
+    # Times are (first, last) microsecond a stamp can stand for. A login counts at a step or cap when it may be at or
+    # before it. The account is the one every such login after the last login surely before it names: two accounts
+    # (logins at one instant, in one second with no subsecond part, or both possibly before the step) are unknown.
+    def file_login(rec, at):
+        """The account of a log file at a time: None before its first login, 'unknown' when the latest logins disagree."""
+        before = [x for x in rec['logins'] if x[0] <= at[1]]
+        if not before: return None
+        cutoff = max((lo for lo, hi, _ in before if hi <= at[0]), default=before[0][0])
+        latest = {a for _, hi, a in before if hi >= cutoff}
+        return latest.pop() if len(latest) == 1 else 'unknown'
+    def root_only(root, at):
+        """The root's account when every login line of the root names the same one, from its first login on."""
+        tl = root_logins[root]
+        return tl[0][2] if tl and tl[0][0] <= at[1] and len({a for _, _, a in tl}) == 1 else None
+    def step_login(root, sid, ts):
+        """The account whose evidence binds a step: every log file of the root that names the conversation and spans
+        the step's time agrees on one account, or no file does and the root has one account. Else unknown."""
+        at = iso_at(ts)
+        if not at: return 'unknown'
+        found = {file_login(r, at) or root_only(root, at) for r in by_cid[root].get(sid, ())
+                 if r['first'][0] <= at[1] and at[0] <= r['last'][1]}
+        if not found: return root_only(root, at) or 'unknown'
+        return found.pop() if len(found) == 1 and None not in found else 'unknown'
     for root in ('antigravity-cli', 'antigravity'):
         base = os.path.join(H, '.gemini', root)
         gens = {}
@@ -1023,7 +1087,7 @@ def antigravity():
                     if project is None:
                         try: project = resolve_project(folders.get(sid), label='antigravity workspace folder')
                         except Exception: project = (None, 'no_folder_read')
-                    b = buckets[('antigravity', root, step_model or model, '' if step_model else 'settings_label', ts[:13], sid, login_at(ts), *project, '')]
+                    b = buckets[('antigravity', root, step_model or model, '' if step_model else 'settings_label', ts[:13], sid, step_login(root, sid, ts), *project, '')]
                     b['input_uncached'] += i; b['cache_read'] += cr; b['output'] += out
                     b['reasoning'] += o.get('thinking_tokens') or 0
                     b['requests'] += 1
@@ -1046,7 +1110,8 @@ def antigravity():
             seen_s = set()
             for l in txt.splitlines():
                 if 'RESOURCE_EXHAUSTED' not in l or 'agent executor error' not in l: continue
-                t = glog_utc(l, yr); mr = AGY_RESET.search(l)
+                at = glog_at(l, yr); mr = AGY_RESET.search(l)
+                t = us_iso(at[0]) if at else None
                 if not t or not mr or t[:19] in seen_s: continue
                 seen_s.add(t[:19])
                 left = int(mr.group(1) or 0) * 3600 + int(mr.group(2) or 0) * 60 + float(mr.group(3) or 0)
@@ -1054,7 +1119,7 @@ def antigravity():
                 ep_ = calendar.timegm(time.strptime(t[:19], '%Y-%m-%dT%H:%M:%S'))
                 events.append({'provider': 'antigravity', 'kind': 'cap', 'ts': t, 'session': cid, 'file': os.path.basename(f),
                                'resets_at': int(ep_ + left), 'resets_in_hours': round(left / 3600, 2),
-                               'text': l[l.find('RESOURCE_EXHAUSTED'):][:160], 'account': login_at(t)})
+                               'text': l[l.find('RESOURCE_EXHAUSTED'):][:160], 'account': (file_login(log_rec[f], at) or root_only(root, at) or 'unknown') if f in log_rec else 'unknown'})
     if config_errors:
         if not model and stats['agy_steps_without_model']:
             for kind, count in config_errors.items():
