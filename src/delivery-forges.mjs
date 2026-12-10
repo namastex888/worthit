@@ -1,7 +1,8 @@
-// Read-only RFC 0004 evidence. No repository checkout, code fetch, auth change or persistent cache.
+// RFC 0004 / 0010: within the 1,200-request budget, reuse proved merged evidence from
+// worthit.db. A changed or undiscovered merge time needs an item request to confirm identity.
+import { openEvidenceCache, PR_HISTORY_MS, SHA } from './pr-evidence.mjs';
 import { projectFromKey } from './projects.mjs';
 
-const SHA = /^[a-f0-9]{40,64}$/i;
 export function deliveryIdentity(key) {
   const project = projectFromKey(key), match = /([#!])(\d+)$/.exec(key);
   if (!project || !match) return null;
@@ -16,7 +17,7 @@ export function supersedes(title, id) {
   return /^Supersedes\b/i.test(text) ? { reason: 'invalid_supersede_reference' } : null;
 }
 
-export async function collectDeliveryEvidence(physical, { run, audit, start, end, enabled = true, maxRequests, maxPages = 30 } = {}) {
+export async function collectDeliveryEvidence(physical, { run, audit, start, end, enabled = true, maxRequests, maxPages = 30, storeFile } = {}) {
   if (!enabled) return null;
   const inWindow = [], outside = [];
   for (const pr of physical) {
@@ -57,11 +58,12 @@ export async function collectDeliveryEvidence(physical, { run, audit, start, end
   };
   const newRecord = (key, merged_ms) => ({ key, ...deliveryIdentity(key), merged_ms, title: '', branch: null, commits: [], lineage: [],
     base_ancestors: [], completeness: { metadata: false, commits: false, parents: false, diffs: false }, reasons: [] });
+  const itemPathFor = r => r.forge === 'github' ? `repos/${r.repo}/pulls/${r.number}` : `projects/${encodeURIComponent(r.repo)}/merge_requests/${r.number}`;
   const deferredCommitLists = [];
   const readItem = async r => {
     if (!r.forge || r.forge === 'unsupported') { r.reasons.push('unsupported_forge'); return; }
     const gh = r.forge === 'github', prefix = gh ? `repos/${r.repo}` : `projects/${encodeURIComponent(r.repo)}`;
-    const itemPath = `${prefix}/${gh ? 'pulls' : 'merge_requests'}/${r.number}`;
+    const itemPath = itemPathFor(r);
     const commitPath = sha => `${prefix}/${gh ? 'commits' : 'repository/commits'}/${sha}`;
     const metadata = async sha => {
       if (!SHA.test(sha || '')) throw new Error('missing_sha');
@@ -118,7 +120,9 @@ export async function collectDeliveryEvidence(physical, { run, audit, start, end
       item = await request(r, itemPath);
       if (+item[gh ? 'number' : 'iid'] !== r.number || !item.created_at || !item.title || !item[gh ? 'head' : 'diff_refs']) throw new Error('missing_metadata');
       r.title = item.title; r.opened_at = item.created_at;
-      if (item.merged_at) r.merged_ms = Date.parse(item.merged_at);
+      r.merge_commit_sha = item.merge_commit_sha;
+      r.fetched_at = new Date().toISOString();
+      if (item.merged_at) { r.merged_at = item.merged_at; r.merged_ms = Date.parse(item.merged_at); }
       r.branch = gh ? item.head?.ref : item.source_branch;
       r.head_sha = gh ? item.head?.sha : item.diff_refs?.head_sha;
       r.completeness.metadata = !!r.branch && SHA.test(r.head_sha || '') && Number.isFinite(Date.parse(r.opened_at));
@@ -189,30 +193,54 @@ export async function collectDeliveryEvidence(physical, { run, audit, start, end
   };
   const mergeTimes = new Map(ordered.map(p => [p.key, p.merged_ms]));
   const budgetStops = new Set();
-  for (const startKey of mergeTimes.keys()) {
-    const chain = new Set();
-    let key = startKey;
-    while (!chain.has(key)) {
-      if (chain.size > 40) { budgetStops.add(key); break; }
-      chain.add(key);
-      if (!records.has(key)) {
-        const record = newRecord(key, mergeTimes.get(key) ?? null);
-        records.set(key, record);
-        await readItem(record);
-      }
-      key = records.get(key).supersedes?.key;
-      if (!key) break;
+  const evidence = openEvidenceCache(storeFile, audit);
+  const fresh = [];
+  let hits = 0, revalidated = 0, notRead = 0, fromNetwork = 0;
+  const readRecord = async key => {
+    const record = newRecord(key, mergeTimes.get(key) ?? null);
+    const cached = evidence?.get(record);
+    if (cached) {
+      if (cached.merged_ms === mergeTimes.get(key)) { hits++; return cached; }
+      try {
+        const item = await request(record, itemPathFor(record)), gh = record.forge === 'github';
+        if (Number(gh ? item.number : item.iid) === record.number &&
+            (gh ? item.head?.sha : item.diff_refs?.head_sha) === cached.head_sha &&
+            item.merge_commit_sha === cached.merge_commit_sha && Date.parse(item.merged_at) === cached.merged_ms) {
+          hits++; revalidated++; return cached;
+        }
+      } catch { /* readItem applies the ordinary failure/floor rule using the same request. */ }
     }
-  }
-  // Commit lists can still link usage when merge evidence is unavailable.
-  for (const readCommitList of deferredCommitLists) {
-    await readCommitList();
-  }
-  // A later walk can still read a stopped predecessor. Its component stays over budget.
-  for (const key of budgetStops) {
-    if (!records.has(key)) records.set(key, newRecord(key, mergeTimes.get(key) ?? null));
-    records.get(key).reasons.push('chain_budget');
-  }
-  audit('note', `delivery metadata: used ${used} of ${limit} requests (${inWindow.length} in-window PRs)`);
+    await readItem(record);
+    if (record.reasons[0] === 'request_budget' && !record.fetched_at) notRead++;
+    else if (['github', 'gitlab'].includes(record.forge)) fromNetwork++;
+    if (record.merged_at) fresh.push(record);
+    return record;
+  };
+  try {
+    for (const startKey of mergeTimes.keys()) {
+      const chain = new Set();
+      let key = startKey;
+      while (!chain.has(key)) {
+        if (chain.size > 40) { budgetStops.add(key); break; }
+        chain.add(key);
+        if (!records.has(key)) {
+          records.set(key, await readRecord(key));
+        }
+        key = records.get(key).supersedes?.key;
+        if (!key) break;
+      }
+    }
+    // Commit lists can still link usage when merge evidence is unavailable.
+    for (const readCommitList of deferredCommitLists) {
+      await readCommitList();
+    }
+    // A later walk can still read a stopped predecessor. Its component stays over budget.
+    for (const key of budgetStops) {
+      if (!records.has(key)) records.set(key, newRecord(key, mergeTimes.get(key) ?? null));
+      records.get(key).reasons.push('chain_budget');
+    }
+    evidence?.save(fresh, end - PR_HISTORY_MS);
+  } finally { evidence?.close(); }
+  audit('note', `delivery metadata: ${hits} records from cache (${revalidated} revalidated), ${fromNetwork} from network, ${notRead} not read (request_budget); used ${used} of ${limit} requests (${inWindow.length} in-window PRs)`);
   return [...records.values()];
 }

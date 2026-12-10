@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Queued |
+| Status | In delivery |
 | Created | 2026-12-09 |
 | Issue | #167 (refs #160) |
 | Amends | RFC 0004, section 4 ("What leaves the machine"): the 1,200-request budget and the no-cache rule |
@@ -217,11 +217,11 @@ The delivery PR also changes these:
 
 ## Questions for the owner
 
-1. **Should the counts be in the data too?**
+1. **Should the counts be in the data too?** Owner answer (2026-12-09): **data**. Delivery 2 (#263) adds the field.
    - `audit`: the audit line only.
    - `data` (recommended): also `projects.delivery.coverage.evidence`, so a coding agent calling
      `worthit get` through SKILL.md can say "N PRs not read yet: they resolve on later runs". This adds delivery 2 and a public field.
-2. **A title edited after merge.** A merged PR is not read again, so a `Supersedes #N` title added
+2. **A title edited after merge.** Owner answer (2026-12-09): **accept**. Delivery 1 documents the limit in the README. A merged PR is not read again, so a `Supersedes #N` title added
    after the PR was cached is never seen. That PR stays `first_try` when it should be `not_first_try`.
    `pr_kind` already keeps the first title's kind, and RFC 0004 cannot see unobserved superseders
    either.

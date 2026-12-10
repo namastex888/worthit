@@ -1,5 +1,7 @@
 // RFC 0004: observations of branch cost, never authorship or model-quality claims.
 import { deliveryIdentity, supersedes } from './delivery-forges.mjs';
+import { commitMaterial } from './pr-evidence.mjs';
+export { nonmaterialPath } from './pr-evidence.mjs';
 
 const time = x => typeof x === 'number' ? x : Date.parse(x);
 const utcDay = ms => new Date(ms).toISOString().slice(0, 10);
@@ -9,10 +11,6 @@ const addCounters = (to, from) => { for (const k of ['rows', 'output_tokens', 'a
 const proofKeys = ['metadata', 'commits', 'parents', 'diffs'];
 const signal = (state, reason, complete = false) => ({ state, source: 'opened', reason, complete });
 
-export function nonmaterialPath(p) {
-  if (typeof p !== 'string' || !p || p.startsWith('/') || p.split('/').includes('..')) return false;
-  return p.startsWith('docs/') || /^(README|README\.md|LICENSE|LICENSE\.md|CHANGELOG\.md)$/i.test(p) || /\.(md|mdx|rst|txt|png|jpg|jpeg|gif|webp|svg|ico)$/i.test(p);
-}
 export function openedSignal(r) {
   if (!proofKeys.every(k => r.completeness?.[k])) return signal('unknown', r.reasons?.join(',') || 'incomplete_evidence');
   const opened = time(r.opened_at);
@@ -20,14 +18,15 @@ export function openedSignal(r) {
   let later = false;
   for (const c of r.lineage) {
     const at = time(c.committed_at);
-    if (!Number.isFinite(at) || !Array.isArray(c.parents) || !c.parents.length || !c.files_complete || !Array.isArray(c.files)) return signal('unknown', 'incomplete_commit');
+    if (!Number.isFinite(at) || !Array.isArray(c.parents) || !c.parents.length || (!Object.hasOwn(c, 'material') && (!c.files_complete || !Array.isArray(c.files)))) return signal('unknown', 'incomplete_commit');
     if (c.base_integration) {
       if (c.parents.length !== 2 || !r.base_ancestors.includes(c.parents[1])) return signal('unknown', 'unproven_parent_roles');
       continue;
     }
     if (c.parents.length !== 1) return signal('unknown', 'unproven_parent_roles');
-    if (c.files.some(f => !f.path || !f.old_path)) return signal('unknown', 'incomplete_paths');
-    if (at > opened && c.files.some(f => !nonmaterialPath(f.path) || !nonmaterialPath(f.old_path))) later = true;
+    const material = commitMaterial(c);
+    if (material === null) return signal('unknown', 'incomplete_paths');
+    if (at > opened && material) later = true;
   }
   return signal(later ? 'not_first_try' : 'first_try', later ? 'material_after_open' : 'no_material_after_open', true);
 }
@@ -65,7 +64,7 @@ export function buildDelivery(activity, g, { machines, projectFloor, start, end,
   const find = k => { const parent = union.get(k); if (parent === k) return k; const root = find(parent); union.set(k, root); return root; };
   const edges = new Map(), reasons = new Map(), successors = new Map();
   for (const r of records.values()) {
-    const id = deliveryIdentity(r.key), ref = id && supersedes(r.title, id);
+    const id = deliveryIdentity(r.key), ref = Object.hasOwn(r, 'supersedes') ? r.supersedes : id && supersedes(r.title, id);
     if (ref?.reason || r.chain_reason) reasons.set(r.key, ref?.reason || r.chain_reason);
     if (!ref?.key) continue;
     const target = ref.key; edges.set(r.key, target);

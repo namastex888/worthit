@@ -9,6 +9,7 @@ const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');   // loa
 import { C } from './draw.mjs';
 import { settings } from './settings.mjs';
 import { buildProjects, projectFromKey } from './projects.mjs';
+import { PR_HISTORY_MS } from './pr-evidence.mjs';
 import { collectDeliveryEvidence } from './delivery-forges.mjs';
 import { roundPercent } from './percent.mjs';
 import { readHosts, writeHosts, activeHosts, retirementBlocks, retirementStatement } from './hosts.mjs';
@@ -326,7 +327,6 @@ function rateWait(h) {
 const KIND_ALIAS = { feature: 'feat', features: 'feat', bugfix: 'fix', hotfix: 'fix', bug: 'fix', doc: 'docs', tests: 'test', performance: 'perf', deps: 'chore', dep: 'chore', release: 'chore' };
 export const KINDS = { feat: 'features', fix: 'fixes', docs: 'docs', test: 'tests', chore: 'chores', ci: 'ci', refactor: 'refactors', perf: 'performance', build: 'build', style: 'style', revert: 'reverts', other: 'no prefix' };
 export const kindOf = title => { const m = /^\s*\[?([a-z]+)\]?\s*(\([^)]*\))?\s*!?\s*:/i.exec(String(title || '')); if (!m) return 'other'; const k = KIND_ALIAS[m[1].toLowerCase()] || m[1].toLowerCase(); return KINDS[k] && k !== 'other' ? k : 'other'; };
-const HIST = 84 * DAY;                 // merged pull requests are kept for 12 weeks, so delivery can be shown week by week and month by month
 export async function git(cfg, on) {
   const rootPolicy = cfg.rootPolicy || sourceRootPolicy(HOME, cfg.hosts || []);
   const savedOnlyLocal = rootPolicy.withheld.has('local');
@@ -397,7 +397,7 @@ export async function git(cfg, on) {
   answer('usagemeter', ['prs', 'commits'], meterFailure);
   answer('git log', ['commits'], storeFailure ?? logFailure);
   // Merged pull requests, with what each one was, live in ~/.worthit/worthit.db (table pr_kind): each run only asks the forges for what is new.
-  const histFrom = Date.now() - HIST, fresh = []; let db = null;
+  const histFrom = Date.now() - PR_HISTORY_MS, fresh = []; let db = null;
   fs.mkdirSync(HOME, { recursive: true });
   db = openStore(path.join(HOME, 'worthit.db'));
   if (storeSchemaVersion(db) <= 1)
@@ -606,7 +606,7 @@ export async function git(cfg, on) {
   const coverage = { sources: answers, prs: answers.filter(x => x.metrics.includes('prs')).every(x => x.answered), commits: !recentNoCheckout && answers.filter(x => x.metrics.includes('commits')).every(x => x.answered) };
   const project_prs = [...prs].map(([key, merged_ms]) => ({ key, merged_ms }));
   const windowEnd = Date.now();
-  const delivery_evidence = await collectDeliveryEvidence(project_prs, { run: runOut, audit, enabled: cfg.git !== false, start: windowEnd - 7 * DAY, end: windowEnd });
+  const delivery_evidence = await collectDeliveryEvidence(project_prs, { storeFile: path.join(HOME, 'worthit.db'), run: runOut, audit, enabled: cfg.git !== false, start: windowEnd - 7 * DAY, end: windowEnd });
   return { coverage, project_prs, delivery_evidence, windowEnd, prs: [...prs.values()], kinds: [...kinds.values()], commits: [...commits.values()], repos, src, meter: meter && { version: meter.version, downloaded: meter.downloaded } };
 }
 
