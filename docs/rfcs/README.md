@@ -42,3 +42,4 @@ cuts a release, so a version number says nothing about what a person gets.
 | [0008](0008-workload-export.md) | Export an inference workload | Queued |
 | [0009](0009-repair-saved-day-data.md) | Repair saved day data after a fix, with provenance | Queued |
 | [0010](0010-delivery-evidence-cache.md) | Keep delivery evidence for merged PRs between runs (amends 0004) | Queued |
+| [0011](0011-one-usagemeter.md) | One usagemeter | Queued |
