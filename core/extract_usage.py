@@ -796,7 +796,8 @@ MRE = re.compile(r'Gemini [0-9][A-Za-z0-9 .()\-]{0,30}')
 
 # A whole stamp, with no fraction or glog's six digits, then whitespace or the end of the line:
 # '10:00:099.000000' or '10:00:09.1234567' is no stamp, never a shorter one.
-GLOG = re.compile(r'^[IWEF](\d\d)(\d\d) (\d\d):(\d\d):(\d\d)(?:\.(\d{6}))?(?=\s|$)')
+# glog writes ASCII digits only: a fullwidth or other non-ASCII digit is no stamp either.
+GLOG = re.compile(r'^[IWEF]([0-9]{2})([0-9]{2}) ([0-9]{2}):([0-9]{2}):([0-9]{2})(?:\.([0-9]{6}))?(?=\s|$)')
 AUTH = re.compile(r'applyAuthResult: email=([^,\s]+)')
 ISO_AT = re.compile(r'(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(?:\.(\d+))?')
 

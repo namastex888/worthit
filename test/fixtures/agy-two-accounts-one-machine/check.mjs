@@ -146,7 +146,8 @@ try {
     names('09:59:00.000000', D7), auth('10:00:00.100000', 'a'), auth('10:00:00.900000', 'b'), names('10:30:00.000000', D7)]));
   write(path.join(cli2, 'log/conflict-a.log'), lines([auth('10:00:00.000000', 'a'), names('10:01:00.000000', D5), names('11:00:00.000000', D5)]));
   write(path.join(cli2, 'log/conflict-b.log'), lines([auth('10:00:00.000000', 'b'), names('10:01:00.000000', D5), names('11:00:00.000000', D5),
-    'I1313 11:30:00.000000 9 agent.go:1] month 13 is no date', 'I1113 10:00:099.000000 9 agent.go:1] second 099 is no time']));
+    'I1313 11:30:00.000000 9 agent.go:1] month 13 is no date', 'I1113 10:00:099.000000 9 agent.go:1] second 099 is no time',
+    'I1113 10:00:０９.000000 9 agent.go:1] fullwidth seconds are no time']));
   write(path.join(cli2, 'log/late.log'), lines([auth('10:00:00.000000', 'a'), names('10:01:00.000000', D6), names('11:00:00.000000', D6),
     'I1113 27:00:00.000000 9 agent.go:1] hour 27 is no time']));
   const at = (stamp, output) => ({ created_at: `2026-11-13T${stamp}Z`, model: 'gemini-4-carbon', input_tokens: 100, output_tokens: output });
@@ -174,7 +175,7 @@ try {
     assert.equal(login2[D7], 'unknown', 'a step stamped 10:00:00 may precede either login of that second');
   });
   test('a malformed stamp never moves or drops a file span', () => {
-    assert.equal(login2[D5], 'unknown', 'month-13 and second-099 last lines keep the B file, which disagrees with the A file');
+    assert.equal(login2[D5], 'unknown', 'month-13, second-099 and fullwidth-second last lines keep the B file, which disagrees with the A file');
     assert.equal(login2[D6], 'unknown', 'an hour-27 last line does not stretch the A file past 11:00');
   });
 } finally {
