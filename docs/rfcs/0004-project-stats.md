@@ -6,6 +6,7 @@
 | Created | 2026-11-16 |
 | Issue | #115: delivery 1; #119, #123: delivery 2 |
 | Depends on | nothing for delivery 1; delivery 2 needs delivery 1's `project` in the scan |
+| Amended by | [RFC 0010](0010-delivery-evidence-cache.md) (Queued): delivery evidence for merged PRs kept between runs |
 
 ## Summary
 
@@ -352,6 +353,8 @@ API contracts: [GitHub PRs](https://docs.github.com/en/rest/pulls/pulls),
   ran in (audit `read` lines). The ssh scan now brings back repository ids with the usage, to the
   person's own machine.
 - **Delivery 2: read-only per-item forge metadata.** GitHub through `gh`: `repos/:owner/:repo/pulls/:number`, `/commits`, `repos/:owner/:repo/commits/:sha` (parents, committer time, paginated changed files), `repos/:owner/:repo/compare/:sha...:base` (ancestry). GitLab including self-managed through `glab`: `projects/:id/merge_requests/:iid`, `/commits`, `projects/:id/repository/commits/:sha`, `/repository/compare`, and paginated `/repository/tree?ref=:sha&recursive=true` inventories at parent/commit refs, including file mode. Supersede predecessors and base ancestry add bounded requests of those same families. Every request/page is an audit `net` line. Immutable requests are cached within a run. Delivery metadata uses at most 1,200 requests per run. It processes PRs merged in the rolling seven-day window newest first, following each predecessor chain, then uses any remaining requests on other PRs. When the budget runs out, the remaining PRs report `first_pass` as `unknown` with reason `request_budget`. The audit records the budget and actual requests used. Limits are 30 pages per inventory, 40 predecessor hops per chain and 250 lineage/base-graph nodes. Hitting a limit yields an explicit unknown. See the [GitLab repositories API](https://docs.gitlab.com/api/repositories/). `--git no` disables all these requests. No review-event, separate raw-source, publication or forge-mutation requests. GitHub commit JSON can return file patch text; it is ignored and never persisted in saved results.
+- **Amendment, queued.** [RFC 0010](0010-delivery-evidence-cache.md) proposes keeping the proved evidence of
+  merged PRs in `worthit.db` so that each run spends this budget only on PRs it has not proved yet.
 
 ### 5. Privacy
 
