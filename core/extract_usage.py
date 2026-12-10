@@ -340,19 +340,23 @@ def cache_put(f, tool, size, mtime, tail, objs):
     except Exception as e:
         stats['cache_error'] = error_class(e)
 
-def claude_transcript_account(f, account, org, remember=True):
-    """Keep the first-seen tags, even when the cached transcript contents expire."""
+def claude_transcript_account(f, account, org, remember=True, *, ambiguous=False):
+    """Keep the first-seen tags unless homes with conflicting logins share this transcript."""
+    if ambiguous:
+        account, org = 'unattributed', None
     db = cache_db()
     if not db: return account
     key = (f, CLAUDE_IDENTITY_VER)
-    lookup = 'SELECT account FROM claude_identity WHERE path = ? AND ver = ?'
+    lookup = 'SELECT account, org FROM claude_identity WHERE path = ? AND ver = ?'
     try:
         row = db.execute(lookup, key).fetchone()
-        if row is not None:
+        if row is not None and (not ambiguous or row == (account, org)):
             return row[0]
-        if not remember:
+        if not remember and not ambiguous:
             return account
-        db.execute('INSERT OR IGNORE INTO claude_identity (path,ver,account,org) VALUES (?,?,?,?)', (*key, account, org))
+        # Keep the correction if a conflicting home later logs out. Other scans still keep the first-seen tags.
+        conflict = 'REPLACE' if ambiguous else 'IGNORE'
+        db.execute(f'INSERT OR {conflict} INTO claude_identity (path,ver,account,org) VALUES (?,?,?,?)', (*key, account, org))
         db.commit()
         return db.execute(lookup, key).fetchone()[0]
     except Exception as e:
@@ -577,11 +581,22 @@ def sess(provider, sid, ts, tok, **kw):
 
 # ---------------- Claude Code ----------------
 def claude():
-    files = {}
+    files, ambiguous = {}, set()
     for home, acct_tag, meta, config_ok in claude_homes():
+        identity = (acct_tag, meta['org'], config_ok)
         for root in ('projects', 'session-archive'):
             for f in walk(os.path.join(home, root), '.jsonl'):
-                files.setdefault(os.path.realpath(f), (acct_tag, meta['org'], config_ok))   # ~/.claude-2/projects is often a symlink to ~/.claude/projects
+                # A projects directory can be symlinked from several homes. Only known accounts can disagree.
+                real = os.path.realpath(f)
+                prior_account, _, prior_ok = files.setdefault(real, identity)
+                if acct_tag == prior_account:
+                    if config_ok and not prior_ok:
+                        files[real] = identity
+                elif acct_tag != 'unattributed':
+                    if prior_account == 'unattributed':
+                        files[real] = identity
+                    else:
+                        ambiguous.add(real)
     _fl = list(recent(files))
     stats['claude_files'] = len(_fl)
     seen, seen_ev, nomodel, nbook = {}, set(), {}, Counter()   # nomodel: key -> what a model-less copy booked, taken back when a copy with a model follows; nbook: bookings per session
@@ -590,7 +605,7 @@ def claude():
             objs, how = file_objs('claude', f)
         except Exception as e:
             failed(e, 'corrupt_archive' if f.endswith('.zst') and not isinstance(e, PermissionError) else None); continue
-        acct = claude_transcript_account(f, *files[f])
+        acct = claude_transcript_account(f, *files[f], ambiguous=f in ambiguous)
         prog('claude', _i + 1, len(_fl), f, how)
         if True:
             for o in objs:
