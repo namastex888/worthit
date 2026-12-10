@@ -629,9 +629,8 @@ the part of `from_cache` that cost one item request. `from_network` counts GitHu
 records whose item was requested this run and whose evidence was not taken from the cache. A
 successful revalidation requests the item but counts in `from_cache` and `revalidated`, not here.
 `from_network` includes a failed revalidation, a failed item request, and a PR whose walk
-`request_budget` cut off after its item was read: that PR's evidence is incomplete, its
-`first_pass` is `unknown` with `request_budget` (unless its repository opted out) and it is not in
-`not_read`. `not_read` counts records whose item was never requested because the budget ran out.
+`request_budget` cut off after its item was read: that PR's evidence is incomplete, it carries
+`request_budget` in its provenance `reasons`, and it is not in `not_read`. `not_read` counts records whose item was never requested because the budget ran out.
 So never derive `not_read` from `request_budget` reasons, and read `not_read: 0` only as "no item
 skipped at the budget gate", never as "all evidence complete". Records include predecessors and
 PRs merged before the seven-day window, and Gitea keys count in none, so the counts need not add
