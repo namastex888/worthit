@@ -216,7 +216,7 @@ export const blocks = {
   },
   ModelMix(D) {                     // one row of bars per model, one bar per week, all on the same scale: no crossing lines
     const X = D.model_mix; if (!X || !X.series.length) return [];
-    const n = X.weeks.length, part = ' ▁▂▃▄▅▆▇█', toolColor = { claude: C.cl, codex: C.cx, google: C.go, antigravity: C.go, omp: C.pink, dsh: C.gold };
+    const n = X.weeks.length, part = ' ▁▂▃▄▅▆▇█', toolColor = { claude: C.cl, codex: C.cx, google: C.go, antigravity: C.go, alex: C.ink2, omp: C.pink, dsh: C.gold };
     const chg = s => s.change_pts == null ? d(' new') : Math.abs(s.change_pts) < 0.5 ? d('   =') : s.change_pts > 0 ? fg(C.cx, lpad('▲' + Math.abs(s.change_pts).toFixed(0), 4)) : fg(C.red, lpad('▼' + Math.abs(s.change_pts).toFixed(0), 4));
     // two character rows per series = 16 levels; an empty week keeps a faint baseline so the grid stays readable
     const bars = (vals, max, color, cw, gap = 1) => { const top = [], bot = []; let tall = false; for (const v of vals) { const e = Math.round(Math.min(1, v / max) * 16), lo = Math.min(8, e), hi = Math.max(0, e - 8), bw = cw - gap; if (hi) tall = true;

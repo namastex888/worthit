@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Per-host usage extractor: Claude Code, Codex, Antigravity. Stdlib only, read-only.
+"""Per-host usage extractor: Claude Code, Codex, Antigravity, alex. Stdlib only, read-only.
 Prints one JSON document to stdout. Usage: python3 extract_usage.py [days]
 v3 (2026-11-12): codex login = creator_user_id|creator_account_id; codex long-context (>272K input) counted apart;
   claude meter log (claude-limits.jsonl from claude-limits-statusline.mjs) shipped as meter_readings.
@@ -462,7 +462,24 @@ def slim_codex(l):
     return {'timestamp': ts, 'type': t, 'payload': {'type': 'token_count', 'info': {'total_token_usage': info.get('total_token_usage'), 'last_token_usage': info.get('last_token_usage')},
                                                     'rate_limits': p.get('rate_limits')}}
 
-SLIM = {'claude': slim_claude, 'codex': slim_codex}
+def slim_alex(l):
+    # session_meta gives the run, folder and model; a message line gives one request's usage. Tool results, run
+    # summaries (the run's own totals), prompts, replies and reasoning text are never kept.
+    if '"session_meta"' not in l and '"usage"' not in l: return None
+    try: o = json.loads(l)
+    except ValueError: return None
+    if not isinstance(o, dict): return None
+    t = o.get('type')
+    if t == 'session_meta':
+        return {'type': t, 'run_id': o.get('run_id'), 'cwd': o.get('cwd'), 'model': o.get('model')}
+    m = o.get('message') if isinstance(o.get('message'), dict) else {}
+    u = m.get('usage')
+    if t != 'message' or not isinstance(u, dict): return None
+    return {'type': t, 'ts_utc_ms': o.get('ts_utc_ms'), 'turn': o.get('turn'),
+            'usage': {k: u[k] for k in ALEX_KEYS if type(u.get(k)) in (int, float)}}
+
+ALEX_KEYS = ('input', 'cacheRead', 'cacheWrite', 'output', 'reasoningTokens')
+SLIM = {'claude': slim_claude, 'codex': slim_codex, 'alex': slim_alex}
 
 def file_objs(tool, f):
     """The relevant lines of one log file, reduced to the fields the scanner uses. Returns (objects, 'cache' | 'tail' | 'read')."""
@@ -725,6 +742,46 @@ def codex():
                 b['reasoning'] += d['reasoning_output_tokens']
                 b['requests'] += 1
                 sess('codex', s, ts, d['input_tokens'] + d['output_tokens'], cwd=cwd, branch=branch, repo=repo, account=a, login=login)
+
+# ---------------- alex ----------------
+# ~/.alex/sessions/<folder slug>/<run id>.jsonl, and <run id>/<subagent>.jsonl for each subagent (its own session_meta and turns).
+# usage.input is fresh input only (input + cacheRead = the prompt); usage.output is the completion and already holds
+# reasoningTokens. alex logs a cost of zero and has no list price: every request takes the unpriced path (pricing.py).
+def alex():
+    files = sorted(recent(list(walk(os.path.join(H, '.alex', 'sessions'), '.jsonl'))))
+    stats['alex_files'] = len(files)
+    seen = set()
+    for _i, f in enumerate(files):
+        try:
+            objs, how = file_objs('alex', f)
+        except Exception as e:
+            failed(e, 'corrupt_archive' if f.endswith('.zst') and not isinstance(e, PermissionError) else None); continue
+        prog('alex', _i + 1, len(files), f, how)
+        sid = model = None; project = (None, 'no_folder_read'); cwd = None; meta = False
+        for o in objs:
+            if o.get('type') == 'session_meta':
+                if not meta:
+                    meta = True; sid = o.get('run_id') if isinstance(o.get('run_id'), str) and o.get('run_id') else None
+                    model = o.get('model') if isinstance(o.get('model'), str) and o.get('model') else None
+                    cwd = o.get('cwd') if isinstance(o.get('cwd'), str) and o.get('cwd') else None
+                    project = resolve_project(cwd)
+                continue
+            t = o.get('ts_utc_ms')
+            if type(t) not in (int, float) or t <= 0: continue
+            ts = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(t / 1000.0))
+            if ts < CUT_TS: continue
+            s = sid or os.path.basename(f).split('.jsonl')[0]
+            k = (s, t, o.get('turn'))
+            if k in seen:
+                stats['alex_dupes'] += 1; continue
+            seen.add(k)
+            u = {x: max(0, int(v)) for x, v in (o.get('usage') or {}).items()}
+            i, cr, cw, out = u.get('input', 0), u.get('cacheRead', 0), u.get('cacheWrite', 0), u.get('output', 0)
+            b = buckets[('alex', '', model or 'unknown', '', ts[:13], s, 'unknown', *project, '')]
+            b['input_uncached'] += i; b['cache_read'] += cr; b['cache_write'] += cw; b['output'] += out
+            b['reasoning'] += u.get('reasoningTokens', 0)
+            b['requests'] += 1
+            sess('alex', s, ts, i + cr + cw + out, cwd=cwd)
 
 # ---------------- Antigravity ----------------
 QRE = re.compile(r'RESOURCE_EXHAUSTED|quota|rate.?limit|exhausted|limit reached|usage limit', re.I)
@@ -1052,7 +1109,7 @@ def meter_usage():
 
 res = {'host': HOST, 'generated_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(NOW)), 'days': DAYS, 'since': CUT_TS}
 agy_info = {}
-for name, fn in (('claude', claude), ('codex', codex), ('antigravity', antigravity)):
+for name, fn in (('claude', claude), ('codex', codex), ('antigravity', antigravity), ('alex', alex)):
     reader = name
     t0 = time.time()
     try:
@@ -1067,7 +1124,7 @@ res['accounts'] = {'claude_current_login': claude_account(), 'antigravity': agy_
 res['token_semantics'] = {
     'input_uncached': 'fresh input, excludes cached (codex: input_tokens - cached_input_tokens - cache_write_input_tokens)',
     'cache_read': 'cached input read', 'cache_write': 'cache creation (claude; codex if reported)',
-    'output': 'output; codex includes reasoning, claude includes thinking', 'reasoning': 'subset of output where reported'}
+    'output': 'output; codex and alex include reasoning, claude includes thinking', 'reasoning': 'subset of output where reported'}
 # 'account' keeps its old meaning (claude: tag, codex: reset anchor, agy: root) so merge_usage.py still works;
 # 'login' is the new per-session account tag used to split windows per account.
 res['buckets'] = [dict(provider=k[0], account=k[1], model=k[2], effort=k[3], hour=k[4], session=k[5], login=k[6], project=k[7], project_why=k[8], branch=k[9] or None, **v) for k, v in sorted(buckets.items(), key=lambda kv: tuple('' if x is None else str(x) for x in kv[0]))]
