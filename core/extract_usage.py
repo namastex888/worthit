@@ -794,7 +794,9 @@ def alex():
 QRE = re.compile(r'RESOURCE_EXHAUSTED|quota|rate.?limit|exhausted|limit reached|usage limit', re.I)
 MRE = re.compile(r'Gemini [0-9][A-Za-z0-9 .()\-]{0,30}')
 
-GLOG = re.compile(r'^[IWEF](\d\d)(\d\d) (\d\d):(\d\d):(\d\d)(?:\.(\d+))?')
+# A whole stamp, with no fraction or glog's six digits, then whitespace or the end of the line:
+# '10:00:099.000000' or '10:00:09.1234567' is no stamp, never a shorter one.
+GLOG = re.compile(r'^[IWEF](\d\d)(\d\d) (\d\d):(\d\d):(\d\d)(?:\.(\d{6}))?(?=\s|$)')
 AUTH = re.compile(r'applyAuthResult: email=([^,\s]+)')
 ISO_AT = re.compile(r'(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(?:\.(\d+))?')
 
