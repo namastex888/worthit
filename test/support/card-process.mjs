@@ -57,15 +57,13 @@ globalThis.setTimeout = (callback, delay, ...args) => {
       // Use the real timer; stop() bounds polling by readiness, settle or deadline.
       if (!stopped) poll = setTimer(pollReady, 10);
     };
-    const fallback = () => {
-      closeWatcher();
-      if (!stopped && poll === null) poll = setTimer(pollReady, 10);
-    };
+    // Always poll: on macOS fs.watch events can arrive late or not at all for a
+    // fresh directory (#250), so the watcher only speeds readiness up, never gates it.
     try {
       watcher = fs.watch(path.dirname(render.png), fire);
-      watcher.on('error', fallback);
-    } catch { fallback(); }
-    fire();
+      watcher.on('error', closeWatcher);
+    } catch { /* polling below still finds readiness */ }
+    pollReady();
   }
   return timer;
 };
