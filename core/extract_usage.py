@@ -4,7 +4,7 @@ Prints one JSON document to stdout. Usage: python3 extract_usage.py [days]
 v3 (2026-11-12): codex login = creator_user_id|creator_account_id; codex long-context (>272K input) counted apart;
   claude meter log (claude-limits.jsonl from claude-limits-statusline.mjs) shipped as meter_readings.
 v2 (accounts): every session/bucket carries a salted-hash account tag ('acct-xxxxxxxxxx'), never a raw id or email.
-  claude : one tag per config dir (~/.claude, ~/.claude-*, $CLAUDE_CONFIG_DIR) from <dir>/.claude.json oauthAccount.accountUuid
+  claude : scan cache remembers the config dir's first-seen account and org tags for each transcript
   codex  : session_meta.creator_account_id (per session) + login of the CODEX_HOME the file lives in (auth.json tokens.account_id)
   agy    : login timeline from 'applyAuthResult: email=' log lines; each step gets the login active at its timestamp
 Set USAGE_ACCT_SALT to the same value on every host so tags match across machines."""
@@ -298,6 +298,7 @@ def file_present(p, label):
 # Unchanged file (same size and time) -> replayed from the cache. File that only grew -> only the new lines are read.
 CACHE_VER = 3                                     # 3: model-less Claude rows that are not assistant replies are left out (#191)
 PROJECT_VER = 1
+CLAUDE_IDENTITY_VER = 1
 _cdb = None
 _cput = 0
 def cache_db():
@@ -311,6 +312,7 @@ def cache_db():
         c = sqlite3.connect(os.path.join(d, 'scan-cache.db'), timeout=5)
         c.execute('CREATE TABLE IF NOT EXISTS files (path TEXT PRIMARY KEY, tool TEXT, ver INTEGER, size INTEGER, mtime REAL, tail BLOB, data BLOB)')
         c.execute('CREATE TABLE IF NOT EXISTS folder_project (path TEXT PRIMARY KEY, project TEXT, resolved_at TEXT, ver INTEGER)')
+        c.execute('CREATE TABLE IF NOT EXISTS claude_identity (path TEXT NOT NULL, ver INTEGER NOT NULL, account TEXT NOT NULL, org TEXT, PRIMARY KEY (path, ver))')
         c.execute('DELETE FROM files WHERE ver != ?', (CACHE_VER,))
         _cdb = c
     except Exception as e:
@@ -327,6 +329,22 @@ def cache_put(f, tool, size, mtime, tail, objs):
         if _cput % 200 == 0: db.commit()
     except Exception as e:
         stats['cache_error'] = error_class(e)
+
+def claude_transcript_account(f, account, org):
+    """Keep the first-seen tags, even when the cached transcript contents expire."""
+    db = cache_db()
+    if not db: return account
+    key = (f, CLAUDE_IDENTITY_VER)
+    lookup = 'SELECT account FROM claude_identity WHERE path = ? AND ver = ?'
+    try:
+        row = db.execute(lookup, key).fetchone()
+        if row is not None:
+            return row[0]
+        db.execute('INSERT OR IGNORE INTO claude_identity (path,ver,account,org) VALUES (?,?,?,?)', (*key, account, org))
+        return db.execute(lookup, key).fetchone()[0]
+    except Exception as e:
+        stats['cache_error'] = error_class(e)
+        return account
 
 def cache_close():
     db = cache_db()
@@ -547,19 +565,19 @@ def sess(provider, sid, ts, tok, **kw):
 # ---------------- Claude Code ----------------
 def claude():
     files = {}
-    for home, acct_tag, _ in claude_homes():
+    for home, acct_tag, meta in claude_homes():
         for root in ('projects', 'session-archive'):
             for f in walk(os.path.join(home, root), '.jsonl'):
-                files.setdefault(os.path.realpath(f), acct_tag)   # ~/.claude-2/projects is often a symlink to ~/.claude/projects
+                files.setdefault(os.path.realpath(f), (acct_tag, meta['org']))   # ~/.claude-2/projects is often a symlink to ~/.claude/projects
     _fl = list(recent(files))
     stats['claude_files'] = len(_fl)
     seen, seen_ev, nomodel, nbook = {}, set(), {}, Counter()   # nomodel: key -> what a model-less copy booked, taken back when a copy with a model follows; nbook: bookings per session
     for _i, f in enumerate(_fl):
-        acct = files[f]
         try:
             objs, how = file_objs('claude', f)
         except Exception as e:
             failed(e, 'corrupt_archive' if f.endswith('.zst') and not isinstance(e, PermissionError) else None); continue
+        acct = claude_transcript_account(f, *files[f])
         prog('claude', _i + 1, len(_fl), f, how)
         if True:
             for o in objs:
