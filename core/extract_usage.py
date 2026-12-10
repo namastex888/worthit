@@ -4,7 +4,7 @@ Prints one JSON document to stdout. Usage: python3 extract_usage.py [days]
 v3 (2026-11-12): codex login = creator_user_id|creator_account_id; codex long-context (>272K input) counted apart;
   claude meter log (claude-limits.jsonl from claude-limits-statusline.mjs) shipped as meter_readings.
 v2 (accounts): every session/bucket carries a salted-hash account tag ('acct-xxxxxxxxxx'), never a raw id or email.
-  claude : one tag per config dir (~/.claude, ~/.claude-*, $CLAUDE_CONFIG_DIR) from <dir>/.claude.json oauthAccount.accountUuid
+  claude : scan cache remembers the config dir's first-seen account and org tags for each transcript
   codex  : session_meta.creator_account_id (per session) + login of the CODEX_HOME the file lives in (auth.json tokens.account_id)
   agy    : 'applyAuthResult: email=' log lines, per log file (one process); a step gets the login of the files that name
            its conversation and span its time, or its root's only account; anything else stays unknown
@@ -155,7 +155,7 @@ def jload(p, on_error=failed):
 
 _claude_homes_cache = None
 def claude_homes():
-    """(config_dir, account_tag, meta) for each Claude Code config dir on this host."""
+    """(config_dir, account_tag, meta, config_ok) for each Claude Code config dir on this host."""
     global _claude_homes_cache
     if _claude_homes_cache is not None:
         return _claude_homes_cache
@@ -163,6 +163,12 @@ def claude_homes():
     if os.environ.get('CLAUDE_CONFIG_DIR'): dirs.append(os.path.expanduser(os.environ['CLAUDE_CONFIG_DIR']))
     out, seen_raw, seen_d = [], set(), set()
     default_dir = os.path.realpath(os.path.join(H, '.claude'))
+
+    def config_failed(error=None, kind=None):
+        nonlocal config_ok
+        config_ok = False
+        failed(error, kind)
+
     for raw_d in dirs:
         norm_d = os.path.abspath(raw_d)
         if norm_d in seen_raw or raw_d.endswith('.json'): continue
@@ -172,14 +178,17 @@ def claude_homes():
         if d in seen_d or d.endswith('.json'): continue
         seen_d.add(d)
         # default dir keeps its config at ~/.claude.json; a CLAUDE_CONFIG_DIR keeps it inside the dir
-        cfg = jload(os.path.join(d, '.claude.json')) or (jload(os.path.join(H, '.claude.json')) if d == default_dir else None) or {}
+        config_ok = True
+        cfg = jload(os.path.join(d, '.claude.json'), config_failed) or (
+            jload(os.path.join(H, '.claude.json'), config_failed) if d == default_dir else None
+        ) or {}
         if not isinstance(cfg, dict): cfg = {}
         oa = cfg.get('oauthAccount') or {}
         meta = {k: oa.get(k) for k in ('planDisplayName', 'seatTier', 'organizationRateLimitTier', 'userRateLimitTier', 'organizationType', 'billingType')}
         meta['account'] = tag(oa.get('accountUuid')) if oa.get('accountUuid') else 'unattributed'
         meta['org'] = tag(oa.get('organizationUuid')) if oa.get('organizationUuid') else None
         meta['config_dir'] = os.path.basename(d)
-        out.append((d, meta['account'], meta))
+        out.append((d, meta['account'], meta, config_ok))
     _claude_homes_cache = out
     return out
 
@@ -299,6 +308,7 @@ def file_present(p, label):
 # Unchanged file (same size and time) -> replayed from the cache. File that only grew -> only the new lines are read.
 CACHE_VER = 3                                     # 3: model-less Claude rows that are not assistant replies are left out (#191)
 PROJECT_VER = 1
+CLAUDE_IDENTITY_VER = 1
 _cdb = None
 _cput = 0
 def cache_db():
@@ -312,6 +322,7 @@ def cache_db():
         c = sqlite3.connect(os.path.join(d, 'scan-cache.db'), timeout=5)
         c.execute('CREATE TABLE IF NOT EXISTS files (path TEXT PRIMARY KEY, tool TEXT, ver INTEGER, size INTEGER, mtime REAL, tail BLOB, data BLOB)')
         c.execute('CREATE TABLE IF NOT EXISTS folder_project (path TEXT PRIMARY KEY, project TEXT, resolved_at TEXT, ver INTEGER)')
+        c.execute('CREATE TABLE IF NOT EXISTS claude_identity (path TEXT NOT NULL, ver INTEGER NOT NULL, account TEXT NOT NULL, org TEXT, PRIMARY KEY (path, ver))')
         c.execute('DELETE FROM files WHERE ver != ?', (CACHE_VER,))
         _cdb = c
     except Exception as e:
@@ -328,6 +339,25 @@ def cache_put(f, tool, size, mtime, tail, objs):
         if _cput % 200 == 0: db.commit()
     except Exception as e:
         stats['cache_error'] = error_class(e)
+
+def claude_transcript_account(f, account, org, remember=True):
+    """Keep the first-seen tags, even when the cached transcript contents expire."""
+    db = cache_db()
+    if not db: return account
+    key = (f, CLAUDE_IDENTITY_VER)
+    lookup = 'SELECT account FROM claude_identity WHERE path = ? AND ver = ?'
+    try:
+        row = db.execute(lookup, key).fetchone()
+        if row is not None:
+            return row[0]
+        if not remember:
+            return account
+        db.execute('INSERT OR IGNORE INTO claude_identity (path,ver,account,org) VALUES (?,?,?,?)', (*key, account, org))
+        db.commit()
+        return db.execute(lookup, key).fetchone()[0]
+    except Exception as e:
+        stats['cache_error'] = error_class(e)
+        return account
 
 def cache_close():
     db = cache_db()
@@ -548,19 +578,19 @@ def sess(provider, sid, ts, tok, **kw):
 # ---------------- Claude Code ----------------
 def claude():
     files = {}
-    for home, acct_tag, _ in claude_homes():
+    for home, acct_tag, meta, config_ok in claude_homes():
         for root in ('projects', 'session-archive'):
             for f in walk(os.path.join(home, root), '.jsonl'):
-                files.setdefault(os.path.realpath(f), acct_tag)   # ~/.claude-2/projects is often a symlink to ~/.claude/projects
+                files.setdefault(os.path.realpath(f), (acct_tag, meta['org'], config_ok))   # ~/.claude-2/projects is often a symlink to ~/.claude/projects
     _fl = list(recent(files))
     stats['claude_files'] = len(_fl)
     seen, seen_ev, nomodel, nbook = {}, set(), {}, Counter()   # nomodel: key -> what a model-less copy booked, taken back when a copy with a model follows; nbook: bookings per session
     for _i, f in enumerate(_fl):
-        acct = files[f]
         try:
             objs, how = file_objs('claude', f)
         except Exception as e:
             failed(e, 'corrupt_archive' if f.endswith('.zst') and not isinstance(e, PermissionError) else None); continue
+        acct = claude_transcript_account(f, *files[f])
         prog('claude', _i + 1, len(_fl), f, how)
         if True:
             for o in objs:
@@ -643,7 +673,7 @@ def claude():
 def claude_account():
     """All logins found on this host (hashed), one per config dir. Replaces the raw current-login UUIDs."""
     try:
-        return [m for _, _, m in claude_homes()]
+        return [m for _, _, m, _ in claude_homes()]
     except Exception as e:
         failed(e)
         return []
