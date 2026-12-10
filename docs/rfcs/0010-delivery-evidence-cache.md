@@ -38,8 +38,8 @@ sidecar file:
 
 - `pr_kind` already lives in `worthit.db`, with the same PR identity and a 12-week horizon
   (`src/collect.mjs:329`, `:404`). Evidence rows age out on that horizon too.
-- SQLite gives one transaction per run, and the store's `store_schema_version` guard already applies
-  (`src/collect.mjs:852-857`). A JSON file would need its own atomic writer and its own versioning.
+- SQLite gives one transaction per run, and the store already carries `store_schema_version`
+  (`src/collect.mjs:851`). A JSON file would need its own atomic writer and its own versioning.
 - A new table, not new columns on `pr_kind`, keeps older builds writing: they never name it (RFC 0007
   section 3 shows what added columns do to their positional inserts).
 - RFC 0004 said "no new table in `worthit.db`" about delivery 1's `folder_project` (RFC 0004,
@@ -54,10 +54,10 @@ a raw response, whose patch text is never stored (`src/delivery-forges.mjs:72`).
 |---|---|
 | `forge`, `host`, `repo`, `number` | Primary key: `github`/`gitlab`, host, canonical repository, PR/MR number |
 | `ver` | Evidence-rule version (starts at 1), like `folder_project.ver` (`src/query.mjs:84`) |
-| `head_sha`, `merge_commit_sha` | The head the evidence was proved on, and the merge result it was checked against |
+| `head_sha`, `merge_commit_sha` | The head the evidence was proved on, and the merge result it was checked against. Delivery 1 keeps `merge_commit_sha` on the record; today it stays in `item` (`:133`, `:139`) |
 | `merged_ms`, `opened_ms` | Merge and opening instants, from the item |
 | `branch`, `same_repository` | Head branch and same-repository flag (`src/delivery-forges.mjs:122`, `:126-127`) |
-| `base_before_sha`, `base_ancestors` | The proven pre-merge target, and the proven base SHAs (JSON) |
+| `base_ancestors` | The proven base SHAs (JSON). The pre-merge target is not kept: only the walk reads it (`:146-155`) |
 | `supersedes` | The derived reference, as JSON `{key}`, `{reason}` or null (`:128`). Not the title |
 | `commits` | JSON list of the PR's commit SHAs |
 | `lineage` | JSON `[{sha, parents, committed_at, base_integration, material}]`. `material` is the result of the nonmaterial-path test (`src/delivery-models.mjs:12-15`): true, false or null when the paths were incomplete. Not the file names |
@@ -85,14 +85,14 @@ head SHA and commit list link usage, and the merge commit cannot change. These a
 - `chain_budget`, which each run adds after its own walk (`:214`);
 - closed, unmerged supersede predecessors, which are read again on every run.
 
-The limit reasons depend on today's limits (30 pages, 40 hops, 250 nodes). Changing a limit, the
+The limit reasons depend on today's limits (30 pages, 250 nodes, GitHub's list caps). Changing a limit, the
 nonmaterial-path list or the record shape raises `ver`.
 
 **Restoring a row.** Two readers consume what the table drops, so delivery 1 changes both. Otherwise a
 hit would be wrong or useless:
 
-- The chain builder derives the supersede edge from `r.title` (`src/delivery-models.mjs:68`). It reads
-  the stored `supersedes` instead. Without it, a cached superseder would lose its edge and could read
+- The chain builder derives the supersede edge from `r.title` (`src/delivery-models.mjs:68`). It prefers
+  a stored `supersedes` and falls back to the title, as unit records carry only a title. Without it, a cached superseder would lose its edge and could read
   `first_try`.
 - `openedSignal` needs `files` and `files_complete` per commit (`:23`, `:29-30`). It accepts the stored
   `material` instead. Without it, every hit would read `incomplete_commit`.
@@ -105,9 +105,12 @@ equals the delivery built from the network record.
 A row is **used without a request** only when all of these hold:
 
 - its `ver` is the current one;
-- it passes the shape checks: SHAs match the SHA pattern, the JSON parses, `completeness.parents`
-  implies a non-empty lineage that ends at a base ancestor, and the reasons are on the list;
-- its `merged_ms` equals the merge time that discovery found for that key.
+- it passes the shape checks: `completeness.metadata` is true, `head_sha` and `merge_commit_sha`
+  match the SHA pattern, the times are finite, the JSON parses, `completeness.parents` implies a
+  non-empty lineage that ends at a base ancestor, and the reasons are on the list;
+- its `merged_ms` equals the merge time that discovery found for that key. A key discovery did not
+  list has none, so it is always revalidated: a supersede predecessor outside `ordered`, which holds
+  only the PRs discovery found merged in the last 14 days (`src/collect.mjs:333`, `:600`, `:607`).
 
 Discovery's merge time is independent: GitHub search's `merged_at` (`src/collect.mjs:451`), the GitLab
 MR list (`:568`) or the meter store (`:363`), joined into `project_prs` (`:607`). If it differs, the
@@ -117,10 +120,10 @@ row is **revalidated** with one item request. The rest of the row is reused only
 | Case | What happens |
 |---|---|
 | Force-push before merge | Nothing to invalidate: no unmerged PR is ever written, and a written head is final. A merged PR's head cannot move. |
-| Repository rename | Discovery reports the new name, so the new key misses and is read in full. Old rows age out. If a new repository later takes the old name, its PR numbers carry other merge times. They are revalidated, and they fail on `head_sha`/`merge_commit_sha`. |
+| Repository rename | Discovery reports the new name, so the new key misses and is read in full. Old rows age out. If a new repository later takes the old name, its PR numbers carry other merge times. They are revalidated, and they fail on `head_sha`/`merge_commit_sha`. So does an old cached predecessor that a new superseder names. |
 | Forge host change | The host is in the key: a miss. A different instance at the same host fails the merge-time check, then revalidation. |
 | Store upgrade (worthit) | A row with another `ver` is ignored, then replaced when its PR is read again. Older builds ignore the table. |
-| Store newer than supported | With `store_schema_version` above 1, the cache is neither read nor written. The run behaves as today (`src/collect.mjs:852-857`). |
+| Store newer than supported | With `store_schema_version` above 1, the cache is neither read nor written. This is stricter than today's guard, which skips only table creation (`src/collect.mjs:403`, `:857`). |
 | A bad row | Treated as a miss, never as evidence. |
 
 **The floor rule.** A hit restores `completeness` and `reasons` exactly as stored and never raises
@@ -132,11 +135,11 @@ had already proved complete.
 
 ### 3. Budget order
 
-1. Before the walk, every PR in `ordered` (`src/delivery-forges.mjs:27`) that the cache has is loaded
-   at no cost, along with any cached predecessors.
-2. The existing walk (`:192`) then runs unchanged over the misses and revalidations, newest
-   in-window first, then older PRs. Every request, a revalidation included, counts against the same
-   1,200.
+1. The existing walk (`src/delivery-forges.mjs:192`) runs unchanged, newest in-window first, then
+   older PRs, with its 40-hop stop (`:196`). Where it would read a key (`:198-201`), it applies
+   section 2 first: a hit costs nothing, a revalidation one item request.
+2. Every request, a revalidation included, counts against the same 1,200. A cached predecessor
+   outside `ordered` costs one request per run.
 3. At the end, one transaction writes the new rows that qualify and deletes rows older than the
    12-week horizon.
 
@@ -162,8 +165,11 @@ a window with more than about 150 new merges between two runs still leaves PRs a
 The audit line at `src/delivery-forges.mjs:216` becomes:
 
 ```text
-delivery metadata: 312 records from cache, 41 from network (3 revalidated), 0 not read (request_budget); used 340 of 1200 requests (180 in-window PRs)
+delivery metadata: 312 records from cache (3 revalidated), 41 from network, 0 not read (request_budget); used 340 of 1200 requests (180 in-window PRs)
 ```
+
+A revalidation that matches counts in `from_cache` and `revalidated`; one that fails is read in full
+and counts in `from_network`.
 
 The store write gets an audit `write` line with the counts written and removed, as `worthit.db` does
 (`src/collect.mjs:930`).
@@ -173,10 +179,11 @@ The delivery PR also changes these:
 - `worthit schema` gains the `pr_evidence` table (`src/query.mjs` SCHEMA, next to `pr_kind`, `:138`).
   `worthit sql` reads any table (`:207`), so the table must be documented. It stays out of
   `AGENT_TABLES` (`:217`).
-- The budget text is updated with the cache rule in all five places that carry it: `src/query.mjs:82`,
+- The budget text is updated with the cache rule in all five places that carry it: `src/query.mjs:82`
+  (and `:74`'s "no new SQL table", which then means no project-history table),
   `skills/worthit/SKILL.md:611-614`, README:378-381, RFC 0004 section 4, and the comment at
   `src/delivery-forges.mjs:1`. The README store table (README:409) and README:316-317 name the table
-  and `WORTHIT_NO_CACHE`. SKILL.md names `pr_evidence` beside `pr_kind` (`:619`).
+  and `WORTHIT_NO_CACHE`. SKILL.md names `pr_evidence` in that budget paragraph.
 - If the owner answers `data` (question 1), the global `projects.delivery.coverage` gains
   `evidence: {from_cache, from_network, revalidated, not_read, requests_used, request_limit}`. It goes
   into `worthit schema` and SKILL.md in the same PR.
@@ -187,8 +194,9 @@ The delivery PR also changes these:
   use. It has no code, no patch text, no file names (a per-commit material flag instead), no title (the
   derived supersede reference instead) and no token.
 - Branch, head SHA, merge time, completeness and reasons are already saved per member in
-  `last.json` (`src/delivery-models.mjs:159-160`). New at rest: commit SHAs, parent SHAs, committer
-  times and the per-commit material flag.
+  `last.json` (`src/delivery-models.mjs:159-160`). New at rest, for 12 weeks instead of
+  `last.json`'s 7 days: the merge commit, commit, parent and base SHAs, committer and opening times,
+  the same-repository flag, the supersede reference, the per-commit material flag and `fetched_at`.
 - It lives in `WORTHIT_HOME/worthit.db` (default `~/.worthit/`) on the machine that runs worthit. It
   is never sent over SSH, never put in a card, and never reaches the agent:
   - agent SQL copies only `AGENT_TABLES` into memory (`src/query.mjs:215-217`);
@@ -201,7 +209,7 @@ The delivery PR also changes these:
 
 | # | Delivery | Fixtures |
 |---|---|---|
-| 1 | `pr_evidence`, the write rule, the hit and revalidation rule, budget order, the audit line, the text updates in section 4 and the `worthit schema` table | (a) #167's case, made to fit the arithmetic: 400 synthetic merged PRs with distinct commits and a stubbed forge. Run 1 proves the newest 150. Run 2 proves the next 150 with 0 requests for the first 150. Run 3 proves the last 100. Run 4 makes 0 requests for them, and no run passes 1,200. (b) A recreated repository name: merge time differs, head differs, read in full. (c) A `ver` mismatch is read in full. (d) Transient reasons and a closed predecessor are not written. (e) A corrupt row (complete flags, empty lineage) under budget 0 gives `unknown` and a floor. (f) `store_schema_version` 2 reads and writes nothing. (g) Parity, a superseder included: it stays `not_first_try` on run 2. (h) Patch text, file names and the title never appear in the table. |
+| 1 | `pr_evidence`, the write rule, the hit and revalidation rule, budget order, the audit line, the text updates in section 4 and the `worthit schema` table | (a) #167's case, made to fit the arithmetic: 400 synthetic merged PRs with distinct commits and a stubbed forge. Run 1 proves the newest 150. Run 2 proves the next 150 with 0 requests for the first 150. Run 3 proves the last 100. Run 4 makes 0 requests for them, and no run passes 1,200. (b) A recreated repository name: merge time differs, head differs, read in full; a new superseder's cached old predecessor fails revalidation too. (c) A `ver` mismatch is read in full. (d) Transient reasons and a closed predecessor are not written. (e) A corrupt row (complete flags, empty lineage) under budget 0 gives `unknown` and a floor. (f) `store_schema_version` 2 reads and writes nothing. (g) Parity, a superseder included: it stays `not_first_try` on run 2. (h) Patch text, file names and the title never appear in the table. (i) With `WORTHIT_NO_CACHE=1` or `--git no`, `pr_evidence` is neither read nor written; agent SQL cannot read it. |
 | 2 | Only if question 1 is `data`: `coverage.evidence`, `worthit schema`, SKILL.md | Counts match the audit line for runs 1 and 2 of fixture (a) |
 
 **Not in scope:** fair budget shares across repositories (#231); early commit lists for PRs with usage
@@ -211,8 +219,8 @@ The delivery PR also changes these:
 
 1. **Should the counts be in the data too?**
    - `audit`: the audit line only.
-   - `data` (recommended): also `projects.delivery.coverage.evidence`, so an agent can say "N PRs not
-     read yet: they resolve on later runs". This adds delivery 2 and a public field.
+   - `data` (recommended): also `projects.delivery.coverage.evidence`, so a coding agent calling
+     `worthit get` through SKILL.md can say "N PRs not read yet: they resolve on later runs". This adds delivery 2 and a public field.
 2. **A title edited after merge.** A merged PR is not read again, so a `Supersedes #N` title added
    after the PR was cached is never seen. That PR stays `first_try` when it should be `not_first_try`.
    `pr_kind` already keeps the first title's kind, and RFC 0004 cannot see unobserved superseders
