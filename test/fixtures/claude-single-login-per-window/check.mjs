@@ -59,11 +59,24 @@ try {
   capHost.accounts.claude_current_login = [];
   assert.deepEqual(stretches(), initial, 'logging out must preserve the historical stretches');
 
-  capHost.buckets.push(bucket('unknown-session', '04', 'unattributed', 50000));
-  assert.equal(stretches()[0].measured.output_tokens, 30000,
-    'unattributed usage neither vetoes the one known account nor joins the stretch by host');
-
   capHost.accounts.claude_current_login = [{ account: first }];
+  capHost.events.push({ ...capHost.events[0], session: 'previous-cap', ts: `${day}T02:30:00Z`,
+    resets_at: reset - 3600, account: second });
+  capHost.buckets.push(bucket('previous-cap', '02', second, 70000));
+  const previousCapHour = stretches()[0].measured.output_tokens;
+  capHost.events.pop();
+  capHost.buckets.pop();
+
+  capHost.buckets.push(bucket('next-login', '06', second, 90000));
+  const currentCapHour = stretches()[0].measured.output_tokens;
+  capHost.buckets.pop();
+
+  capHost.buckets.push(bucket('unknown-session', '04', 'unattributed', 50000));
+  const unattributed = stretches()[0].measured.output_tokens;
+  assert.deepEqual({ previousCapHour, currentCapHour, unattributed }, {
+    previousCapHour: 30000, currentCapHour: 30000, unattributed: 80000,
+  });
+
   capHost.buckets.push(bucket('second-session-in-window', '05', second, 60000));
   assert.equal(stretches()[0].measured.output_tokens, 10000,
     'two accounts in the cap window leave only the capping session assigned after logout');

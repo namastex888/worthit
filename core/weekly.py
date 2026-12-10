@@ -228,11 +228,11 @@ for b in CL:
     if abs(near[0] - (h0 + 1800)) <= 5400: assign[id(b)] = (near[1], 'meter_nearby')
 # machines without the meter log: join a stint when they hit the weekly cap at the same moment, same reset
 caps = [e for e in E if e['provider'] == 'claude' and (e.get('limit_type') or '').startswith('seven_day') and e.get('resets_at')]
-by_sess, attributed_by_host = defaultdict(list), defaultdict(list)
+no_known_account = (None, '', 'unknown', 'unattributed')
+by_sess, by_host = defaultdict(list), defaultdict(list)
 for b in CL:
     by_sess[b['session']].append(b)
-    if b.get('account') not in (None, 'unattributed'):
-        attributed_by_host[b['host']].append(b)
+    by_host[b['host']].append(b)
 joined = defaultdict(set)
 for s in stints:
     if s['id'] not in valid or not s['cap_ts']: continue
@@ -242,15 +242,15 @@ for s in stints:
             joined[s['id']].add(e['host'])
             prev = max((c['ts'] for c in caps if c['host'] == e['host'] and abs(c['resets_at'] - s['reset']) > 60 and c['ts'] < e['ts']), default='')
             lo, hi = max(s['first'], prev)[:13], e['ts'][:13]
-            # The first-seen account tags in this window survive later login changes.
-            # Unattributed usage cannot establish an account or join by host alone.
-            window = [b for b in attributed_by_host[e['host']] if lo <= b['hour'] <= hi]
-            accounts = {b['account'] for b in window}
-            if e.get('account') not in (None, 'unattributed'):
-                accounts.add(e['account'])
+            # The boundary hours can contain usage before or after a login switch.
+            window = [b for b in by_host[e['host']] if lo <= b['hour'] <= hi]
+            accounts = {b.get('account') for b in window if lo < b['hour'] < hi}
+            accounts.add(e.get('account'))
+            accounts.difference_update(no_known_account)
             if len(accounts) == 1:
+                eligible_accounts = accounts.union(no_known_account)
                 for b in window:
-                    if id(b) not in assign:
+                    if b.get('account') in eligible_accounts and id(b) not in assign:
                         assign[id(b)] = (s['id'], 'cap_match_host')
             for b in by_sess.get(e['session'], []):
                 if s['first'][:13] <= b['hour'] <= e['ts'][:13] and id(b) not in assign: assign[id(b)] = (s['id'], 'cap_match')
