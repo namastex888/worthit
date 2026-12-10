@@ -154,7 +154,7 @@ def jload(p, on_error=failed):
 
 _claude_homes_cache = None
 def claude_homes():
-    """(config_dir, account_tag, meta) for each Claude Code config dir on this host."""
+    """(config_dir, account_tag, meta, config_ok) for each Claude Code config dir on this host."""
     global _claude_homes_cache
     if _claude_homes_cache is not None:
         return _claude_homes_cache
@@ -162,6 +162,12 @@ def claude_homes():
     if os.environ.get('CLAUDE_CONFIG_DIR'): dirs.append(os.path.expanduser(os.environ['CLAUDE_CONFIG_DIR']))
     out, seen_raw, seen_d = [], set(), set()
     default_dir = os.path.realpath(os.path.join(H, '.claude'))
+
+    def config_failed(error=None, kind=None):
+        nonlocal config_ok
+        config_ok = False
+        failed(error, kind)
+
     for raw_d in dirs:
         norm_d = os.path.abspath(raw_d)
         if norm_d in seen_raw or raw_d.endswith('.json'): continue
@@ -171,14 +177,17 @@ def claude_homes():
         if d in seen_d or d.endswith('.json'): continue
         seen_d.add(d)
         # default dir keeps its config at ~/.claude.json; a CLAUDE_CONFIG_DIR keeps it inside the dir
-        cfg = jload(os.path.join(d, '.claude.json')) or (jload(os.path.join(H, '.claude.json')) if d == default_dir else None) or {}
+        config_ok = True
+        cfg = jload(os.path.join(d, '.claude.json'), config_failed) or (
+            jload(os.path.join(H, '.claude.json'), config_failed) if d == default_dir else None
+        ) or {}
         if not isinstance(cfg, dict): cfg = {}
         oa = cfg.get('oauthAccount') or {}
         meta = {k: oa.get(k) for k in ('planDisplayName', 'seatTier', 'organizationRateLimitTier', 'userRateLimitTier', 'organizationType', 'billingType')}
         meta['account'] = tag(oa.get('accountUuid')) if oa.get('accountUuid') else 'unattributed'
         meta['org'] = tag(oa.get('organizationUuid')) if oa.get('organizationUuid') else None
         meta['config_dir'] = os.path.basename(d)
-        out.append((d, meta['account'], meta))
+        out.append((d, meta['account'], meta, config_ok))
     _claude_homes_cache = out
     return out
 
@@ -330,7 +339,7 @@ def cache_put(f, tool, size, mtime, tail, objs):
     except Exception as e:
         stats['cache_error'] = error_class(e)
 
-def claude_transcript_account(f, account, org):
+def claude_transcript_account(f, account, org, remember=True):
     """Keep the first-seen tags, even when the cached transcript contents expire."""
     db = cache_db()
     if not db: return account
@@ -340,7 +349,10 @@ def claude_transcript_account(f, account, org):
         row = db.execute(lookup, key).fetchone()
         if row is not None:
             return row[0]
+        if not remember:
+            return account
         db.execute('INSERT OR IGNORE INTO claude_identity (path,ver,account,org) VALUES (?,?,?,?)', (*key, account, org))
+        db.commit()
         return db.execute(lookup, key).fetchone()[0]
     except Exception as e:
         stats['cache_error'] = error_class(e)
@@ -565,10 +577,10 @@ def sess(provider, sid, ts, tok, **kw):
 # ---------------- Claude Code ----------------
 def claude():
     files = {}
-    for home, acct_tag, meta in claude_homes():
+    for home, acct_tag, meta, config_ok in claude_homes():
         for root in ('projects', 'session-archive'):
             for f in walk(os.path.join(home, root), '.jsonl'):
-                files.setdefault(os.path.realpath(f), (acct_tag, meta['org']))   # ~/.claude-2/projects is often a symlink to ~/.claude/projects
+                files.setdefault(os.path.realpath(f), (acct_tag, meta['org'], config_ok))   # ~/.claude-2/projects is often a symlink to ~/.claude/projects
     _fl = list(recent(files))
     stats['claude_files'] = len(_fl)
     seen, seen_ev, nomodel, nbook = {}, set(), {}, Counter()   # nomodel: key -> what a model-less copy booked, taken back when a copy with a model follows; nbook: bookings per session
@@ -660,7 +672,7 @@ def claude():
 def claude_account():
     """All logins found on this host (hashed), one per config dir. Replaces the raw current-login UUIDs."""
     try:
-        return [m for _, _, m in claude_homes()]
+        return [m for _, _, m, _ in claude_homes()]
     except Exception as e:
         failed(e)
         return []

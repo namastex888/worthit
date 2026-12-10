@@ -35,13 +35,13 @@ function transcript(sessionId, requestId, { append = false, cap = false } = {}) 
   });
 }
 
-function scan(scanEnv = cachedEnv) {
+function scan(scanEnv = cachedEnv, errorClasses = []) {
   const result = spawnSync(python, [path.join(root, 'core/extract_usage.py'), '21'], {
     cwd: tmp, env: scanEnv, encoding: 'utf8', timeout: 30000,
   });
   assert.equal(result.status, 0, result.stderr || result.error?.message);
   const data = JSON.parse(result.stdout);
-  assert.deepEqual(data.errors, []);
+  assert.deepEqual(data.errors.map(error => error.class), errorClasses);
   return data;
 }
 
@@ -99,4 +99,26 @@ try {
     'logged-out': [second.account, second.account, 1],
     new: [second.account, second.account, 1],
   }, 'the disabled cache applies the current login to all transcripts');
+
+  fs.writeFileSync(config, '{"oauthAccount":');
+  transcript('during-invalid-config', 'request-during-invalid-config');
+  const invalidConfig = scan(cachedEnv, ['invalid_config']);
+  assert.deepEqual(invalidConfig.accounts.claude_current_login, loggedOut.accounts.claude_current_login);
+  assert.deepEqual(attribution(invalidConfig), {
+    ...attribution(loggedIn),
+    'during-invalid-config': ['unattributed', 'unattributed', 1],
+  });
+  const badScanDb = new DatabaseSync(path.join(env.WORTHIT_HOME, 'scan-cache.db'), { readOnly: true });
+  let savedDuringInvalidConfig;
+  try {
+    savedDuringInvalidConfig = badScanDb.prepare('SELECT account FROM claude_identity WHERE path = ?')
+      .get(path.join(projects, 'during-invalid-config.jsonl'));
+  } finally { badScanDb.close(); }
+
+  login('second');
+  const restored = scan();
+  assert.deepEqual({ savedDuringInvalidConfig, account: attribution(restored)['during-invalid-config'] }, {
+    savedDuringInvalidConfig: undefined,
+    account: [second.account, second.account, 1],
+  }, 'a failed config read leaves no identity row and the next scan can attribute the transcript');
 } finally { isolated.cleanup(); }
