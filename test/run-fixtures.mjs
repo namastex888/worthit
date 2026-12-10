@@ -70,6 +70,7 @@ const required = [
   'antigravity-transcript-audit',
   'store-fail-closed-and-waste-hidden',
   'meter-sync-order',
+  'meter-store-am-home',
   'ai-git-flag-validation',
   'google-day-model',
   'months-measured-proof',

@@ -410,7 +410,11 @@ Query it with `worthit sql "SELECT generated_at, week_to, safe FROM weekly ORDER
 - Ledger weeks in `plans[].weeks` must not be used to work out a change.
 - **Months:** "times plan price" is against one subscription. A user with several accounts on a plan should divide by the number of accounts.
 - **Resets** are listed in `events` and never assumed used. Usage counts in the period it happened.
-- **omp and dsh** come from the Automagik usagemeter store. omp's own reported cost is used; dsh is priced at the rates those costs imply. Their source history only goes back as far as that store; no fixed retention period is assumed.
+- **omp and dsh** come from the Automagik usagemeter store. The scanner checks a nonempty
+  `METER_STATE_DIR` first, then `$AM_HOME/meter` when `AM_HOME` is absolute, then the default
+  `~/.automagik/meter` and legacy locations. omp's own reported cost is used, and dsh is priced
+  at the rates those costs imply. Their source history only goes back as far as that store.
+  No fixed retention period is assumed.
 - **alex** is read from its session logs (`~/.alex/sessions`, one JSONL file per run and per subagent) and from Claude Code and Codex records with model `alex` or `alex-*`. Its `tools` row says `not priced`, its output is in `unpriced_models_output_tokens`, and dollar totals that include it are "at least". Every alex model counts as open-weight.
 - **Open vs closed:** open = DeepSeek, GLM, Kimi, Qwen, Llama, Mistral, Gemma, MiniMax and every alex model. Everything else with a recorded model is closed; `unknown` (model not recorded) is neither, so open + closed + unknown = 100%.
 - A partial period is partial: check `days` before comparing months or weeks.
