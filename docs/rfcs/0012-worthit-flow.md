@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Draft |
+| Status | Queued |
 | Created | 2026-12-11 |
 | Issue | #287 (refs #161, #237, #239) |
 | Depends on | RFC 0004 deliveries 1-2 (delivery rows, the branch link and its guards), RFC 0010 (`pr_evidence`) |
@@ -730,28 +730,14 @@ prints what the middle column says, and nothing is estimated.
 | O4 | Flags on GitLab merge requests | No GitLab flag; the PR counts | A bounded GitLab final-diff read (`merge_requests/<iid>/diffs`), named and budgeted in an amendment |
 | O5 | CI queue time for any attempt that has no queue timestamp of its own, such as a check run | CI share as a floor | A queued timestamp for each such attempt |
 
-## Questions for the owner
+## Owner decisions (2026-12-11)
 
-1. **Should intent ever start at the closing issue?** Intent is the first linked usage hour, so the
-   time an issue waited before any agent started is not in the lead time.
-   - Recommended: keep one intent. Add a separate "before work started" line later, built from the PR
-     body's `Closes #N` and one issue request each.
-2. **Is the input-size proxy the fifth number for now, and at what threshold?** The session-history
-   number needs a source no public log gives today (O1).
-   - Recommended: ship it labelled "large-prompt spend", 200,000 prompt tokens by default, settable to
-     the 100k, 200k or 400k edges. Replace it with past-peak spend when O1 has a source.
-3. **Should flag quotes be kept at rest?**
-   - Recommended: no by default. Keep markers and phrases from the fixed lists only. `flow.keep_quotes`
-     opts in to cleaned lines of at most 200 characters, with secret-shaped lines suppressed, on the
-     12-week horizon, never over SSH and never to an agent.
-4. **Should the teammate line (N4) be built?** It adds a repository-scoped search.
-   - Recommended: keep it as delivery 8, after the rest proves out.
-5. **Do the levers that compare models, or add a sentence, stay in the catalog?**
-   - `model_routing` and `reviewer_swap` fire on per-model cost and rounds. RFC 0004 says its rows are
-     not a model ranking, and this RFC excludes per-model scores.
-   - `seat_restart` and `monitor_pattern` add a fixed sentence to an instructions file, which a reader
-     could take as prose advice.
-   - Recommended: keep all four.
-     - The two comparisons print only a diff, never the figures. They need 5 PRs on each side and are
-       judged like any lever, so retirement removes them if they do not help.
-     - The two sentences are fixed catalog text in an agent's own config file, not generated advice.
+1. **Intent:** one intent, at the first linked usage hour. A "before work started" line, from the PR
+   body's `Closes #N` and one issue request each, may come later.
+2. **Fifth number:** large-prompt spend at 200,000 prompt tokens by default, settable to 100k, 200k
+   or 400k. Past-peak spend replaces it when O1 has a source.
+3. **Flag quotes:** off by default. `flow.keep_quotes` opts in to cleaned lines of at most 200
+   characters, secret-shaped lines suppressed, 12-week horizon, never over SSH or to an agent.
+4. **Teammate line (N4):** stays delivery 8, after the rest proves out.
+5. **Levers:** all four stay. The two comparisons print only a diff, never the figures; the two
+   sentences are fixed catalog text in an agent's own config file.
