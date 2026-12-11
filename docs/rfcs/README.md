@@ -8,6 +8,7 @@ Work that is already scoped as an issue ships as a plain fix and needs no RFC.
 
 | Status | Meaning |
 |---|---|
+| Draft | A proposal open for the owner's decisions before it can be scheduled. When the owner answers its questions it becomes Queued, or Accepted if it is scheduled at once. |
 | Queued | Written, not yet in delivery. Its open questions wait for the owner. |
 | Accepted | Scheduled by the owner, with no delivery merged yet. |
 | In delivery | Accepted, with some deliveries merged and the rest still open. |
