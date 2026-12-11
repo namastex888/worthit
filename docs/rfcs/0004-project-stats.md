@@ -231,8 +231,12 @@ Implementation usage links by canonical project and exact head branch through th
 (inclusive); only rows in the retained scan window are available. Reused implementation branch names
 among observed items in that window are ambiguous even when merge dates differ.
 
-Local review branches must match `review/pr-<number>-<sha8>` with eight hexadecimal SHA characters.
-The number is resolved on the same canonical repository and forge, and the prefix must uniquely
+Local review branches had to match `review/pr-<number>-<sha8>` with eight hexadecimal SHA characters.
+Note (#272): a branch that is the head of a same-repository item now links as its implementation first,
+whatever its name. Otherwise the accepted review shape is `review/[pr-|pr]<number>-<sha>[-<word>]`, with
+7-40 hexadecimal SHA characters and a word of ASCII letters, digits and underscores. A failed proof, a fork
+PR/MR `<number>` included, and a `review/pr-` or `review/pr<digit>` name outside that grammar stay
+`review_unverified`; then a fork PR/MR whose head has that name gets that reason and no lead. The number is resolved on the same canonical repository and forge, and the prefix must uniquely
 match a commit in that item's complete commit history. Missing, ambiguous or unverifiable identities
 stay unlinked. Review USD joins delivery cost but never lead selection, even for review-only items.
 

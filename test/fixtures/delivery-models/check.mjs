@@ -55,6 +55,63 @@ test('invalid ambiguous review and review-only no lead', () => {
   const ambiguous = build([{ ...r, commits: [...r.commits, { sha: '1234abcd' + '1'.repeat(32) }] }], [row(41), review]);
   assert.equal(ambiguous.coverage.review.rows, 0); assert.equal(ambiguous.coverage.unlinked.by_reason.review_unverified.rows, 1);
 });
+test('review branch shapes link to their PR and commit (#272)', () => {
+  const full = '1234abcd' + 'e'.repeat(32), r = record(41, { commits: [{ sha: full }, { sha: 'fedcba98' + '0'.repeat(32) }] });
+  const linked = branch => { const p = build([r], [row(41), row(41, 1000, { branch, model: 'reviewer-model' })]); return p.coverage.review.rows === 1 && p.deliveries[0].review_api_value_usd === 1000; };
+  for (const b of ['review/pr-41-1234abcd', 'review/pr41-1234abcd', 'review/41-1234abcd', 'review/pr-41-1234abc', 'review/41-' + full, 'review/pr-41-1234abcd-codex',
+    'review/pr41-' + full + '-neon', 'review/41-1234abc-deadbeef', 'REVIEW/PR-41-1234ABCD',
+    'review/pr-41-1234abcd-qa_2', 'review/41-1234abcd-r2']) assert.ok(linked(b), b + ' should link');
+});
+test('review branch shapes that cannot prove one PR and one sha stay unverified (#272)', () => {
+  const full = '1234abcd' + 'e'.repeat(32), r = record(41, { commits: [{ sha: full }, { sha: 'fedcba98' + '0'.repeat(32) }] });
+  const reason = (branch, rs = [r]) => { const p = build(rs, [row(41), row(41, 1000, { branch, model: 'reviewer-model' })]);
+    assert.equal(p.coverage.review.rows, 0, branch + ' linked'); return Object.keys(p.coverage.unlinked.by_reason).join(','); };
+  // A sha that matches no commit of the PR, for each prefix, and a right sha under another PR number.
+  for (const b of ['review/pr-41-deadbee', 'review/pr41-deadbeef', 'review/41-deadbeef-codex', 'review/42-1234abcd', 'review/pr-41-' + 'e'.repeat(40)]) assert.equal(reason(b), 'review_unverified', b);
+  // A hex suffix is never read as the sha, even when it names a commit of the PR.
+  assert.equal(reason('review/41-deadbee-fedcba98'), 'review_unverified');
+  // A sha prefix shared by two commits of the PR is ambiguous at 7 characters and unique at 8.
+  const twins = record(41, { commits: [{ sha: full }, { sha: '1234abc0' + '0'.repeat(32) }] });
+  assert.equal(reason('review/41-1234abc', [twins]), 'review_unverified');
+  assert.equal(build([twins], [row(41), row(41, 1000, { branch: 'review/41-1234abcd' })]).coverage.review.rows, 1);
+  // Shapes outside the pattern: too short or too long a sha under review/pr stays unverified; a bare name falls through.
+  for (const b of ['review/pr-41-123456', 'review/pr41-' + full + '0', 'review/pr-41-1234abcd-two-words']) assert.equal(reason(b), 'review_unverified', b);
+  assert.equal(reason('review/41-123456'), 'no_matching_branch');
+});
+test('a same-repository head wins over the review grammar; fork heads never do (#295)', () => {
+  const full = '1234abcd' + 'e'.repeat(32), r = record(41, { commits: [{ sha: full }] }), later = Date.parse('2026-11-14T01:00:00Z');
+  const of = (p, n) => p.deliveries.find(d => d.members.includes(`${project}#${n}`)), failures = [];
+  const check = (name, ok) => { if (!ok) failures.push(name); };
+  // A same-repository PR whose head looks like a review name, valid or malformed, owns that usage as implementation.
+  for (const b of ['review/pr41-work', 'review/pr41-' + full + '0', 'review/41-1234abcd', 'review/pr-41-1234abcd']) {
+    const p = build([r, record(7, { branch: b })], [row(41), row(7, 30, { branch: b, model: 'model-b' })]);
+    check(b + ' as head links implementation', p.coverage.review.rows === 0 && p.coverage.unlinked.rows === 0 && of(p, 7).implementation_api_value_usd === 30
+      && of(p, 7).lead_model === 'model-b' && of(p, 41).review_api_value_usd === 0 && of(p, 41).lead_model === 'model-a');
+  }
+  // That head's usage counts toward its supersede chain's lead like any implementation usage.
+  const chain = build([r, record(7, { branch: 'review/41-1234abcd' }), record(8, { title: 'Supersedes #7', merged_ms: later })],
+    [row(41), row(7, 100, { branch: 'review/41-1234abcd', model: 'model-b' }), row(8, 20)]);
+  check('head in a supersede chain selects its lead', of(chain, 8).implementation_api_value_usd === 120 && of(chain, 8).lead_model === 'model-b' && of(chain, 41).review_api_value_usd === 0);
+  // A fork PR with the same head never blocks the local review it names.
+  for (const b of ['review/pr-41-1234abcd', 'review/41-1234abcd']) {
+    const p = build([r, record(7, { branch: b, same_repository: false })], [row(41), row(41, 1000, { branch: b, model: 'reviewer-model' })]);
+    check(b + ' fork head keeps the review', p.coverage.review.rows === 1 && of(p, 41).review_api_value_usd === 1000 && of(p, 41).lead_model === 'model-a');
+  }
+  // A review that fails while a fork head carries the name leaves the fork's chain without a lead.
+  const fork = build([r, record(7, { branch: 'review/41-deadbeef', same_repository: false }), record(8, { title: 'Supersedes #7', merged_ms: later })],
+    [row(41), row(7, 100, { branch: 'review/41-deadbeef', model: 'model-b' }), row(8, 20)]);
+  check('failed review on a fork head blocks the fork chain lead', fork.coverage.unlinked.by_reason.review_unverified?.rows === 1 && of(fork, 8).lead_model === null && of(fork, 41).lead_model === 'model-a');
+  // A fork head with the same name never makes a same-repository head ambiguous; two same-repository heads still are.
+  const b = 'review/41-1234abcd', mixed = (...rs) => build([r, record(7, { branch: b }), ...rs, record(9, { branch: b, same_repository: false })], [row(41), row(7, 30, { branch: b, model: 'model-b' })]);
+  const one = mixed(), two = mixed(record(8, { branch: b }));
+  check('a fork head never makes a review-shaped head ambiguous', !one.coverage.unlinked.rows && of(one, 7).implementation_api_value_usd === 30 && of(one, 7).lead_model === 'model-b');
+  check('two same-repository heads stay ambiguous', two.coverage.unlinked.by_reason.ambiguous_branch?.rows === 1 && two.coverage.ambiguous_prs === 2);
+  // A fork target never proves a review, even by a unique commit: the fork chain carrying the name gets the reason and no lead.
+  const target = build([record(41, { same_repository: false, commits: [{ sha: 'deadbeef' + '0'.repeat(32) }] }), record(7, { branch: 'review/41-deadbeef', same_repository: false }),
+    record(8, { title: 'Supersedes #7', merged_ms: later })], [row(7, 100, { branch: 'review/41-deadbeef', model: 'model-b' }), row(8, 20)]);
+  check('a fork target with a matching sha stays unverified', target.coverage.unlinked.by_reason.review_unverified?.rows === 1 && of(target, 8).lead_model === null && of(target, 8).cost_reasons.includes('unlinked_usage'));
+  assert.deepEqual(failures, []);
+});
 test('reused implementation branch tie missing old branch and incomplete machine', () => {
   assert.equal(build([record(1)], [row(1), row(1, 20, { model: 'model-b' })]).deliveries[0].lead_model, null);
   assert.equal(build([record(1)], [row(1, 0.1), row(1, 0.2), row(1, 0.3, { model: 'model-b' })]).deliveries[0].lead_model, null, 'floating point accumulation cannot break a tied lead');
