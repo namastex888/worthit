@@ -58,7 +58,7 @@ These fields apply to run JSON, `get` from `last.json`, weekly checkpoint JSON a
 | `report.json` → `google_weeks`, `plans[].usd_per_full_week` | Google account-weeks require a cap and usage tied to the same known account. Unattributed Antigravity usage still counts in tool totals. If no Google week qualifies, `plans` omits Google. |
 | `plans[].proof`, `compared_with.plans[].proof`, `plan_value.proof` | `measured` requires the plan's own meter and complete machine, source and pricing evidence. `floor` means at least and applies whenever `has_unpriced` is true. Legacy monetary observations with unknown pricing coverage cannot serve as baselines. |
 | `plans[].has_unpriced`, `compared_with.plans[].has_unpriced` | True when usage in that observation has no supported price. `proof` is `floor` and the dollars and multiple include priced usage only. False means pricing was complete. An absent flag in older data means unknown. A Claude record without a model is counted under `unknown`, which has no price, so a plan that was `measured` can turn `floor` after the upgrade. |
-| `plans[].weeks[]`, `plans[].history`, `weeks/ledger.jsonl` | Week 0 carries the plan's proof. An earlier week is a floor when any of its ledger rows has `has_unpriced: true` or the existing historical rules make it one. Otherwise it has no proof label. `history` stays numeric. For display, use the matching week's proof or the current plan's proof and mark floors “at least”. Use `change_vs_last_week_pct` for changes. |
+| `plans[].weeks[]`, `plans[].history`, `weeks/ledger.jsonl` | Week 0 carries the plan's proof. Both history arrays exclude Google ledger rows with an `unknown`, `unattributed`, empty or missing account. An earlier week is a floor when any eligible ledger row has `has_unpriced: true` or the existing historical rules make it one. Otherwise it has no proof label. `history` stays numeric. For display, use the matching week's proof or the current plan's proof and mark floors “at least”. Use `change_vs_last_week_pct` for changes. |
 | `plan_value.has_unpriced` | 1 with unpriced usage, 0 with complete pricing, `NULL` for legacy unknown pricing coverage. |
 | `plans[].not_compared` | Sorted unique reasons. `floor` means either endpoint has floor proof. `unpriced_model` means either endpoint has unpriced usage. Both withhold the change. `invalid_baseline` includes unknown baseline pricing. |
 | `scan_errors` | One `{machine, error_count, errors}` per answering machine with reader failures. Detail groups `{provider, class, count}` without paths. `provider` is the `tools[].key` value, `meter` or `null`. The full count may exceed the detail. Affected plans are floors and the weekly checkpoint is unsafe. Empty array when none. |
@@ -320,6 +320,8 @@ or use them for a change. `plans[].change_vs_last_week_pct` compares this run's 
 value with the measured `plan_value` observation recorded exactly seven days earlier:
 the row exactly seven local calendar days earlier (also across DST), with the same provider and plan and positive
 stored USD. That exact stored USD is the denominator, even if the ledger pool differs.
+A Google `plan_value` row with an `unknown`, `unattributed`, empty or missing account
+is ineligible as a baseline.
 Otherwise the change is null: no nearby-date or floor fallback. Same-day runs replace
 that daily observation; it does not record an exact run time or rolling period.
 Known retirement/retained floors at either endpoint still suppress the change.
