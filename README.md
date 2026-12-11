@@ -313,8 +313,10 @@ PR keys. Fork usage and upstream PRs remain distinct too.
 `no_repository.why_usd` names `outside_a_repository` and `no_origin` (no remotes), plus the
 unresolved `origin_not_supported`, `folder_gone`, `no_folder_read` (omp, dsh, missing cwd and
 Antigravity conversations without a workspace folder) and `saved_before_projects` (older retained scan buckets).
-For a deleted folder, sanitized Codex URL wins, then the machine's versioned remembered map,
-else `folder_gone`. Only live resolution updates `folder_project (path TEXT PRIMARY KEY,
+For a deleted folder, the scanner tries the sanitized Codex URL, then the machine's versioned
+remembered map. It also checks whether the nearest enclosing repository still has a
+`worktrees/*/gitdir` entry naming that exact folder's `.git` file. Without proof the reason is
+`folder_gone`. A branch name alone cannot establish ownership. Only live resolution updates `folder_project (path TEXT PRIMARY KEY,
 project TEXT, resolved_at TEXT, ver INTEGER)` in that machine's `scan-cache.db`; it never
 leaves the machine. The collector keeps merged PR evidence separately in `worthit.db`'s
 `pr_evidence` table. `WORTHIT_NO_CACHE` disables both caches. An unwritable scan cache

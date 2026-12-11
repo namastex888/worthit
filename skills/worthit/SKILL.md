@@ -521,8 +521,10 @@ unavailable (<class>, <count>)", class missing_file, missing_table, unknown_layo
 permission_denied, database_locked or read_failed. A row that does not decode is skipped alone.
 Absent project key on an older saved bucket means saved_before_projects.
 
-Deleted folder: sanitized Codex URL first, then versioned remembered live resolution, else
-folder_gone. `folder_project (path TEXT PRIMARY KEY, project TEXT, resolved_at TEXT, ver INTEGER)`
+For a deleted folder, try the sanitized Codex URL, then the versioned remembered live resolution.
+Next use the nearest enclosing repository's origin if a shared `worktrees/*/gitdir` entry names
+the exact logged folder's `.git` file. Without proof the reason is folder_gone. Branch names
+alone cannot establish ownership. `folder_project (path TEXT PRIMARY KEY, project TEXT, resolved_at TEXT, ver INTEGER)`
 lives only in that machine's scan-cache.db, never worthit.db or SSH payload. Only live resolution
 inserts/replaces; mismatched ver ignored. WORTHIT_NO_CACHE/unwritable cache works without it.
 Folder reuse keeps the latest live repository. The hostless usagemeter cwd_repo map is not used.
