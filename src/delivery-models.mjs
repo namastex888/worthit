@@ -113,12 +113,17 @@ export function buildDelivery(activity, g, { machines, projectFloor, start, end,
     // usage keeps the v0.56.0 delivery path: never a PR candidate, never unlinked_usage on a delivery.
     if (!a.project || a.provider === 'antigravity' && !a.branch) { miss(a.project ? { ...a, project: null } : a, 'no_repository'); continue; }
     if (!a.branch) { miss(a, 'missing_branch', [...records.values()].filter(r => r.project === a.project)); continue; }
-    const review = /^review\/pr-(\d+)-([0-9a-f]{8})$/i.exec(a.branch);
-    if (a.branch.startsWith('review/pr-') && !review) { miss(a, 'review_unverified'); continue; }
+    // Review shapes: review/ then pr-, pr or nothing, the PR number, -, a 7- to 40-character hex SHA, an optional
+    // -<word> suffix. No class holds '-', so a name parses one way; the SHA is always the token after the number.
+    const review = /^review\/(?:pr-?)?(\d+)-([0-9a-f]{7,40})(?:-\w+)?$/i.exec(a.branch);
+    if (/^review\/pr(?:-|\d)/i.test(a.branch) && !review) { miss(a, 'review_unverified'); continue; }
     let matches;
     if (review) {
-      matches = [...records.values()].filter(r => r.project === a.project && r.number === +review[1] && r.completeness?.commits && r.commits?.filter(c => c.sha.startsWith(review[2].toLowerCase())).length === 1);
-      if (matches.length !== 1) { miss(a, 'review_unverified', [...records.values()].filter(r => r.project === a.project && r.number === +review[1])); continue; }
+      const pr = [...records.values()].filter(r => r.project === a.project && r.number === +review[1]);
+      // A review-shaped name that is also an observed head branch could be either kind of usage: link neither.
+      const heads = branches.get(JSON.stringify([a.project, a.branch])) || [];
+      matches = heads.length ? [] : pr.filter(r => r.completeness?.commits && r.commits?.filter(c => c.sha.startsWith(review[2].toLowerCase())).length === 1);
+      if (matches.length !== 1) { miss(a, 'review_unverified', [...new Set([...pr, ...heads])]); continue; }
     } else {
       matches = branches.get(JSON.stringify([a.project, a.branch])) || [];
       if (matches.length !== 1) { miss(a, matches.length ? 'ambiguous_branch' : 'no_matching_branch', matches); continue; }

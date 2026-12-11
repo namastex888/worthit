@@ -271,7 +271,8 @@ canonical project/head branch, with its own `lead_api_value_usd` and `lead_share
 This is an observed branch-cost association, not authorship or model quality. Ties and
 incomplete evidence have no lead (visible in `model: null` rows). Reused branch names
 are ambiguous; missing branches, including omp/dsh-tui and old scan units, stay unlinked.
-Review branches `review/pr-41-1234abcd` must match the same repository’s PR/MR commit
+Review branches `review/pr-41-1234abcd`, `review/pr41-1234abc`, `review/41-<40-char sha>` or any of
+them with a `-<word>` suffix (sha: 7-40 hex characters) must match the same repository’s PR/MR commit
 history uniquely. Review cost never chooses the lead. `usd_per_pr_led` divides **all**
 linked implementation plus review cost by `prs_led`, null at zero. `cost_floor: true`
 and `cost_reasons` name partial machine/usage/link/window evidence; this is not exact cost.

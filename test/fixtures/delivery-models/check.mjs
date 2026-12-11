@@ -55,6 +55,31 @@ test('invalid ambiguous review and review-only no lead', () => {
   const ambiguous = build([{ ...r, commits: [...r.commits, { sha: '1234abcd' + '1'.repeat(32) }] }], [row(41), review]);
   assert.equal(ambiguous.coverage.review.rows, 0); assert.equal(ambiguous.coverage.unlinked.by_reason.review_unverified.rows, 1);
 });
+test('review branch shapes link to their PR and commit (#272)', () => {
+  const full = '1234abcd' + 'e'.repeat(32), r = record(41, { commits: [{ sha: full }, { sha: 'fedcba98' + '0'.repeat(32) }] });
+  const linked = branch => { const p = build([r], [row(41), row(41, 1000, { branch, model: 'reviewer-model' })]); return p.coverage.review.rows === 1 && p.deliveries[0].review_api_value_usd === 1000; };
+  for (const b of ['review/pr-41-1234abcd', 'review/pr41-1234abcd', 'review/41-1234abcd', 'review/pr-41-1234abc', 'review/41-' + full, 'review/pr-41-1234abcd-codex',
+    'review/pr41-' + full + '-neon', 'review/41-1234abc-deadbeef', 'REVIEW/PR-41-1234ABCD']) assert.ok(linked(b), b + ' should link');
+});
+test('review branch shapes that cannot prove one PR and one sha stay unverified (#272)', () => {
+  const full = '1234abcd' + 'e'.repeat(32), r = record(41, { commits: [{ sha: full }, { sha: 'fedcba98' + '0'.repeat(32) }] });
+  const reason = (branch, rs = [r]) => { const p = build(rs, [row(41), row(41, 1000, { branch, model: 'reviewer-model' })]);
+    assert.equal(p.coverage.review.rows, 0, branch + ' linked'); return Object.keys(p.coverage.unlinked.by_reason).join(','); };
+  // A sha that matches no commit of the PR, for each prefix, and a right sha under another PR number.
+  for (const b of ['review/pr-41-deadbee', 'review/pr41-deadbeef', 'review/41-deadbeef-codex', 'review/42-1234abcd', 'review/pr-41-' + 'e'.repeat(40)]) assert.equal(reason(b), 'review_unverified', b);
+  // A hex suffix is never read as the sha, even when it names a commit of the PR.
+  assert.equal(reason('review/41-deadbee-fedcba98'), 'review_unverified');
+  // A sha prefix shared by two commits of the PR is ambiguous at 7 characters and unique at 8.
+  const twins = record(41, { commits: [{ sha: full }, { sha: '1234abc0' + '0'.repeat(32) }] });
+  assert.equal(reason('review/41-1234abc', [twins]), 'review_unverified');
+  assert.equal(build([twins], [row(41), row(41, 1000, { branch: 'review/41-1234abcd' })]).coverage.review.rows, 1);
+  // A review-shaped name that is also an observed head branch is neither review nor implementation usage.
+  const head = record(7, { branch: 'review/41-1234abcd' });
+  assert.equal(reason('review/41-1234abcd', [r, head]), 'review_unverified');
+  // Shapes outside the pattern: too short or too long a sha under review/pr stays unverified; a bare name falls through.
+  for (const b of ['review/pr-41-123456', 'review/pr41-' + full + '0', 'review/pr-41-1234abcd-two-words']) assert.equal(reason(b), 'review_unverified', b);
+  assert.equal(reason('review/41-123456'), 'no_matching_branch');
+});
 test('reused implementation branch tie missing old branch and incomplete machine', () => {
   assert.equal(build([record(1)], [row(1), row(1, 20, { model: 'model-b' })]).deliveries[0].lead_model, null);
   assert.equal(build([record(1)], [row(1, 0.1), row(1, 0.2), row(1, 0.3, { model: 'model-b' })]).deliveries[0].lead_model, null, 'floating point accumulation cannot break a tied lead');

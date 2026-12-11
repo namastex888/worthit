@@ -232,6 +232,7 @@ Implementation usage links by canonical project and exact head branch through th
 among observed items in that window are ambiguous even when merge dates differ.
 
 Local review branches must match `review/pr-<number>-<sha8>` with eight hexadecimal SHA characters.
+Note (#272): the accepted shape is now `review/[pr-|pr]<number>-<sha>[-<word>]` with 7-40 hex SHA characters.
 The number is resolved on the same canonical repository and forge, and the prefix must uniquely
 match a commit in that item's complete commit history. Missing, ambiguous or unverifiable identities
 stay unlinked. Review USD joins delivery cost but never lead selection, even for review-only items.

@@ -567,8 +567,10 @@ This association is not authorship or a model-quality ranking. Exact project/hea
 merge-hour cutoff link usage; reused branch names are ambiguous. Scan buckets carry logged
 `branch` (Claude per request, Codex per session start), null for old/unknown sources.
 `cost_complete` is false for missing/fallback pricing. omp/dsh-tui never infer branches.
-Reviews `review/pr-<number>-<sha8>` need a unique SHA-prefix match in complete same-repository
-PR/MR commit history. Invalid, ambiguous and review-only cases never manufacture a lead.
+Review branches `review/[pr-|pr]<number>-<sha>[-<word>]` (sha: 7-40 hex characters, the token
+after the number) need a unique SHA-prefix match in complete same-repository PR/MR commit history.
+A review-shaped name that is also an observed head branch stays `review_unverified`. Invalid,
+ambiguous and review-only cases never manufacture a lead.
 
 All aggregate rows have `prs_led,api_value_usd,usd_per_pr_led,cost_floor,cost_reasons,first_pass,
 not_first_pass,unknown,not_measured,eligible,first_pass_pct,first_pass_reason,coverage`;
