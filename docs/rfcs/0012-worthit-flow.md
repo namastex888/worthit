@@ -732,12 +732,14 @@ prints what the middle column says, and nothing is estimated.
 
 ## Owner decisions (2026-12-11)
 
-1. **Intent:** one intent, at the first linked usage hour. A "before work started" line, from the PR
-   body's `Closes #N` and one issue request each, may come later.
+1. **Intent:** keep one intent, at the first linked usage hour. Add a separate "before work started"
+   line later, built from the PR body's `Closes #N` and one issue request each.
 2. **Fifth number:** large-prompt spend at 200,000 prompt tokens by default, settable to 100k, 200k
    or 400k. Past-peak spend replaces it when O1 has a source.
-3. **Flag quotes:** off by default. `flow.keep_quotes` opts in to cleaned lines of at most 200
-   characters, secret-shaped lines suppressed, 12-week horizon, never over SSH or to an agent.
+3. **Flag quotes:** no by default. Keep markers and phrases from the fixed lists only.
+   `flow.keep_quotes` opts in to cleaned lines of at most 200 characters, with secret-shaped lines
+   suppressed, on the 12-week horizon, never over SSH and never to an agent.
 4. **Teammate line (N4):** stays delivery 8, after the rest proves out.
-5. **Levers:** all four stay. The two comparisons print only a diff, never the figures; the two
-   sentences are fixed catalog text in an agent's own config file.
+5. **Levers:** keep all four. The two comparisons print only a diff, never the figures. They need 5
+   PRs on each side and are judged like any lever, so retirement removes them if they do not help.
+   The two sentences are fixed catalog text in an agent's own config file, not generated advice.
