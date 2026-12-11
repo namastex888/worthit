@@ -114,6 +114,8 @@ try {
     write(path.join(dir, 'local.json'), raw);
     run([path.join(root, 'core/weekly.py'), dir], { WORTHIT_OUT: out });
     const report = JSON.parse(fs.readFileSync(path.join(out, 'weeks/2026-11-14/report.json'), 'utf8'));
+    assert.equal(report.google_unbound_caps, 0);
+    assert.equal(report.this_week.google_note, undefined);
     const weeks = Object.fromEntries(report.google_weeks.map(g => [g.account, [g.cap_events, g.measured.output_tokens]]));
     // Rows up to the first cap's hour (10): A has C1 10:06 and 10:30; B has C3 10:25, C2 10:06 and C5 10:30.
     assert.deepEqual(weeks, { [A]: [1, 3000], [B]: [2, 110050] });
