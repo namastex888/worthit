@@ -42,15 +42,22 @@ try {
   assert.equal(data.tools.find(t => t.key === 'antigravity').output, 200000);
 
   const report = read(path.join(env.WORTHIT_HOME, reportPath));
+  assert.equal(report.google_unbound_caps, 2);
+  assert.match(report.this_week.google_note, /caps were hit but could not be tied to an account/i);
   assert.deepEqual({
     weeks: report.google_weeks.map(w => [w.quality, w.cap_events, w.measured.output_tokens]),
     candidates: report.this_week.google_candidates,
     weeklyValue: data.plans.find(p => p.key === 'google')?.usd_per_full_week ?? null,
   }, { weeks: [], candidates: 0, weeklyValue: null }, 'unbound caps and usage cannot establish an account-week');
 
-  // Saved scans can also lack the account and login fields, or carry JSON null.
+  // Saved scans can also carry null, missing, empty or unattributed accounts.
   delete caps[0].account;
   caps[1].account = null;
+  scan.events.push(
+    { ...caps[0], account: '', ts: '2026-11-11T11:01:00' },
+    { ...caps[0], account: 'unattributed', ts: '2026-11-11T11:02:00' },
+    { ...caps[0], resets_in_hours: 24, ts: '2026-11-11T11:03:00' },
+  );
   delete scan.buckets[0].login;
   scan.buckets[1].login = null;
   const saved = path.join(tmp, 'saved');
@@ -60,6 +67,7 @@ try {
     ...options, env: { ...env, WORTHIT_OUT: tmp },
   });
   const legacy = read(path.join(tmp, reportPath));
+  assert.equal(legacy.google_unbound_caps, 4, 'short resets are ineligible regardless of account');
   assert.deepEqual(legacy.google_weeks, []);
   assert.equal(legacy.this_week.google, null);
 } finally {

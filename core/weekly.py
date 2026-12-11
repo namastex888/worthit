@@ -301,9 +301,12 @@ def model_at(cid, ts):
     return agy_model(prev_m) if prev_m else None
 gcaps = [e for e in E if e['provider'] == 'antigravity' and e.get('kind') == 'cap' and e.get('resets_in_hours', 0) > 24]
 pools = []
+google_unbound_caps = 0
 for e in sorted(gcaps, key=lambda e: e['ts']):
     # A shared placeholder cannot tie caps and usage to one account.
-    if e.get('account') in (None, '', 'unknown', 'unattributed'): continue
+    if e.get('account') in (None, '', 'unknown', 'unattributed'):
+        google_unbound_caps += 1
+        continue
     e['model'] = model_at(e.get('session'), e['ts'])
     for pl in pools:
         if abs(pl['reset'] - e['resets_at']) <= 1800 and pl['account'] == e.get('account'): pl['caps'].append(e); break
@@ -369,7 +372,10 @@ report = {'generated_at': iso(NOW), 'run_dir': RUN, 'history_since': since, 'hos
           'this_week': {'claude': cl_pick, 'claude_candidates': len(cl_cands), 'claude_range': [min(w['usd_per_full_week'] for w in cl_cands), max(w['usd_per_full_week'] for w in cl_cands)] if cl_cands else None,
                         'google': go_pick, 'google_candidates': len(go_cands), 'google_range': [min(w['usd_per_full_week'] for w in go_cands), max(w['usd_per_full_week'] for w in go_cands)] if go_cands else None,
                         'codex': cx_pick, 'codex_candidates': len(cx_cands), 'codex_range': [min(w['usd_per_full_week'] for w in cx_cands), max(w['usd_per_full_week'] for w in cx_cands)] if cx_cands else None},
-          'codex_weeks': codex_weeks, 'claude_stints': claude_stints, 'google_weeks': google_weeks}
+          'codex_weeks': codex_weeks, 'claude_stints': claude_stints, 'google_weeks': google_weeks,
+          'google_unbound_caps': google_unbound_caps}
+if google_unbound_caps:
+    report['this_week']['google_note'] = 'Google caps were hit but could not be tied to an account and were excluded from the allowance calculation.'
 # Claude fleet calculation for weeks without a meter log: all Claude usage that ISO week / allowances in play (accounts + resets, owner's count)
 import datetime as _dt
 try: _acc = json.load(open(os.path.join(D, 'claude_accounts.json')))
