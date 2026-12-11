@@ -62,14 +62,22 @@ try {
   scan.buckets[1].login = null;
   const saved = path.join(tmp, 'saved');
   fs.mkdirSync(saved);
-  fs.writeFileSync(path.join(saved, 'local.json'), JSON.stringify(scan));
-  execFileSync(python, [path.join(root, 'core/weekly.py'), saved], {
-    ...options, env: { ...env, WORTHIT_OUT: tmp },
-  });
-  const legacy = read(path.join(tmp, reportPath));
+  function savedReport() {
+    fs.writeFileSync(path.join(saved, 'local.json'), JSON.stringify(scan));
+    execFileSync(python, [path.join(root, 'core/weekly.py'), saved], {
+      ...options, env: { ...env, WORTHIT_OUT: tmp },
+    });
+    return read(path.join(tmp, reportPath));
+  }
+  const legacy = savedReport();
   assert.equal(legacy.google_unbound_caps, 4, 'short resets are ineligible regardless of account');
   assert.deepEqual(legacy.google_weeks, []);
   assert.equal(legacy.this_week.google, null);
+
+  scan.events = [{ ...caps[0], ts: '2026-10-30T11:00:00', resets_at: Date.parse('2026-11-01T11:00:00Z') / 1000 }];
+  const oldOnly = savedReport();
+  assert.equal(oldOnly.google_unbound_caps, 1);
+  assert.equal(oldOnly.this_week.google_note, undefined);
 } finally {
   isolated.cleanup();
 }
