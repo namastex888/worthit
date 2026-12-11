@@ -528,6 +528,16 @@ inserts/replaces; mismatched ver ignored. WORTHIT_NO_CACHE/unwritable cache work
 Folder reuse keeps the latest live repository. The hostless usagemeter cwd_repo map is not used.
 Scan every machine daily with git on to remember folders before worktrees disappear.
 
+`claude_identity` in each machine's private `scan-cache.db` remembers the Claude login
+by resolved transcript path. The primary key is `(path, ver)`, where `ver` is the
+identity-rule version. `account` holds a salted account tag or `unattributed`, and
+`org` holds a salted organization tag or null. Deleting `scan-cache.db` clears these
+assignments. The next scan uses the login current in each Claude home. A moved, renamed
+or archived transcript takes the current login when its new path is first seen.
+Changing `USAGE_ACCT_SALT` leaves cached tags in place, so new tags for the same
+account or organization no longer match them. Rows for deleted transcripts persist
+because an unavailable folder or skipped source root can also hide a path.
+
 The core report adds `project_activity`: `{hour, provider, model, project, project_why, branch, cost_complete, output,
 requests, usd}` from the exact selected/deduplicated/priced rows used for activity, including
 meter rows. buildData uses the same rolling totals window; USD retains pricing precision until
