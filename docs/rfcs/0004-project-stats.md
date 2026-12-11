@@ -100,15 +100,18 @@ exists and only the id comes back with the usage. Nothing new is installed there
    rule. Only a live resolution writes a row or replaces one. An older `scan-cache.db` gets the table on
    its first scan. A row with another `ver` is not used and is rewritten when its folder resolves again.
    With no cache (`WORTHIT_NO_CACHE`, a folder that cannot be written) the scan runs
-   without it. It never leaves that machine, and deleting it loses only gone folders.
+   without it. It never leaves that machine, and deleting it loses only gone folders;
+3. the nearest enclosing repository's origin if its `worktrees/*/gitdir` entry registers the exact
+   logged folder and the corresponding `worktrees/*/HEAD` branch matches the logged branch.
 
 What is left is `folder_gone`, never guessed. The usagemeter store's `cwd_repo` map
-(`src/collect.mjs:202`) is not used: it holds `owner/name` with no host. A path reused for another
-repository is counted for the repository it last resolved to.
+(`src/collect.mjs:202`) is not used: it holds `owner/name` with no host. The remembered map keeps
+the repository from the latest successful live resolution for that path.
 
 **The judged week.** A worktree removed before a machine's first scan with delivery 1 stays
-`folder_gone` unless Codex logged its URL. After delivery 1, scan every machine at least daily
-with git on: `worthit --json --hosts all`.
+`folder_gone` unless Codex logged its URL or its nearest enclosing repository still registers it
+with the same branch. After delivery 1, scan every machine at least daily with git on:
+`worthit --json --hosts all`.
 
 **Saved units.** A fresh answer does not always replace an older unit: the merge keeps the whole older
 machine, day and tool unit when it scores higher (`core/merge_scans.py:43-63`). Such a unit stays

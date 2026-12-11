@@ -523,12 +523,14 @@ permission_denied, database_locked or read_failed. A row that does not decode is
 Absent project key on an older saved bucket means saved_before_projects.
 
 For a deleted folder, try the sanitized Codex URL, then the versioned remembered live resolution.
-Next use the nearest enclosing repository's origin if a shared `worktrees/*/gitdir` entry names
-the exact logged folder's `.git` file. Without proof the reason is folder_gone. Branch names
-alone cannot establish ownership. `folder_project (path TEXT PRIMARY KEY, project TEXT, resolved_at TEXT, ver INTEGER)`
+If neither resolves it, the nearest enclosing repository must still register the exact logged
+folder in `worktrees/*/gitdir`, and its corresponding `worktrees/*/HEAD` branch must match the
+logged branch. A missing branch, detached HEAD, or mismatch leaves the reason `folder_gone`.
+`folder_project (path TEXT PRIMARY KEY, project TEXT, resolved_at TEXT, ver INTEGER)`
 lives only in that machine's scan-cache.db, never worthit.db or SSH payload. Only live resolution
 inserts/replaces; mismatched ver ignored. WORTHIT_NO_CACHE/unwritable cache works without it.
-Folder reuse keeps the latest live repository. The hostless usagemeter cwd_repo map is not used.
+The remembered map keeps the repository from the latest successful live resolution. The hostless
+usagemeter cwd_repo map is not used.
 Scan every machine daily with git on to remember folders before worktrees disappear.
 
 `claude_identity` in each machine's private `scan-cache.db` remembers the Claude login
