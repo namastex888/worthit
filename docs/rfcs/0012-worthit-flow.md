@@ -106,7 +106,7 @@ own proof and is null unless both the large-prompt dollars and all spend are mea
 
 **Comparison with the baseline.** A change prints only when today and the baseline are both measured
 and, for per-PR numbers, both cohorts hold at least 5 PRs. Otherwise the change column says why
-("floor", "4 PRs", "baseline: forge discovery incomplete"). A floor is never compared, as AGENTS.md
+("floor", "4 PRs", "baseline: unassigned usage"). A floor is never compared, as AGENTS.md
 requires.
 
 ### 2. The five numbers
@@ -115,7 +115,7 @@ requires.
 |---|---|---|---|---|
 | 1 | Intent to merge, p50 | Median over the cohort of `merged_at − intent`, in hours. **Intent** is the start of the first UTC hour with implementation usage linked to the PR (section 6). It is a proxy, as #161 names it, and the only intent this RFC uses | `session_activity` hours (section 6), `pr_evidence.merged_ms` | None. Measured, floor or withheld by section 1 |
 | 2 | Dollars per merged PR | (linked cost of the cohort + linked cost of PRs held by a flag + linked cost of PRs closed unmerged in the window) ÷ cohort size. Each PR's cost counts once, by PR key | RFC 0004 linked cost; closed-unmerged PRs (N1, delivery 1) | None. Measured, floor or withheld by section 1 |
-| 3 | CI share of lead time | Σ CI stage time ÷ Σ lead time over the cohort (section 3). Queue time and reruns count | CI attempts (N3, delivery 4) | Until delivery 4: `— CI runs not read yet`. After it, withheld when a member's CI was not read or only partly read. A member whose CI comes only from check runs, which carry no queue time, makes the share a **floor** |
+| 3 | CI share of lead time | Σ CI stage time ÷ Σ lead time over the cohort (section 3). Queue time and reruns count | CI attempts (N3, delivery 4) | Until delivery 4: `— CI runs not read yet`. After it, withheld when a member's CI was not read or only partly read. A member with a CI attempt that has no queue time of its own, such as a check run, makes the share a **floor** |
 | 4 | Fix rounds per PR | Mean over the cohort of rounds per PR (section 3) | Local review sessions on `review/pr-<n>-<sha8>` branches (`src/delivery-models.mjs:116`) | Forge reviews (N2, delivery 3). Until then the per-PR value is null (#237), and the aggregate is a **floor** that counts local review events only. A member without a proved lineage withholds the number (section 3) |
 | 5 | Large-prompt spend | API dollars, and the share of all spend, on requests whose prompt was at least the threshold (200,000 tokens by default). This is an **input-size proxy**. It says a request was large. It does not say that a session ran past a peak without a restart (open question O1) | The scanner reads the prompt size of each request to choose long-context prices, and keeps no band (`core/extract_usage.py:684,797`) | Delivery 2 adds `context_band` to the scan bucket key. Until then: `— prompt size not read yet`. After it, the dollars are a **floor** when a machine is missing, a request is unpriced, a tool in use records no per-request prompt size (the line names it), or the window holds buckets saved before delivery 2, whose band is unknown. The share is null under any floor |
 
@@ -141,7 +141,7 @@ matching rule in this order wins, so the stages always add up to the lead time.
 | Order | Stage | An instant is here when | Boundary source |
 |---|---|---|---|
 | 1 | Merge wait | It is at or after the **ready point**: the latest of the last material commit, the last review event and the end of the last CI attempt on the final head | Commit times: `pr_evidence.lineage`. Review events: below. CI: delivery 4. Merge: `pr_evidence.merged_ms` |
-| 2 | CI | A CI attempt on one of the PR's commits was queued or running, from its queued time to its end. Reruns count. Overlapping attempts count once (their union), clipped to the lead | GitHub Actions: each attempt's `created_at` (queued) and its jobs' last `completed_at`. GitLab pipelines: `created_at` and `finished_at`. Check runs: `started_at` and `completed_at` only, with no queue time, so that PR's CI time is a floor |
+| 2 | CI | A CI attempt on one of the PR's commits was queued or running, from its queued time to its end. Reruns count. Overlapping attempts count once (their union), clipped to the lead | GitHub Actions: an attempt runs from its jobs' earliest queued time to their latest completion. GitLab pipelines: created to finished. Check runs carry a start and a completion only. Delivery 4 names each field from the forge's API documentation. An attempt with no queue time of its own counts from its start, and that PR's CI time is a floor |
 | 3 | Review | A reviewed head H was waiting for its review: from H's commit time to the review event on H | `pr_evidence.lineage` committed times; review events |
 | 4 | Fix rounds | It falls between a review event that was followed by a material commit and the last material commit before the next review event | Review events; `pr_evidence.lineage` with the material flag |
 | 5 | Active work | A UTC hour with usage linked to the PR | `session_activity` (section 6) |
@@ -265,7 +265,7 @@ The record lives in a new table, `flow_lever`, in `WORTHIT_HOME/worthit.db`:
 | `scope_kind`, `scope` | `repository`, `repository_kind`, `harness_machine`; the canonical repository id, kind, harness and machine label |
 | `form` | `diff` or `command` |
 | `lines` | The lever's own lines only: the filled catalog text it adds, or the command. No context lines and no other file content |
-| `replaced` | For a one-line change, the line it replaces; null otherwise. This is the only text read from the person's file. It is cleared when the lease ends (dropped, withdrawn, KEEP or INCONCLUSIVE) or its revert is found applied |
+| `replaced` | The lines the change replaces, if any (a one-line change, a config key's old value, a job a split replaces); null otherwise. This is the only text read from the person's file. It is kept only while it is needed to revert: it is cleared when the lease ends (dropped, withdrawn, KEEP or INCONCLUSIVE) or its revert is found applied |
 | `file` | The target path of a diff lever, null for a command |
 | `baseline` | The target number's baseline value and PR count when the lever was issued (JSON). It can hold dollars |
 | `issued_at`, `apply_by`, `expires_at`, `applied_at`, `ended_at` | ISO times |
@@ -437,7 +437,7 @@ stages of a normal run, with their writes, and skips the rest:
 
 | Stage | In flow | What it writes |
 |---|---|---|
-| Scan (`core/extract_usage.py`, this machine and SSH), with the retained-scan, retirement and source-root rules | Reused, unchanged | The run directory's scans, the saved per-machine scans and the scan count cache |
+| Scan (`core/extract_usage.py`, this machine and SSH), with the retained-scan, retirement and source-root rules | Reused. It does not wait for a meter sync: it reads a meter's existing store as it is | The run directory's scans, the saved per-machine scans and the scan count cache |
 | Pricing (`core/weekly.py`) | Reused, unchanged | `weeks/<week>/report.json` |
 | Forge discovery through `gh` and `glab`, and the evidence walk (RFC 0010) | Reused, unchanged | `meta` discovery watermarks, `pr_kind`, `pr_evidence` |
 | Meter acquisition and sync (`meterBin`, `src/collect.mjs:260-275,330-360`) | **Skipped** | Nothing. No download, no install, no sync and no install hint. The meter source is recorded as not used, not as failed, so `coverage.prs` is judged on `gh` and `glab` alone. A PR only the meter store knows is not in flow's cohort |
@@ -445,9 +445,16 @@ stages of a normal run, with their writes, and skips the rest:
 | Saving day data (the history file, the day tables, `last.json`) | Skipped | Nothing |
 | The audit log | Reused | The run's audit file, with each new forge request as `net` |
 
-flow's own writes are `pr_flow`, `flow_lever`, `flow_flag` and the `meta` key `flow_unretired:<type>`.
+flow's own writes are `flow.json` in `WORTHIT_HOME` (the last flow object, which `get flow` reads), the
+tables `pr_flow`, `flow_lever` and `flow_flag`, and the `meta` key `flow_unretired:<type>`. `--no-files`
+writes none of them.
 It never changes a repository, a config file or an instructions file. It prints the command that
 does, and the person runs it.
+
+**Usage only a meter records.** Some tools reach the scan only through a meter's store (RFC 0004
+section 3 lists them). They carry no branch, so they never join a PR or open a cohort. flow does not
+sync the store, so their recent usage can be behind. When the window holds such usage, all spend is a
+floor and the large-prompt share is null.
 
 **Optional local pieces.** Three optional pieces sharpen numbers when worthit finds them on disk at a
 fixed path, which the delivery that reads each piece documents. No setting turns one on.
@@ -548,7 +555,7 @@ change today (3 of 3)
 judged  L5 horizon cap REVERT, revert open · +1 judged: worthit flow levers
         worthit flow show L5 --revert | patch -d ~ -p1
 levers  9 kept · 4 reverted · 2 inconclusive · 3 dropped · retired: monitor
-held    demo/app#41 · .skip( · claim "tests pass" (this machine only) · +1
+held    demo/app#41 · .skip( · claim "tests pass" (this machine only)
 teammates  3 PRs from opening, p50 5.2 h · dollars blank
 sharpened by a meter (quota)
 ```
@@ -567,10 +574,10 @@ large-prompt spend          ≥ $4.10     ≥ $31.70    not compared: floor
 where the time went         —  withheld: machine B missing
 ```
 
-Each window has its own proof. With today measured and the baseline's forge discovery incomplete:
+Each window has its own proof. With today measured and an unassigned row before a baseline merge (section 1, condition 3):
 
 ```text
-intent → merge, p50         3.4 h       —           baseline: forge incomplete
+intent → merge, p50         3.4 h       —           baseline: unassigned usage
 ```
 
 #### 8.2 What each line prints when a number cannot be computed
@@ -584,7 +591,7 @@ The value columns show each window's own state. The change column gives the firs
 | Any per-PR number, no cohort PR today | `—` | `no merged PR with linked work today` |
 | Intent to merge | `≥ x h` under a lead floor | `4 PRs` when either side has fewer than 5; `not compared: floor (<link reason>)` |
 | Dollars per merged PR | `≥ $x` under a cost floor | `not compared: floor (<first reason>)` |
-| CI share | `—`; `≥ x%` when a member's CI came from check runs only | `CI runs not read yet` (before delivery 4); `<n> PRs without CI data`; `withheld: lead time is a floor`; `not compared: floor (check runs: no queue time)` |
+| CI share | `—`; `≥ x%` when a member's CI attempt has no queue time | `CI runs not read yet` (before delivery 4); `<n> PRs without CI data`; `withheld: lead time is a floor`; `not compared: floor (CI queue time not read)` |
 | Fix rounds | `≥ x` while forge reviews are unread; `—` without proved lineage | `not compared: floor (reviews: local only)`; `withheld: <n> PRs without proved lineage` |
 | Large-prompt spend | `—` before delivery 2; `≥ $x` with no share under a floor | `prompt size not read yet`; `not compared: floor (<tool> has no prompt size)`; `not compared: floor (saved before prompt size was read)` |
 | Stage line | Every stage with a source; unread sources named on the line; `— withheld: lead time is a floor` | `CI not read · reviews: local only` |
@@ -636,11 +643,11 @@ Each delivery adds its own fields to both files in the same PR.
 
 **What an agent can get.** Flow data reaches an agent only through `worthit get flow`.
 
-- **Built, not filtered.** `get flow` builds its answer on each call from the run's `flow` object,
-  through the allowlist below. Nothing sanitized is stored.
-- **No other path.** The generic agent path (`dataForAgent`, `src/project-privacy.mjs:37-41`) drops
-  `flow` and `session_activity` whole, as it drops `projects` today, so no other `get` section carries
-  them.
+- **Built, not filtered.** `get flow` builds its answer on each call from `flow.json`, the last flow
+  run's object (section 7), through the allowlist below. Nothing sanitized is stored.
+- **No other path.** flow never writes `last.json`, which every other `get` section reads. The generic
+  agent path (`dataForAgent`, `src/project-privacy.mjs:38-41`) also drops `flow` and `session_activity`
+  whole, as it drops `projects` today.
 - **The allowlist, scalars only:**
   - intent to merge, CI share and fix rounds: per window `value`, `proof`, a reason code from a fixed
     list, and `change`;
@@ -649,8 +656,8 @@ Each delivery adds its own fields to both files in the same PR.
   - `flag_count`;
   - `levers_in_scope`: the number of open leases whose scope is the repository of the agent's working
     directory or this machine's harness, by `type` and `state`.
-- **Never to an agent:** a dollar value; a PR, branch, repository, path or machine label; a command,
-  diff, line or quote; the lever record, the verdicts and the judged list. Lease baselines and after
+- **Never to an agent:** the scoreboard (the lever record, the verdicts and the judged list) or a
+  quote; a dollar value; a PR, branch, repository, path or machine label; a command, diff or line. Lease baselines and after
   values can hold dollars, and they stay local.
 
 `session_activity` stays local, like `project_activity` (`src/query.mjs:236`).
@@ -681,10 +688,10 @@ adds, and includes a rendered image of the screen made with `--demo`. Fixture da
 
 | # | Delivery | Fixture |
 |---|---|---|
-| 1 | `worthit flow` with intent to merge and dollars per merged PR; closed-unmerged discovery and reads (N1); the cohort rules and per-window proof (section 1); the population line; stages merge wait, active work and queue or quota, plus review and fix rounds from local review sessions; `session_activity`; `--json`, `get flow`; every "not read yet" line; the flow run without the meter stage (section 7) | A store with 12 synthetic merged PRs over 8 days on two machines. p50 and dollars match hand values. With machine B's scan missing, every per-PR line is withheld and names it; with B left out, the reason says so. With every machine answering but a partial forge answer (or a scan that starts after one PR opened) that hides a $20 delivery beside a $100 one, the window is withheld, not "≥ $100". Today measured with the baseline withheld prints both proofs. A branch reused by a merged and a closed PR leaves its rows unassigned. A Claude Code session on two branches gives each request to its branch; a Codex session's requests all carry its session branch. Two closed PRs with linked usage, one a supersede root, count once. A closed-then-reopened-and-merged PR counts once, as merged. The search runs against the search limit, not the 1,200. With no meter on disk: no meter call, no download, no install hint, and `coverage.prs` is true when `gh` answers. 4 PRs today give "4 PRs" and no change. The 80 × 24 render of the worst case fits |
+| 1 | `worthit flow` with intent to merge and dollars per merged PR; closed-unmerged discovery and reads (N1); the cohort rules and per-window proof (section 1); the population line; stages merge wait, active work and queue or quota, plus review and fix rounds from local review sessions; `session_activity`; `--json`, `get flow`; every "not read yet" line; the flow run without the meter stage (section 7) | A store with 12 synthetic merged PRs over 8 days on two machines. p50 and dollars match hand values. With machine B's scan missing, every per-PR line is withheld and names it; with B left out, the reason says so. With every machine answering but a partial forge answer (or a scan that starts after one PR opened) that hides a $20 delivery beside a $100 one, the window is withheld, not "≥ $100". Today measured with the baseline withheld by an unassigned row before a baseline merge prints both proofs. A branch reused by a merged and a closed PR leaves its rows unassigned. A Claude Code session on two branches gives each request to its branch; a Codex session's requests all carry its session branch. Two closed PRs with linked usage, one a supersede root, count once. A closed-then-reopened-and-merged PR counts once, as merged. The search runs against the search limit, not the 1,200. With no meter on disk: no meter call, no download, no install hint, and `coverage.prs` is true when `gh` answers. 4 PRs today give "4 PRs" and no change. The 80 × 24 render of the worst case fits |
 | 2 | Large-prompt spend: `context_band` in the scan bucket key, `flow.large_prompt_tokens` | Claude Code and Codex logs with requests at 150k, 210k and 450k prompt tokens. Only the last two count at 200k, and a fresh session's first request at 210k counts too: the line is the input-size proxy. A Claude Code request whose prompt passes 200k only with its cache writes counts. A tool with no per-request prompt size makes the line a floor that names it. A window with buckets saved before delivery 2 gives floor dollars and a null share. Bucket totals are unchanged by the new key |
 | 3 | Forge reviews (N2), the `pr_flow` table (reviews part), the full review and fix-rounds stages; fix rounds measured | Reviews on H1 and H2 with material commits after H1 only: 1 round. The same review seen locally and on the forge: 1 round. A PR with no reviews read: null per PR, and the aggregate is a floor. A PR with `rewritten_or_unproven_merge` withholds fix rounds. A bot review is stored as `bot`, with no login in the table |
-| 4 | CI attempts (N3): the CI stage, CI share, the job reference | An Actions run queued 20 minutes and running 1 minute gives 21 minutes of CI. A rerun attempt counts, and overlapping attempts count once. A repository whose runs and check-runs reads complete empty gives 0, measured; a failed read gives "CI not read". A repository with only check runs gives a floor. Stages add up to the lead time to the second in every fixture PR |
+| 4 | CI attempts (N3): the CI stage, CI share, the job reference | An Actions run queued 20 minutes and running 1 minute gives 21 minutes of CI. A rerun attempt counts, and overlapping attempts count once. A repository whose runs and check-runs reads complete empty gives 0, measured; a failed read gives "CI not read". A repository with only check runs, which have no queue time, gives a floor. Stages add up to the lead time to the second in every fixture PR |
 | 5 | Levers: the catalog, `flow_lever`, lease, detection, `flow show`, `apply`, verdicts, record, retirement; the polling bucket counter | With a fixed clock: a diff lever detected at its next run; a file that already holds the lines gets no lever; a partial block is not applied; one dropped at 24 h; KEEP on 6 PRs at -12%; REVERT prints the reversed diff and stays revert open until the lines are gone; INCONCLUSIVE on 4 PRs, on a floor and on an after value with missing proof; ranking across percent, points and rounds follows the KEEP thresholds; a fourth lever on one day is not issued; a type with 1 KEEP of 4 is retired, then unretired with its `meta` key. A dollar-targeting lever's `baseline` holds dollars and `get flow` shows none of it; a revert with a path is absent from `get flow`. `--demo` and `--no-files` write no row. A newer store reads none |
 | 6 | Flags: the final-diff read (N5), the claim read, `flow_flag`, `flow flags`, `flow clear`, `flow.keep_quotes` | A PR whose final diff adds `it.skip(`, with a linked session line "all tests pass" after its final head, is flagged and held, and its cost counts once. A skip added and removed before the merge is not flagged. "tests do not pass yet", a quoted claim and a claim before the final head are not flagged. A file list cut at 3,000 files leaves the PR unchecked and counted. With `keep_quotes` off no line is stored; with it on, a synthetic secret-shaped line is stored as `[suppressed]` and an escape sequence is removed. A clear with `--reason intended` restores the PR to merged, and `get flow` returns the count only |
 | 7 | Optional local pieces, one PR each: a meter (quota), a workspace orchestrator (recorded join), a live monitor (sub-hour stages) | Each piece's fixture home on and off. With it off, the screen has no line, box or hint for it, and the numbers equal those of deliveries 1-6. With it on, only the named boundary moves, and no piece is run or written |
@@ -704,7 +711,7 @@ prints what the middle column says, and nothing is estimated.
 | O2 | A recorded session-to-commit join for Codex and for tools without a branch | The branch proxy with RFC 0004's guards; a later Codex branch switch is not seen | A per-request branch or commit in the logs, or a recorded link from an optional piece (section 7) |
 | O3 | Fix rounds and the review split on rewritten or unproved lineage | `withheld: <n> PRs without proved lineage` | The heads a PR had before a rewrite, from the forge's PR timeline (force-push events), with a request budget |
 | O4 | Flags on GitLab merge requests | No GitLab flag; the PR counts | A bounded GitLab final-diff read (`merge_requests/<iid>/diffs`), named and budgeted in an amendment |
-| O5 | Queue time for CI that only check runs report | CI share as a floor | A queued timestamp for those runs, which check runs do not carry |
+| O5 | CI queue time for any attempt that has no queue timestamp of its own, such as a check run | CI share as a floor | A queued timestamp for each such attempt |
 
 ## Questions for the owner
 
