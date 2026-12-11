@@ -613,6 +613,8 @@ export async function git(cfg, on) {
 
 // ---------------------------------------------------------------- shape the data the dashboard draws
 const PLAN = { claude: { plan: 'Claude Ultra', tool: 'Claude Code', color: C.cl }, google: { plan: 'Google AI Ultra', tool: 'Antigravity', color: C.go }, codex: { plan: 'ChatGPT Pro', tool: 'Codex', color: C.cx } };
+const hasProvenPlanAccount = ({ provider, account }) =>
+  provider !== 'google' || ![null, undefined, '', 'unknown', 'unattributed'].includes(account);
 // unusual events (provider resets, limit changes, launches): a plain list kept in the repo, core/events.csv
 const isOpenModel = n => /deepseek|glm|kimi|^k\d|qwen|llama|mistral|gemma|minimax|^alex(-|$)/i.test(n);   // every alex model is open-weight (#253)
 // usage whose model was not recorded (#191): neither open nor closed in the model mix (#212)
@@ -729,7 +731,9 @@ export function buildData(report, g, cfg, scanInfo) {
   const plans = [];
   for (const key of ['claude', 'google', 'codex']) {
     const w = report.this_week && report.this_week[key]; if (!w || w.usd_per_full_week == null) continue;
-    const clean = ledger.filter(r => r.provider === key && r.quality === 'clean' && r.usd_per_full_week != null && (!r.proof || ['measured','floor'].includes(r.proof))), inside = (a, b) => a !== b && a.reset === b.reset && String(a.start) >= String(b.start) && String(a.end) <= String(b.end) && (b.usd_measured || 0) >= (a.usd_measured || 0);
+    const clean = ledger.filter(r => r.provider === key && hasProvenPlanAccount(r) && r.quality === 'clean' &&
+      r.usd_per_full_week != null && (!r.proof || ['measured','floor'].includes(r.proof)));
+    const inside = (a, b) => a !== b && a.reset === b.reset && String(a.start) >= String(b.start) && String(a.end) <= String(b.end) && (b.usd_measured || 0) >= (a.usd_measured || 0);
     const acc = {}; for (const r of clean) {      // a stretch recorded before two machines' lines were joined sits inside the joined one
       // weeks are counted back from now in 7-day blocks, the same window "this week" uses: block 0 is this week, 1 the seven days before, and so on
       const k = Math.floor((now - (Date.parse(String(r.end).slice(0, 13).padEnd(13, '0') + ':00:00Z') || now)) / (7 * DAY)), pts = Array.isArray(r.meter) ? r.meter[1] - r.meter[0] : 0, a = acc[k] = acc[k] || { usd: 0, pts: 0, max: 0 };
