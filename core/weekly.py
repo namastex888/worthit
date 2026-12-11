@@ -32,7 +32,7 @@ def hr(e): return time.strftime('%Y-%m-%dT%H', time.gmtime(e))
 
 # ---------------------------------------------------------------- load, dedupe across hosts
 
-hosts, B, M, E, S, R, ACC, MU, single_login = {}, [], [], [], [], [], {}, {}, {}
+hosts, B, M, E, S, R, ACC, MU = {}, [], [], [], [], [], {}, {}
 for p in sorted(glob.glob(os.path.join(RUN, '*.json'))):
     r = read_scan(p, saved_only=True)
     normalize_alex_bridges(r)
@@ -54,8 +54,6 @@ for p in sorted(glob.glob(os.path.join(RUN, '*.json'))):
                                                     if kind in ('missing_file', 'missing_table', 'unknown_layout', 'permission_denied', 'database_locked', 'read_failed')
                                                     and type(count) is int and count > 0}
     ACC[h] = r.get('accounts') or {}
-    homes = ACC[h].get('claude_current_login') or []
-    single_login[h] = isinstance(homes, list) and len([h_ for h_ in homes if h_.get('account') not in (None, 'unattributed')]) == 1
     for b in r['buckets']: b['host'] = h; B.append(b)
     for m in r.get('meters') or []: m['host'] = h; M.append(m)
     for e in r.get('events') or []: e['host'] = h; E.append(e)
@@ -230,8 +228,11 @@ for b in CL:
     if abs(near[0] - (h0 + 1800)) <= 5400: assign[id(b)] = (near[1], 'meter_nearby')
 # machines without the meter log: join a stint when they hit the weekly cap at the same moment, same reset
 caps = [e for e in E if e['provider'] == 'claude' and (e.get('limit_type') or '').startswith('seven_day') and e.get('resets_at')]
-by_sess = defaultdict(list)
-for b in CL: by_sess[b['session']].append(b)
+no_known_account = (None, '', 'unknown', 'unattributed')
+by_sess, by_host = defaultdict(list), defaultdict(list)
+for b in CL:
+    by_sess[b['session']].append(b)
+    by_host[b['host']].append(b)
 joined = defaultdict(set)
 for s in stints:
     if s['id'] not in valid or not s['cap_ts']: continue
@@ -239,13 +240,17 @@ for s in stints:
     for e in caps:
         if abs(e['resets_at'] - s['reset']) <= 60 and tc - 1200 <= ep(e['ts']) <= tc + 1800:
             joined[s['id']].add(e['host'])
-            # a machine with one Claude login uses one account at a time: from its previous cap on another account to this cap,
-            # every session on it was on this account
-            if single_login.get(e['host']):
-                prev = max([c['ts'] for c in caps if c['host'] == e['host'] and abs(c['resets_at'] - s['reset']) > 60 and c['ts'] < e['ts']], default='')
-                lo = max(s['first'], prev)[:13]
-                for b in CL:
-                    if b['host'] == e['host'] and lo <= b['hour'] <= e['ts'][:13] and id(b) not in assign:
+            prev = max((c['ts'] for c in caps if c['host'] == e['host'] and abs(c['resets_at'] - s['reset']) > 60 and c['ts'] < e['ts']), default='')
+            lo, hi = max(s['first'], prev)[:13], e['ts'][:13]
+            # The boundary hours can contain usage before or after a login switch.
+            window = [b for b in by_host[e['host']] if lo <= b['hour'] <= hi]
+            accounts = {b.get('account') for b in window if lo < b['hour'] < hi}
+            accounts.add(e.get('account'))
+            accounts.difference_update(no_known_account)
+            if len(accounts) == 1:
+                eligible_accounts = accounts.union(no_known_account)
+                for b in window:
+                    if b.get('account') in eligible_accounts and id(b) not in assign:
                         assign[id(b)] = (s['id'], 'cap_match_host')
             for b in by_sess.get(e['session'], []):
                 if s['first'][:13] <= b['hour'] <= e['ts'][:13] and id(b) not in assign: assign[id(b)] = (s['id'], 'cap_match')

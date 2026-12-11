@@ -87,6 +87,7 @@ const required = [
   'codex-cache-write-once',
   'claude-account-survives-logout',
   'claude-shared-projects-two-accounts',
+  'claude-single-login-per-window',
   'claude-no-model-tokens',
   'claude-no-id-records',
   'claude-dup-raise',
