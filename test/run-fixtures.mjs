@@ -88,6 +88,7 @@ const required = [
   'claude-account-survives-logout',
   'claude-shared-projects-two-accounts',
   'claude-single-login-per-window',
+  'claude-cap-match-unlogged-partial',
   'claude-no-model-tokens',
   'claude-no-id-records',
   'claude-dup-raise',

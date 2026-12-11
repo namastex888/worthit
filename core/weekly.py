@@ -274,8 +274,13 @@ for s in stints:
     if delta >= 15:
         st['usd_per_full_week'] = round(m['api_usd'] / (delta / 100.0))
         st['usd_per_full_week_low'] = round(m_low['api_usd'] / (delta / 100.0))   # only sessions seen on the meter or capped with it
-    # complete = nothing unexplained could have moved this meter: capped and joined by cap match, or every busy host logs
-    st['quality'] = ('clean' if delta >= 40 and (st['unlogged_usage_same_period_usd'] < 0.1 * max(m['api_usd'], 1) or st['joined_by_cap_match'])
+    unlogged = st['unlogged_usage_same_period_usd']
+    if st['joined_by_cap_match']:
+        # Both amounts are in cents of precision. Equality at 10% is partial.
+        sufficiently_logged = unlogged == 0 or round(10 * unlogged, 2) < m['api_usd']
+    else:
+        sufficiently_logged = unlogged < 0.1 * max(m['api_usd'], 1)
+    st['quality'] = ('clean' if delta >= 40 and sufficiently_logged
                      else 'partial' if delta >= 15 else 'too_small')
     claude_stints.append(st)
 claude_stints.sort(key=lambda s: s['start'])
