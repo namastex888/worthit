@@ -39,10 +39,11 @@ number can join the top screen only by replacing one of the five, in an amendmen
 
 **Window.** "Today" is the 24 hours that end when the run starts. The baseline is the 7 × 24 hours
 before that. Both come from the same run and the same sources. RFC 0004's discovery already covers 14
-days (`src/collect.mjs:451`), so the 8 days flow needs are in hand.
+days (`src/collect.mjs:333`), so the 8 days flow needs are in hand.
 
 **Population.** A PR is in the flow population when it merged in the window and is a delivery with
-linked implementation usage (RFC 0004 `linked_deliveries`), and no unresolved flag holds it (section 5).
+implementation usage linked to it (a review-only link is not enough), and no unresolved flag holds it
+(section 5).
 A supersede chain counts once, as in RFC 0004. The screen prints the population next to the raw count
 ("9 PRs with linked work of 11 merged"), so a PR left out is visible, not silent.
 
@@ -57,6 +58,16 @@ Under a machine floor (`machines_missing` or `machines_left_out` non-empty), eve
 withheld, because a missing machine can change the population itself. RFC 0004 already withholds
 per-PR cost in this case.
 
+**When a lead time is a floor.** A PR's intent is the first linked usage hour. Some RFC 0004 link
+reasons on a delivery mean earlier work may be missing: `scan_window`, `project_usage_incomplete`,
+`unlinked_usage` and `ambiguous_branch`. Each can only move the true start earlier, so that PR's lead
+time is a floor. A floor on any population PR then has these effects:
+
+- intent to merge p50 is a floor (the median of lower bounds is a lower bound);
+- CI share and the stage percentages are withheld, because a lead that is too short makes them upper
+  bounds;
+- fix rounds and dollars per merged PR do not depend on the lead, and keep their own rules.
+
 **Comparison with the baseline.** A change is printed only when today and the baseline are both
 measured and, for per-PR numbers, both populations hold at least 5 PRs. Otherwise the change column says
 why ("floor", "4 PRs", "baseline 3 PRs"). A floor is never compared, as AGENTS.md requires.
@@ -65,7 +76,7 @@ why ("floor", "4 PRs", "baseline 3 PRs"). A floor is never compared, as AGENTS.m
 
 | # | Number | Definition | Source today | Missing source and what prints until it exists |
 |---|---|---|---|---|
-| 1 | Intent to merge, p50 | Median over the population of `merged_at − intent`, in hours. **Intent** is the start of the first UTC hour with implementation usage linked to the PR (section 6). It is a proxy, as #161 names it, and the only intent this RFC uses | `project_activity` hours and branch, `pr_evidence.merged_ms` | None. Measured with every machine answering; withheld under a machine floor |
+| 1 | Intent to merge, p50 | Median over the population of `merged_at − intent`, in hours. **Intent** is the start of the first UTC hour with implementation usage linked to the PR (section 6). It is a proxy, as #161 names it, and the only intent this RFC uses | `project_activity` hours and branch, `pr_evidence.merged_ms` | None. Measured when every machine answers and no population PR carries a lead floor reason (section 1); a **floor** when one does; withheld under a machine floor |
 | 2 | Dollars per merged PR | (linked cost of population PRs + linked cost of PRs closed unmerged in the window) ÷ population size | RFC 0004 linked cost | Closed-unmerged PRs are not discovered today (`src/collect.mjs:451` asks `is:merged` only). Until delivery 3 the line is a **floor**, "≥ $11.20 (closed PRs not read)". Withheld under a machine floor; otherwise RFC 0004's cost floor rule applies unchanged |
 | 3 | CI share of lead time | Σ CI stage time ÷ Σ lead time over the population (section 3). Reruns count | None | CI runs are not read today. Until delivery 5: `— CI runs not read yet`. After it, withheld when any population PR lacks CI data. A repository whose CI runs outside GitHub Actions or GitLab pipelines gives a floor for that PR's CI time, so the share is a **floor** |
 | 4 | Fix rounds per PR | Mean over the population of rounds per PR. A round is a review event on head H followed by at least one material commit before the next review event or the merge. Material is RFC 0004's nonmaterial-path rule | Local review sessions on `review/pr-<n>-<sha8>` branches (`src/delivery-models.mjs:116`) give review events with a proven head | Forge reviews are not read today. Until delivery 4, the per-PR value is null (#237), and the aggregate is a **floor** that counts local review events only. Unread reviews can only add rounds |
@@ -90,7 +101,7 @@ first matching rule in this order wins, so the stages always add up to the lead 
 | 3 | Review | A reviewed head H was waiting for its review: from H's commit time to the review event on H | `pr_evidence.lineage` committed times; review events as in row 1 |
 | 4 | Fix rounds | It falls between a review event that was followed by a material commit and the last material commit before the next review event | Review events; `pr_evidence.lineage` with the material flag |
 | 5 | Active work | A UTC hour with usage linked to the PR | `session_activity` (section 6) |
-| 6 | Queue or quota | Nothing above: no linked usage, no CI, no review pending. The work waited for a seat, a quota or a person | The remainder. With a meter found on disk (section 6), the account's capped intervals become **quota** and the rest **queue**. Without one the stage is one line, "queue or quota" |
+| 6 | Queue or quota | Nothing above: no linked usage, no CI, no review pending. The work waited for a seat, a quota or a person | The remainder. With a meter found on disk (section 7), the account's capped intervals become **quota** and the rest **queue**. Without one the stage is one line, "queue or quota" |
 
 **Precision.** Usage boundaries are whole UTC hours; forge times are to the second. Stage times print
 to 0.1 h. A stage that rests on a usage boundary can be off by up to an hour. The JSON says so in
@@ -149,7 +160,7 @@ agent view (section 8.3) carries no dollar field at all.
 
    | Verdict | When |
    |---|---|
-   | INCONCLUSIVE | Fewer than 5 PRs in scope after the apply (for past-peak: fewer than 5 sessions), or either value is a floor or withheld |
+   | INCONCLUSIVE | Fewer than 5 PRs in scope after the apply (for past-peak: fewer than 5 sessions), or either value is a floor or withheld. The change stays as applied and no revert is printed. The same type and scope can be issued again from the next day, as a new lease |
    | KEEP | The number improved by at least 10% relative (3 points for shares, 0.2 for fix rounds) |
    | REVERT | Anything else. A lever that does not move its number is removed, so changes do not pile up. The screen prints the revert command, the same diff reversed (`worthit flow show L5 --revert \| git -C <repo> apply`, or `\| patch -d ~ -p1` for a home-level file) |
 
@@ -196,9 +207,10 @@ The record lives in a new table, `flow_lever`, in `WORTHIT_HOME/worthit.db`:
 - Deleting the table loses the record and the retirements, and nothing else.
 - `--demo` reads a demo record in memory and writes nothing.
 - `--no-files` writes no row, and its levers print as "not recorded: --no-files".
-- With `store_schema_version` above 1, flow reads and writes neither table. The lever block then prints
-  "lever record not read: the store is from a newer worthit".
-- Both tables stay out of `AGENT_TABLES` (`src/query.mjs:227`).
+- With `store_schema_version` above 1, flow neither reads nor writes `flow_lever`. The lever block then
+  prints "lever record not read: the store is from a newer worthit".
+- `flow_lever` stays out of `AGENT_TABLES` (`src/query.mjs:227`), as do `flow_flag` and `pr_flow`
+  below.
 
 ### 5. Flags
 
@@ -212,9 +224,15 @@ A flag is a fact, quoted. It is never a score per model or per person.
    - Skip markers: `.skip(`, `xit(`, `xdescribe(`, `it.todo(`, `@pytest.mark.skip`, `pytest.skip(`,
      `@unittest.skip`, `t.Skip(`, `#[ignore]`, `@Disabled`, `@Ignore`.
    - Hardcodes: `assert True`, `assert 1 == 1`, `expect(true).toBe(true)`, `assert.ok(true)`.
-   - The patch text is read during the evidence walk that RFC 0010 already makes. The matched line is
-     kept; the patch is discarded as before. A PR served from `pr_evidence` is not checked again: a
-     merged PR does not change.
+   - GitHub only. The commit request that the evidence walk already makes returns each file's
+     `patch`, and today the walk keeps only the paths (`src/delivery-forges.mjs:86-99`). Delivery 7
+     matches the added lines there before they are dropped, so no request is added. The matched line
+     is kept and the patch is discarded as before.
+   - GitLab merge requests are not flagged. Their walk reads tree inventories, which hold no patch
+     text (`src/delivery-forges.mjs:76-78`). Reading GitLab diffs would be a new request, left for a
+     later amendment.
+   - A PR served from `pr_evidence` is not checked again: a merged PR does not change, and a PR cached
+     before delivery 7 is never flagged.
 2. **Log claim.** A session linked to the PR (section 6) has an assistant message line that matches
    the fixed claim list, for example `tests? (all )?pass`, `all tests pass(ed)?`, `make check passes`
    or `check: ok`. This is a new kind of local read: message text, not only usage metadata.
@@ -353,9 +371,20 @@ rules above.
 
 #### 8.1 One page
 
-`worthit flow` prints one page of at most 80 columns and 24 rows, with no scrolling. This mock is the
-worst case for length, with every phase delivered: three levers, a judged lever with its revert
-command, a flag and a found meter (22 rows):
+`worthit flow` prints one page of at most 80 columns and 24 rows, with no scrolling. Blocks that can
+grow are capped, and anything more goes on a "+N" line that names the command listing it in full:
+
+| Block | Rows at most |
+|---|---|
+| Machines | Part of the title line: the first missing machine, then "+N" |
+| Levers | 1 heading + 2 per lever, so 7 for three levers |
+| Judged | 2: the first REVERT with its revert command, else the first verdict, then "+N judged: `worthit flow levers`" |
+| Lever record | 1 |
+| Flags | 1: the first flag, then "+N: `worthit flow flags`" |
+| Optional pieces | 1 when any piece is found, else none |
+
+The fixed part (title, column heading, five numbers, population and two stage rows) is 10 rows. The
+largest page is 10 + 7 + 2 + 1 + 1 + 1 = 22 rows. This mock is that page:
 
 ```text
 worthit flow · 24 h to Fri Dec 11 14:05 · 3 of 3 machines
@@ -406,12 +435,12 @@ $ per merged PR             ≥ $11.20    ≥ $9.80     not compared: floor
 |---|---|---|
 | Any per-PR number, machine floor | `—` | `withheld: <machine> missing` (first machine named, then "+N") |
 | Any per-PR number, no population PR today | `—` | `no merged PR with linked work today` |
-| Intent to merge | `—` when today's population is empty | `4 PRs` when either side has fewer than 5 |
+| Intent to merge | `—` when today's population is empty; `≥ x h` under a lead floor | `4 PRs` when either side has fewer than 5; `not compared: floor (<link reason>)` |
 | Dollars per merged PR | `≥ $x` under a usage floor (RFC 0004 reasons) | `not compared: floor (<first reason>)` |
-| CI share | `—` | `CI runs not read yet` (before delivery 5); `<n> PRs without CI data (<reason>)` |
+| CI share | `—` | `CI runs not read yet` (before delivery 5); `<n> PRs without CI data (<reason>)`; `withheld: lead time is a floor` |
 | Fix rounds | `≥ x` while forge reviews are unread | `not compared: floor (reviews: local only)` |
 | Past-peak spend | `—` before delivery 2; `≥ $x` under a floor | `prompt size not read yet`; `not compared: floor (<tool> has no prompt size)` |
-| Stage line | Every stage with a source; unread sources named on the line | `CI not read · reviews: local only` |
+| Stage line | Every stage with a source; unread sources named on the line; `— withheld: lead time is a floor` | `CI not read · reviews: local only` |
 | Levers | `nothing to change today: <reason>` | — |
 | Flags | The line is absent when there is no flag | — |
 | Optional pieces | The line is absent when no piece was found | — |
@@ -516,6 +545,12 @@ both windows again), and any per-model or per-person score.
      not kept, so a quote cannot be rebuilt later.
 4. **Should the teammate line (N4) be built?** It adds a repository-scoped search.
    - Recommended: keep it as delivery 9, after the rest proves out.
-5. **How should a command lever's apply be recorded?**
-   - Recommended: `worthit flow apply <id>`, "as stated by you", for command levers only. Diff levers
-     are detected from the file.
+5. **Do the levers that compare models, or add a sentence, stay in the catalog?**
+   - `model_routing` and `reviewer_swap` fire on per-model cost and rounds. RFC 0004 says its rows are
+     not a model ranking, and this RFC excludes per-model scores.
+   - `seat_restart` and `monitor_pattern` add a fixed sentence to an instructions file, which a reader
+     could take as prose advice.
+   - Recommended: keep all four.
+     - The two comparisons print only a diff, never the figures. They need 5 PRs on each side and are
+       judged like any lever, so retirement removes them if they do not help.
+     - The two sentences are fixed catalog text in an agent's own config file, not generated advice.
