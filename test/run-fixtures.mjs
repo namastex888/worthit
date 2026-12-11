@@ -35,6 +35,7 @@ const required = [
   'run-keep-atomic',
   'demo-lookups',
   'project-stats',
+  'removed-worktree-project',
   'delivery-models',
   'delivery-forges',
   'pr-evidence-budget',

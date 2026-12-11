@@ -406,10 +406,32 @@ def metadata(file, label=None):
     with open(file, errors='replace') as fh: return fh.read()
 
 
+_registered_gitfiles = {}
+def registered_gitfiles(shared, label):
+    """The gitdir back-pointer names the checkout. The worktrees entry name need not match it."""
+    if shared in _registered_gitfiles: return _registered_gitfiles[shared]
+    gitfiles = set()
+    try:
+        with os.scandir(os.path.join(shared, 'worktrees')) as entries:
+            for entry in entries:
+                pointer = os.path.join(entry.path, 'gitdir')
+                if not entry.is_dir(follow_symlinks=False) or not os.path.isfile(pointer): continue
+                try:
+                    target = metadata(pointer, label).rstrip('\n')
+                    if target:
+                        gitfiles.add(os.path.normpath(os.path.join(entry.path, target)))
+                except OSError: continue
+    except OSError: pass
+    _registered_gitfiles[shared] = gitfiles
+    return gitfiles
+
+
 _project_live = {}
+_project_gone = {}
 def resolve_project(folder, logged_id=None, label=None):
     if not folder: return None, 'no_folder_read'
-    if not os.path.isdir(folder):
+    gone = not os.path.isdir(folder)
+    if gone:
         if logged_id: return logged_id, None
         db = cache_db()
         if db:
@@ -417,9 +439,12 @@ def resolve_project(folder, logged_id=None, label=None):
                 row = db.execute('SELECT project FROM folder_project WHERE path = ? AND ver = ?', (folder, PROJECT_VER)).fetchone()
                 if row and project_id('https://' + row[0]) == row[0]: return row[0], None
             except Exception: pass
-        return None, 'folder_gone'
-    if folder in _project_live: return _project_live[folder]
-    current = os.path.abspath(folder); result = (None, 'outside_a_repository')
+        if not os.path.isabs(folder) or '..' in folder.split(os.sep): return None, 'folder_gone'
+    memo = _project_gone if gone else _project_live
+    if folder in memo: return memo[folder]
+    current = os.path.abspath(folder)
+    gitfile = os.path.join(current, '.git')
+    result = (None, 'folder_gone' if gone else 'outside_a_repository')
     while True:
         dot = os.path.join(current, '.git')
         if os.path.lexists(dot):
@@ -431,6 +456,7 @@ def resolve_project(folder, logged_id=None, label=None):
                     gd = os.path.normpath(os.path.join(current, line[7:].strip()))
                 common = os.path.join(gd, 'commondir')
                 shared = os.path.normpath(os.path.join(gd, metadata(common, label).strip())) if os.path.exists(common) else gd
+                if gone and gitfile not in registered_gitfiles(shared, label): break
                 config = metadata(os.path.join(shared, 'config'), label)
                 remotes = False; origin = False; urls = []
                 for line in config.splitlines():
@@ -449,8 +475,9 @@ def resolve_project(folder, logged_id=None, label=None):
         parent = os.path.dirname(current)
         if parent == current: break
         current = parent
-    _project_live[folder] = result
-    if result[0]:
+    if gone and not result[0]: result = (None, 'folder_gone')
+    memo[folder] = result
+    if result[0] and not gone:
         db = cache_db()
         if db:
             try: db.execute('INSERT OR REPLACE INTO folder_project (path,project,resolved_at,ver) VALUES (?,?,?,?)', (folder, result[0], time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(NOW)), PROJECT_VER))
