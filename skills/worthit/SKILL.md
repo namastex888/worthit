@@ -570,8 +570,9 @@ merge-hour cutoff link usage; reused branch names are ambiguous. Scan buckets ca
 A branch that is the head of a same-repository PR/MR links as that item's implementation first, whatever
 its name. Otherwise review branches `review/[pr-|pr]<number>-<sha>[-<word>]` (sha: 7-40 hex characters;
 word: ASCII letters, digits and underscores) link as review only when sha prefixes exactly one commit in
-the complete commit history of that same-repository PR/MR; else `review_unverified`, as is a `review/pr-`
-or `review/pr<digit>` name outside that grammar. Invalid, ambiguous and review-only cases never
+the complete commit history of that same-repository PR/MR. A failed proof, a fork PR/MR `<number>` included,
+and a `review/pr-` or `review/pr<digit>` name outside that grammar stay `review_unverified`; then a fork
+PR/MR whose head has that name gets that reason and no lead. Invalid, ambiguous and review-only cases never
 manufacture a lead.
 
 All aggregate rows have `prs_led,api_value_usd,usd_per_pr_led,cost_floor,cost_reasons,first_pass,

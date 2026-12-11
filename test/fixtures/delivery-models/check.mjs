@@ -101,6 +101,15 @@ test('a same-repository head wins over the review grammar; fork heads never do (
   const fork = build([r, record(7, { branch: 'review/41-deadbeef', same_repository: false }), record(8, { title: 'Supersedes #7', merged_ms: later })],
     [row(41), row(7, 100, { branch: 'review/41-deadbeef', model: 'model-b' }), row(8, 20)]);
   check('failed review on a fork head blocks the fork chain lead', fork.coverage.unlinked.by_reason.review_unverified?.rows === 1 && of(fork, 8).lead_model === null && of(fork, 41).lead_model === 'model-a');
+  // A fork head with the same name never makes a same-repository head ambiguous; two same-repository heads still are.
+  const b = 'review/41-1234abcd', mixed = (...rs) => build([r, record(7, { branch: b }), ...rs, record(9, { branch: b, same_repository: false })], [row(41), row(7, 30, { branch: b, model: 'model-b' })]);
+  const one = mixed(), two = mixed(record(8, { branch: b }));
+  check('a fork head never makes a review-shaped head ambiguous', !one.coverage.unlinked.rows && of(one, 7).implementation_api_value_usd === 30 && of(one, 7).lead_model === 'model-b');
+  check('two same-repository heads stay ambiguous', two.coverage.unlinked.by_reason.ambiguous_branch?.rows === 1 && two.coverage.ambiguous_prs === 2);
+  // A fork target never proves a review, even by a unique commit: the fork chain carrying the name gets the reason and no lead.
+  const target = build([record(41, { same_repository: false, commits: [{ sha: 'deadbeef' + '0'.repeat(32) }] }), record(7, { branch: 'review/41-deadbeef', same_repository: false }),
+    record(8, { title: 'Supersedes #7', merged_ms: later })], [row(7, 100, { branch: 'review/41-deadbeef', model: 'model-b' }), row(8, 20)]);
+  check('a fork target with a matching sha stays unverified', target.coverage.unlinked.by_reason.review_unverified?.rows === 1 && of(target, 8).lead_model === null && of(target, 8).cost_reasons.includes('unlinked_usage'));
   assert.deepEqual(failures, []);
 });
 test('reused implementation branch tie missing old branch and incomplete machine', () => {

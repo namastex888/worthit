@@ -116,19 +116,19 @@ export function buildDelivery(activity, g, { machines, projectFloor, start, end,
     // Head first: a same-repository PR whose head is this exact name owns its usage as implementation, whatever
     // the name looks like. Only without one is a review shape read: review/ then pr-, pr or nothing, the PR number,
     // -, a 7- to 40-character hex SHA, an optional -<word> suffix. No class holds '-', so a name parses one way.
-    const heads = branches.get(JSON.stringify([a.project, a.branch])) || [];
-    const shape = /^review\/(?:pr-?)?(\d+)-([0-9a-f]{7,40})(?:-\w+)?$/i.exec(a.branch);
+    const heads = branches.get(JSON.stringify([a.project, a.branch])) || [], local = heads.filter(r => r.same_repository === true);
+    const shape = /^review\/(?:pr-?)?(\d+)-([0-9a-f]{7,40})(?:-\w+)?$/i.exec(a.branch), reviewName = shape || /^review\/pr(?:-|\d)/i.test(a.branch);
     let matches, review = false;
-    if ((shape || /^review\/pr(?:-|\d)/i.test(a.branch)) && !heads.some(r => r.same_repository === true)) {
+    if (reviewName && !local.length) {
       // A fork head never owns the name, but its delivery cannot claim complete implementation while this row is unlinked.
       const unverified = candidates => { for (const r of heads) if (memberDelivery.get(r.key)) memberDelivery.get(r.key)._implementationIncomplete = true; miss(a, 'review_unverified', [...candidates, ...heads]); };
       if (!shape) { unverified([]); continue; }
       const pr = [...records.values()].filter(r => r.project === a.project && r.number === +shape[1]);
-      matches = pr.filter(r => r.completeness?.commits && r.commits?.filter(c => c.sha.startsWith(shape[2].toLowerCase())).length === 1);
+      matches = pr.filter(r => r.same_repository === true && r.completeness?.commits && r.commits?.filter(c => c.sha.startsWith(shape[2].toLowerCase())).length === 1);
       if (matches.length !== 1) { unverified(pr); continue; }
       review = true;
     } else {
-      matches = heads;
+      matches = reviewName ? local : heads; // fork heads never take or block a review-shaped name
       if (matches.length !== 1) { miss(a, matches.length ? 'ambiguous_branch' : 'no_matching_branch', matches); continue; }
     }
     const r = matches[0], d = memberDelivery.get(r.key);

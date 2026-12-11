@@ -275,8 +275,9 @@ A branch that is the head of a same-repository PR/MR links as that item's implem
 its name. Otherwise a review branch `review/[pr-|pr]<number>-<sha>[-<word>]` (sha: 7-40 hex characters;
 word: ASCII letters, digits and underscores), such as `review/pr-41-1234abcd` or `review/41-1234abc-qa`,
 links as review only when sha prefixes exactly one commit in the complete commit history of that same-repository
-PR/MR; else it stays `review_unverified`, as does a `review/pr-` or `review/pr<digit>` name outside that
-grammar. Review cost never chooses the lead. `usd_per_pr_led` divides **all**
+PR/MR. A failed proof, a fork PR/MR `<number>` included, and a `review/pr-` or `review/pr<digit>` name outside
+that grammar stay `review_unverified`; then a fork PR/MR whose head has that name gets that reason and no lead.
+Review cost never chooses the lead. `usd_per_pr_led` divides **all**
 linked implementation plus review cost by `prs_led`, null at zero. `cost_floor: true`
 and `cost_reasons` name partial machine/usage/link/window evidence; this is not exact cost.
 
