@@ -25,34 +25,22 @@ const report = {
   } },
 };
 const collect = () => buildData(report, null, { days: 21 }, { counts: {} }).plans.find(p => p.key === 'google');
-const { history, weeks } = collect();
+collect(); // Initialize the store through the normal writer.
 
 const db = openStore(path.join(HOME, 'worthit.db'));
 try {
-  db.exec(`INSERT INTO plan_value (day, provider, plan, usd_per_full_week, proof, has_unpriced)
-    VALUES ('2026-11-07', 'google', 'Google AI Ultra', 20, 'measured', 0);`);
-  const observe = () => {
-    const prior = db.prepare("SELECT * FROM plan_value WHERE day = '2026-11-07' AND provider = 'google'");
-    const savedValue = prior.get();
-    const { not_compared, change_vs_last_week_pct } = collect();
-    assert.deepEqual(prior.get(), savedValue, 'the saved baseline row stays intact');
-    return { reasons: not_compared, change: change_vs_last_week_pct };
-  };
-  const missing = observe();
-  // Exercise stores that carry an account tag as well as the shipped schema without one.
-  db.exec('ALTER TABLE plan_value ADD COLUMN account TEXT');
-  const setAccount = db.prepare("UPDATE plan_value SET account = ? WHERE day = '2026-11-07' AND provider = 'google'");
-  const observeAccount = account => { setAccount.run(account); return observe(); };
-  const excluded = { reasons: ['floor', 'no_baseline'], change: null };
-  assert.deepEqual({ history, weeks, missing, unknown: observeAccount('unknown'),
-    unattributed: observeAccount('unattributed'), empty: observeAccount(''), nullAccount: observeAccount(null),
-    proven: observeAccount('fixture-account'),
-  }, {
+  db.exec(`INSERT INTO plan_value (day, provider, plan, usd_per_full_week, times_plan_price, stretches, proof, has_unpriced, source_roots)
+    VALUES ('2026-11-07', 'google', 'Google AI Ultra', 20, 2, 1, 'floor', 0, '[]');`);
+  const prior = db.prepare("SELECT * FROM plan_value WHERE day = '2026-11-07' AND provider = 'google'");
+  const savedValue = prior.get();
+  const { not_compared, change_vs_last_week_pct, history, weeks } = collect();
+  assert.deepEqual(not_compared, ['floor'], 'the stored Google floor is selected as the baseline');
+  assert.equal(change_vs_last_week_pct, null, 'a Google floor never produces a change');
+  assert.deepEqual(prior.get(), savedValue, 'the saved baseline row stays intact');
+  assert.deepEqual({ history, weeks }, {
     history: [24, 48],
     weeks: [{ weeks_ago: 1, to: '2026-11-07', usd: 24 }, { weeks_ago: 0, to: '2026-11-14', usd: 48, proof: 'floor' }],
-    missing: excluded, unknown: excluded, unattributed: excluded, empty: excluded, nullAccount: excluded,
-    proven: { reasons: ['floor'], change: null },
-  }, 'only proven Google rows feed allowance history and baseline selection');
+  }, 'only proven Google rows feed allowance history');
   assert.equal(fs.readFileSync(ledger, 'utf8'), saved, 'the saved ledger stays intact');
 } finally {
   db.close();

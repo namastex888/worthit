@@ -341,8 +341,7 @@ Ledger weeks carry no machine check: `weeks[].proof` is present on week 0, or
 A pre-retirement week stays a floor; notes name the machine and the first possible
 measured week end. Week-over-week changes require two measured weeks.
 Google ledger rows with an `unknown`, `unattributed`, empty or missing account are
-omitted from allowance history. Stored Google plan values with those accounts are
-ineligible as comparison baselines. These checks leave the saved rows intact.
+omitted from allowance history. The filter leaves the saved rows intact.
 `--since YYYY-MM-DD` states nothing ran after that date (UTC midnight). It cannot precede
 the saved scan's full timestamp or be in the future. Every measured plan relying on it
 says "retired since <date>, as stated by you". Without it, wait seven days from retirement.

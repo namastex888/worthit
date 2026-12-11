@@ -723,7 +723,7 @@ export function buildData(report, g, cfg, scanInfo) {
     try {
       db = openStore(path.join(HOME, 'worthit.db'), { readOnly: true });
       if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'plan_value'").get())
-        previousValues = db.prepare('SELECT * FROM plan_value WHERE day = ?').all(dayKey(previousDay)).filter(hasProvenPlanAccount);
+        previousValues = db.prepare('SELECT * FROM plan_value WHERE day = ?').all(dayKey(previousDay));
     } catch (e) { audit('note', 'previous plan value unavailable: ' + e.message); }
     finally { db?.close(); }
   }
