@@ -529,13 +529,20 @@ Folder reuse keeps the latest live repository. The hostless usagemeter cwd_repo 
 Scan every machine daily with git on to remember folders before worktrees disappear.
 
 `claude_identity` in each machine's private `scan-cache.db` remembers the Claude login
-by resolved transcript path. The primary key is `(path, ver)`, where `ver` is the
-identity-rule version. `account` holds a salted account tag or `unattributed`, and
-`org` holds a salted organization tag or null. Deleting `scan-cache.db` clears these
-assignments. The next scan uses the login current in each Claude home. A moved, renamed
-or archived transcript takes the current login when its new path is first seen.
-Changing `USAGE_ACCT_SALT` leaves cached tags in place, so new tags for the same
-account or organization no longer match them. Rows for deleted transcripts persist
+by resolved transcript path. The primary key is `(path, ver)`. `ver`: 2 = settled (known
+login with full coverage, or a confirmed conflict stored as unattributed); 1 = written by
+the older rule or without a known login. Both are read; a later scan rewrites a ver-1 row
+as ver 2, keeping its account unless homes now disagree. One row per path. `account` holds
+a salted account tag or `unattributed`, and `org` holds a salted organization tag or null.
+The scanner looks up only transcripts inside the scan window. It stores no new assignment
+when the cache is off or unwritable or the config read failed. If homes disagree and the
+transcript grew, the scanner rewrites a settled row as `unattributed`.
+
+A moved, renamed or archived transcript takes the current login when its new path is first
+seen. Changing `USAGE_ACCT_SALT` leaves cached account and organization tags in place, so
+one account can appear under two tags until you delete `scan-cache.db`. Deleting it also
+drops remembered logins for homes that have since logged out. The next scan uses each
+home's current login. Rows for deleted transcripts persist
 because an unavailable folder or skipped source root can also hide a path.
 
 The core report adds `project_activity`: `{hour, provider, model, project, project_why, branch, cost_complete, output,

@@ -323,12 +323,16 @@ daily with `worthit --json --hosts all` to remember current folders.
 
 On each machine, `claude_identity` in the private `scan-cache.db` remembers the Claude
 login for each resolved transcript path. It stores a salted account tag (or
-`unattributed`) and a salted organization tag when available. Deleting `scan-cache.db`
-clears those assignments. The next scan uses the login current in each Claude home.
+`unattributed`) and a salted organization tag when available. The scanner looks up only
+transcripts inside the scan window. It stores no new assignment when the cache is off or
+unwritable or the config read failed. If homes disagree and the transcript grew, the
+scanner rewrites a settled row as `unattributed`.
 
 A moved, renamed or archived transcript takes the current login when the scanner first
-sees its new path. Changing `USAGE_ACCT_SALT` leaves cached tags in place, so new tags
-for the same account or organization no longer match them. The cache keeps rows for
+sees its new path. Changing `USAGE_ACCT_SALT` leaves cached account and organization tags in place, so
+one account can appear under two tags until you delete `scan-cache.db`. Deleting it also
+drops remembered logins for homes that have since logged out. The next scan uses each
+home's current login. The cache keeps rows for
 deleted transcripts because a missing path can also mean its folder was unavailable
 or its source root was skipped.
 
