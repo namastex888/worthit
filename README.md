@@ -328,6 +328,21 @@ leaves the machine. The collector keeps merged PR evidence separately in `worthi
 disables folder remembering. A pre-delivery deleted worktree can stay unresolved; scan every machine
 daily with `worthit --json --hosts all` to remember current folders.
 
+On each machine, `claude_identity` in the private `scan-cache.db` remembers the Claude
+login for each resolved transcript path. It stores a salted account tag (or
+`unattributed`) and a salted organization tag when available. The scanner looks up only
+transcripts inside the scan window. It stores no new assignment when the cache is off or
+unwritable or the config read failed. If homes disagree and the transcript grew, the
+scanner rewrites a settled row as `unattributed`.
+
+A moved, renamed or archived transcript takes the current login when the scanner first
+sees its new path. Changing `USAGE_ACCT_SALT` leaves cached account and organization tags in place, so
+one account can appear under two tags until you delete `scan-cache.db`. Deleting it also
+drops remembered logins for homes that have since logged out. The next scan uses each
+home's current login. The cache keeps rows for
+deleted transcripts because a missing path can also mean its folder was unavailable
+or its source root was skipped.
+
 Repository names appear only in local project/JSON output, saved scans and audit logs. Repository, implementation/review branch, commit and known short PR/MR references (`#N`/`!N`)
 are excluded from AI summary prompts, question-bar lookups and custom share topics, and from
 the dashboard, Markdown and share cards. `worthit schema` and the bundled agent skill describe
@@ -427,6 +442,7 @@ unchanged. The store is `~/.worthit/` (or `WORTHIT_HOME`):
 | `run-keep/<alias>.json` | Latest active scan, merged with saved whole-day/provider winners |
 | `run-keep/retired/<alias>.json` | Frozen snapshot moved at retirement; no run changes it; unretire restores its bytes |
 | `history.json`, `worthit.db` | Daily usage and git history; the database also holds plan values, weekly checkpoints and 12 weeks of merged PR evidence in `pr_evidence` (disabled by `WORTHIT_NO_CACHE`) |
+| `scan-cache.db` | Per-machine scan cache. `folder_project` remembers projects by folder. `claude_identity` remembers salted account and organization tags by transcript path. Deleting the cache makes the next scan use each Claude home's current login. |
 | `last.json`, `weeks/` | Last run and weekly meter reports/ledger |
 
 Run JSON and weekly JSON include `machines_retired: [{machine, retired_at, last_scan_at,
