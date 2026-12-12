@@ -111,10 +111,47 @@ export const CARD_TOPICS = {
     return { eyebrow: 'What a shipped feature costs me in AI', hero: withheld ? 'n/a' : '$' + v.usd_per_feature, color: C.gold, cap: `of API-priced AI usage per feature merged this week`, sub: !covered ? `at least ${v.features} features · partial count` : ch == null ? `${v.features} features this week` : `${ch === 0 ? '' : ch > 0 ? '▲ ' : '▼ '}${Math.abs(ch)}% vs last week`, subColor: ch == null || ch === 0 ? C.ink3 : ch > 0 ? C.red : C.cx,
       rows: withheld ? [{ label: 'features merged', pct: null, color: C.cx, value: `${covered ? '' : 'at least '}${v.features}`, note: '' }] : ws.map(x => ({ label: 'week to ' + md(x.to), pct: x.usd_per_feature / mx, color: x.weeks_ago === 0 ? C.gold : C.ink2, value: '$' + x.usd_per_feature, note: `${covered ? '' : 'at least '}${x.features} features` })),
       foot: (withheld ? 'partial usage; not compared · ' : '') + (covered ? '' : 'cost uses a partial feature count; not compared · ') + 'a feature = a merged PR titled feat:' }; },
-  waste(D) { const un = D.waste.reduce((a, x) => a + (x.unused_usd || 0), 0), risk = D.waste.reduce((a, x) => a + (x.at_risk_usd || 0), 0), color = name => (D.plans.find(p => name.startsWith(p.plan.split(' ')[0])) || {}).color || C.ink2;
-    return { eyebrow: 'AI allowance I paid for and did not use', hero: usd(un), color: un ? C.red : C.cx, cap: un ? 'of weekly allowance left unused last week' : 'unused: every weekly limit was spent', sub: risk ? `${usd(risk)} more still open before the reset` : '', subColor: C.gold,
-      rows: D.waste.slice().sort((a, b) => (b.unused_usd || 0) - (a.unused_usd || 0)).slice(0, 4).map(x => ({ label: x.account, pct: x.used_pct / 100, color: color(x.account), value: x.used_pct + '% used', note: x.unused_usd ? usd(x.unused_usd) + ' unused' : 'hit the cap' })),
-      foot: proofLine(D) }; },
+  waste(D) {
+    const un = D.waste.reduce((a, x) => a + (x.unused_usd || 0), 0);
+    const risk = D.waste.reduce((a, x) => a + (x.at_risk_usd || 0), 0);
+    const color = name => (D.plans.find(p => name.startsWith(p.plan.split(' ')[0])) || {}).color || C.ink2;
+
+    // Determine the caption (cap) based on what is actually left.
+    const cap = un
+      ? 'of weekly allowance left unused last week'
+      : risk
+        ? 'open allowance left before reset'
+        : 'unused: every weekly limit was spent';
+
+    return {
+      eyebrow: 'AI allowance I paid for and did not use',
+      hero: usd(un),
+      color: un ? C.red : C.cx,
+      cap,
+      sub: risk ? `${usd(risk)} more still open before the reset` : '',
+      subColor: C.gold,
+      rows: D.waste
+        .slice()
+        .sort((a, b) => (b.unused_usd || 0) - (a.unused_usd || 0))
+        .slice(0, 4)
+        .map(x => {
+          // Build the note: show unused amount (even if $0) and, when there is still open money,
+          // include the original why text (e.g. "$68 left (1 open)"). Fall back to “hit the cap”.
+          const baseUnused = usd(x.unused_usd) + ' unused';
+          const note = x.unused_usd != null
+            ? (x.at_risk_usd ? `${baseUnused} ${x.why}` : baseUnused)
+            : x.at_risk_usd ? x.why : 'hit the cap';
+          return {
+            label: x.account,
+            pct: x.used_pct / 100,
+            color: color(x.account),
+            value: x.used_pct + '% used',
+            note,
+          };
+        }),
+      foot: proofLine(D),
+    };
+  },
 };
 
 export function deliveryText(D) {
