@@ -17,8 +17,10 @@ what was delivered with it and what it cost. It has three goals, in this order:
   the commits since the last release are only `ci`, `docs`, `test` or `chore(release)`. Never edit a
   version by hand: CI sets it (`node scripts/version.mjs set`);
   `node scripts/version.mjs check` finds drift.
-- npm is the owner's step: `make publish` publishes the newest release as `worthit` and `usagemeter`.
-  `make status` shows whether npm is behind.
+- npm is the owner's step. The Publish workflow (`.github/workflows/publish.yml`, dispatched on the
+  release tag) stages the newest release as `worthit` and `usagemeter` through npm trusted publishing,
+  with provenance; nothing is public until the owner approves each staged package with his 2FA.
+  `make publish` is his break-glass path from his own machine. `make status` shows whether npm is behind.
 - `make check` is the gate CI and the release run. Run it before every push.
 - A design decision that sets a public contract (a data field, a command, a file the store keeps) gets
   an RFC first: `docs/rfcs/README.md`. A scoped bug or a small feature ships as a plain issue and PR.

@@ -450,4 +450,4 @@ days_kept}]`. These machines never appear in missing/left-out lists. `days_kept`
 snapshot days selected inside this run's window. Last-run `retirement_conflicts` names
 retired machines answering elsewhere. `worthit schema` documents the complete fields.
 
-MIT. Releases: every merge into `dev` cuts a version; `make publish` puts it on npm.
+MIT. Releases: every merge into `dev` cuts a version. The Publish workflow stages it on npm with provenance, and the owner approves it with 2FA before it is public; `make publish` is the owner's break-glass path.
