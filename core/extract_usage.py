@@ -406,11 +406,12 @@ def metadata(file, label=None):
     with open(file, errors='replace') as fh: return fh.read()
 
 
-_registered_gitfiles = {}
-def registered_gitfiles(shared, label):
-    """The gitdir back-pointer names the checkout. The worktrees entry name need not match it."""
-    if shared in _registered_gitfiles: return _registered_gitfiles[shared]
-    gitfiles = set()
+_registered_worktrees = {}
+def registered_worktrees(shared, label):
+    """Read pairs of checkout gitfile and branch from linked worktree registrations."""
+    if shared in _registered_worktrees: return _registered_worktrees[shared]
+    registrations = set()
+    branch_ref = 'ref: refs/heads/'
     try:
         with os.scandir(os.path.join(shared, 'worktrees')) as entries:
             for entry in entries:
@@ -418,17 +419,20 @@ def registered_gitfiles(shared, label):
                 if not entry.is_dir(follow_symlinks=False) or not os.path.isfile(pointer): continue
                 try:
                     target = metadata(pointer, label).rstrip('\n')
-                    if target:
-                        gitfiles.add(os.path.normpath(os.path.join(entry.path, target)))
+                    if not target: continue
+                    head = metadata(os.path.join(entry.path, 'HEAD'), label).rstrip('\n')
+                    if head.startswith(branch_ref) and len(head) > len(branch_ref):
+                        gitfile = os.path.normpath(os.path.join(entry.path, target))
+                        registrations.add((gitfile, head[len(branch_ref):]))
                 except OSError: continue
     except OSError: pass
-    _registered_gitfiles[shared] = gitfiles
-    return gitfiles
+    _registered_worktrees[shared] = registrations
+    return registrations
 
 
 _project_live = {}
 _project_gone = {}
-def resolve_project(folder, logged_id=None, label=None):
+def resolve_project(folder, logged_id=None, label=None, *, logged_branch=None):
     if not folder: return None, 'no_folder_read'
     gone = not os.path.isdir(folder)
     if gone:
@@ -439,9 +443,11 @@ def resolve_project(folder, logged_id=None, label=None):
                 row = db.execute('SELECT project FROM folder_project WHERE path = ? AND ver = ?', (folder, PROJECT_VER)).fetchone()
                 if row and project_id('https://' + row[0]) == row[0]: return row[0], None
             except Exception: pass
+        if not isinstance(logged_branch, str) or not logged_branch: return None, 'folder_gone'
         if not os.path.isabs(folder) or '..' in folder.split(os.sep): return None, 'folder_gone'
     memo = _project_gone if gone else _project_live
-    if folder in memo: return memo[folder]
+    key = (folder, logged_branch) if gone else folder
+    if key in memo: return memo[key]
     current = os.path.abspath(folder)
     gitfile = os.path.join(current, '.git')
     result = (None, 'folder_gone' if gone else 'outside_a_repository')
@@ -456,7 +462,7 @@ def resolve_project(folder, logged_id=None, label=None):
                     gd = os.path.normpath(os.path.join(current, line[7:].strip()))
                 common = os.path.join(gd, 'commondir')
                 shared = os.path.normpath(os.path.join(gd, metadata(common, label).strip())) if os.path.exists(common) else gd
-                if gone and gitfile not in registered_gitfiles(shared, label): break
+                if gone and (gitfile, logged_branch) not in registered_worktrees(shared, label): break
                 config = metadata(os.path.join(shared, 'config'), label)
                 remotes = False; origin = False; urls = []
                 for line in config.splitlines():
@@ -476,7 +482,7 @@ def resolve_project(folder, logged_id=None, label=None):
         if parent == current: break
         current = parent
     if gone and not result[0]: result = (None, 'folder_gone')
-    memo[folder] = result
+    memo[key] = result
     if result[0] and not gone:
         db = cache_db()
         if db:
@@ -705,7 +711,8 @@ def claude():
                 cc = u.get('cache_creation') or {}
                 provider = 'alex' if is_alex_tier(model) else 'claude'
                 session = (provider, sid)
-                key = (provider, acct, model, o.get('effort') or o.get('perTurnEffort') or '', ts[:13], sid, acct, *resolve_project(o.get('cwd')), o.get('gitBranch') or ''); b = buckets[key]; before = None if m.get('model') else dict(b)
+                cwd = o.get('cwd'); branch = o.get('gitBranch')
+                key = (provider, acct, model, o.get('effort') or o.get('perTurnEffort') or '', ts[:13], sid, acct, *resolve_project(cwd, logged_branch=branch), branch or ''); b = buckets[key]; before = None if m.get('model') else dict(b)
                 i, cw, cr, out = (u.get('input_tokens') or 0, u.get('cache_creation_input_tokens') or 0,
                                   u.get('cache_read_input_tokens') or 0, u.get('output_tokens') or 0)
                 lc = 'lc_' if i + cw + cr > 100000 else ''        # Anthropic long-context tier (Haiku 5.5): prompt over 100K
@@ -718,7 +725,7 @@ def claude():
                 if o.get('isSidechain'): b['subagent_requests'] += 1
                 if po > out: b[lc + 'output'] += po - out
                 if before is not None: nomodel[k] = (key, i + cw + cr + out, {f2: v - before.get(f2, 0) for f2, v in b.items() if v != before.get(f2, 0)})
-                nbook[session] += 1; sess(provider, sid, ts, i + cw + cr + max(out, po), cwd=o.get('cwd'), branch=o.get('gitBranch'), account=acct)
+                nbook[session] += 1; sess(provider, sid, ts, i + cw + cr + max(out, po), cwd=cwd, branch=branch, account=acct)
     stats['claude_messages'] = len(seen)
 
 def claude_account():
@@ -820,7 +827,7 @@ def codex():
                     if d is None: stats['codex_invalid_split'] += 1; continue
                 if not any(d.values()): continue
                 provider = 'alex' if is_alex_tier(model) else 'codex'
-                b = buckets[(provider, str(last_reset), model, effort, ts[:13], s, a, *resolve_project(cwd, repo), branch or '')]
+                b = buckets[(provider, str(last_reset), model, effort, ts[:13], s, a, *resolve_project(cwd, repo, logged_branch=branch), branch or '')]
                 lc = 'lc_' if (lu.get('input_tokens') or d['input_tokens']) > 272000 else ''   # OpenAI long-context tier: >272K input per request
                 # input_tokens already holds cache reads and cache writes (usage.input_tokens_details is its breakdown)
                 b[lc + 'input_uncached'] += d['input_tokens'] - d['cached_input_tokens'] - d['cache_write_input_tokens']

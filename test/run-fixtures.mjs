@@ -36,6 +36,7 @@ const required = [
   'demo-lookups',
   'project-stats',
   'removed-worktree-project',
+  'reused-worktree-path',
   'delivery-models',
   'delivery-forges',
   'pr-evidence-budget',
