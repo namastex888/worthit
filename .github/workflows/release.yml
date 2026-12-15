@@ -11,8 +11,11 @@ name: Release
 # with the workflow token. A dev with nothing since the last release but that commit, or only
 # CI, docs and test commits, cuts nothing. Cuts queue one at a time.
 #
-# Nothing is published to npm from here: npm asks the owner for a fingerprint, so that one step
-# is `make publish` on the owner's machine, which publishes the newest tag.
+# Nothing is published to npm from here. The next step is the owner's: the Publish workflow
+# (publish.yml), dispatched on the new tag, stages it on npm with provenance, and the owner approves
+# it with his 2FA before it is public:
+#   gh workflow run publish.yml --ref v<version> -f tag=v<version>
+# `make publish` on the owner's machine stays as the break-glass path.
 
 on:
   push:
@@ -91,4 +94,8 @@ jobs:
           npm pack --silent
           gh release create "v${VERSION}" "worthit-${VERSION}.tgz" --title "worthit ${VERSION%.0}" --generate-notes --verify-tag
           echo "### worthit ${VERSION%.0} is out" >> "$GITHUB_STEP_SUMMARY"
-          echo "Publish it to npm from the owner's machine: \`make publish\`" >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "Next, to put it on npm: dispatch the Publish workflow on this tag. It stages the release; the owner approves it with 2FA."
+            echo "\`gh workflow run publish.yml --ref v${VERSION} -f tag=v${VERSION}\`"
+            echo "Break-glass, from the owner's machine: \`make publish\`"
+          } >> "$GITHUB_STEP_SUMMARY"
