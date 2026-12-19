@@ -25,8 +25,10 @@ the files parse and the commands start. Nothing proved the numbers.
 - One version, `0.N.0`, one above the last release (`scripts/version.mjs`).
 - A merge into `dev` cuts it, tags `v0.N.0` and publishes the GitHub release with the npm tarball
   attached. Commits typed `ci`, `docs`, `test` or `chore(release)` cut nothing.
-- npm is one manual step, because npm asks for a fingerprint: `make publish` publishes the newest tag
-  under both names and is safe to run twice.
+- npm is one step, on the owner's word. The Publish workflow (`publish.yml`, dispatched on the newest
+  tag) stages it under both names through npm trusted publishing, with provenance; it is public only
+  after the owner approves each staged package with his 2FA. `make publish` publishes the newest tag
+  from the owner's machine: the break-glass path, safe to run twice. (#209)
 
 ### The loop
 
@@ -67,4 +69,7 @@ These questions do not block delivery 1.
 
 1. Should `make publish` be offered after every release, or only when a release changes what
    `npx worthit` does (a Herdr-mod-only release changes nothing on npm)?
+   **Answer (#209):** npm is published only on the owner's word. After a release, the owner dispatches
+   the Publish workflow on its tag if he wants it on npm; the workflow stages it, and he approves it
+   with 2FA. Nothing publishes on its own. `make publish` stays as the break-glass path.
 2. Should merged branches be deleted by GitHub automatically?

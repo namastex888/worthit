@@ -1,0 +1,143 @@
+---
+name: Publish
+
+# Stages a worthit release on npm under both names, `worthit` and `usagemeter`. Nothing reaches npm
+# from here: npm trusted publishing (OIDC, no token, no stored secret) lets this workflow only
+# *stage* a version, with a provenance attestation. The owner then approves each staged package with
+# his 2FA, on npmjs.com (Staged Packages tab) or with `npm stage approve <stage-id> --otp <code>`.
+# npm does not document how long a staged package waits for that approval.
+#
+# Dispatch it on the release tag itself, after release.yml cut it (the `npm` environment only
+# deploys from `v0.*` tags, and its required reviewer approves the run):
+#   gh workflow run publish.yml --ref v0.N.0 -f tag=v0.N.0
+# It refuses any tag that is not `v0.N.0` or not the newest such tag on dev, and skips a name that
+# already carries the version on npm. It never calls `make publish`; that stays the owner's
+# break-glass path from his own machine.
+#
+# npm checks the trusted publisher against the filename of the dispatched workflow. This file is
+# both the dispatched workflow and the one that runs `npm stage publish`, so `publish.yml` matches.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The release tag to stage (v0.N.0, the newest on dev; dispatch on that same tag)
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  stage:
+    name: Stage the release on npm
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: npm
+    concurrency:
+      group: npm-publish
+      cancel-in-progress: false
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      DO_NOT_TRACK: '1'
+      TAG: ${{ inputs.tag }}
+      NAMES: worthit usagemeter
+      # staged publishing needs npm 11.15.0+ and Node 22.14.0+ (docs.npmjs.com/staged-publishing)
+      NPM_MIN: 11.15.0
+      NODE_MIN: 22.14.0
+      NPM_PINNED: 11.21.3
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 22
+
+      - name: npm and Node new enough to stage
+        run: |
+          set -euo pipefail
+          # at_least A B: version A is B or later
+          at_least() { [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -1)" = "$2" ]; }
+          if ! at_least "$(npm --version)" "${NPM_MIN}"; then
+            echo "npm $(npm --version) is older than ${NPM_MIN}: installing npm@${NPM_PINNED}"
+            npm install -g "npm@${NPM_PINNED}"
+          fi
+          npm_v=$(npm --version); node_v=$(node --version); node_v=${node_v#v}
+          if ! at_least "${npm_v}" "${NPM_MIN}"; then echo "::error::npm ${npm_v} is older than ${NPM_MIN}"; exit 1; fi
+          if ! at_least "${node_v}" "${NODE_MIN}"; then echo "::error::Node ${node_v} is older than ${NODE_MIN}"; exit 1; fi
+          echo "npm ${npm_v}, Node ${node_v}"
+
+      - name: The tag is the newest release on dev
+        run: |
+          set -euo pipefail
+          if ! [[ "${TAG}" =~ ^v0\.(0|[1-9][0-9]*)\.0$ ]]; then
+            echo "::error::${TAG} is not a release tag (v0.N.0)"; exit 1
+          fi
+          if [ "${GITHUB_REF}" != "refs/tags/${TAG}" ]; then
+            echo "::error::dispatched on ${GITHUB_REF}: dispatch on the tag itself (--ref ${TAG})"; exit 1
+          fi
+          git rev-parse --verify -q origin/dev > /dev/null || { echo "::error::origin/dev is missing"; exit 1; }
+          newest=$(git tag --merged origin/dev --list 'v0.*' --sort=-v:refname | grep -E '^v0\.(0|[1-9][0-9]*)\.0$' | head -1 || true)
+          if [ "${TAG}" != "${newest}" ]; then
+            echo "::error::${TAG} is not the newest release on dev (${newest:-none})"; exit 1
+          fi
+          echo "${TAG} is the newest release on dev"
+
+      - name: Stage each name
+        run: |
+          set -euo pipefail
+          ver=${TAG#v}
+          dir=$(mktemp -d)
+          git archive "refs/tags/${TAG}" | tar -x -C "${dir}"
+          cd "${dir}"
+          pkg_ver=$(node -p 'require("./package.json").version')
+          if [ "${pkg_ver}" != "${ver}" ]; then
+            echo "::error::package.json at ${TAG} says ${pkg_ver}, not ${ver}"; exit 1
+          fi
+          {
+            echo "### worthit ${ver%.0} on npm"
+            echo
+          } >> "${GITHUB_STEP_SUMMARY}"
+          staged=0; failed=0
+          for name in ${NAMES}; do
+            # on npm already: skip. Not found (E404): stage. Any other npm error fails the name.
+            if out=$(npm view "${name}@${ver}" version 2> "${RUNNER_TEMP}/view.err"); then
+              if [ "${out}" = "${ver}" ]; then
+                echo "- \`${name}@${ver}\`: already on npm, skipped" >> "${GITHUB_STEP_SUMMARY}"
+                continue
+              fi
+            elif ! grep -q E404 "${RUNNER_TEMP}/view.err"; then
+              cat "${RUNNER_TEMP}/view.err"
+              echo "::error::npm view ${name}@${ver} failed"
+              echo "- \`${name}@${ver}\`: **failed** (npm view)" >> "${GITHUB_STEP_SUMMARY}"
+              failed=$((failed + 1)); continue
+            fi
+            npm pkg set name="${name}"
+            if npm stage publish --provenance --access public; then
+              echo "- \`${name}@${ver}\`: **staged**, waiting for the owner's approval" >> "${GITHUB_STEP_SUMMARY}"
+              staged=$((staged + 1))
+            else
+              echo "::error::npm stage publish failed for ${name}@${ver}"
+              echo "- \`${name}@${ver}\`: **failed** (npm stage publish; a version already staged and pending fails here too)" >> "${GITHUB_STEP_SUMMARY}"
+              failed=$((failed + 1))
+            fi
+          done
+          {
+            echo
+            if [ "${staged}" -gt 0 ]; then
+              echo "Nothing is public yet. Approve each staged name with your 2FA: on npmjs.com, Staged Packages tab,"
+              echo "or \`npm stage list\` then \`npm stage approve <stage-id> --otp <code>\`. Then \`make status\` shows both names on npm."
+              echo
+            fi
+            echo "This run cannot see staged packages (npm stage list does not accept the workflow's OIDC token)."
+            echo "A second dispatch for a version still waiting for approval fails at npm for that name: approve or reject the first."
+            echo "Break-glass, from the owner's machine: \`make publish\`."
+          } >> "${GITHUB_STEP_SUMMARY}"
+          if [ "${failed}" -gt 0 ]; then
+            echo "::error::${failed} name(s) failed; see the step summary"; exit 1
+          fi
