@@ -212,7 +212,7 @@ export const blocks = {
     lines.push(' '.repeat(axis) + months.map(mo => keys.map(k => { const x = at(mo, k); return x ? bold(fg(color(k), mid((x.has_unpriced === 1 ? '≥' : '') + (x.used_times_plan_price >= 100 ? Math.round(x.used_times_plan_price) : x.used_times_plan_price) + '×', slot))) : ' '.repeat(slot); }).join('') + ' '.repeat(g - slot * keys.length)).join(''));
     lines.push(' '.repeat(axis) + months.map(mo => { const days = Math.max(...keys.map(k => (at(mo, k) || {}).days_tracked || 0)); return w(mo) + d(' · ' + days + ' days') + ' '.repeat(Math.max(0, g - mo.length - (' · ' + days + ' days').length)); }).join(''));
     if (ms.some(x => x.has_unpriced === 1)) lines.push(d('≥  at least · some model prices missing'));
-    return box('MONTH BY MONTH', lines, W, C.cx, 'API value used · under each bar: × one $' + ms[0].plan_usd_per_month + ' plan');
+    return box('MONTH BY MONTH', lines, W, C.cx, "API value used · under each bar: × that plan's monthly price");
   },
   ModelMix(D) {                     // one row of bars per model, one bar per week, all on the same scale: no crossing lines
     const X = D.model_mix; if (!X || !X.series.length) return [];

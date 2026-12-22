@@ -44,6 +44,8 @@ function check(name, columns, retained, { tty = false, pipeColumns = 80 } = {}) 
   verify('waste closing footer', () => assert.match(waste, /╰─+╯$/));
   const months = compact(section('MONTH BY MONTH', 'MODEL MIX'));
   verify('month closing footer and later data', () => { assert.ok(months.includes('2026-11')); assert.match(months, /╰─+╯$/); });
+  // #305: plans cost different amounts, so the caption must not name one plan's price for every bar.
+  verify('month caption names each plan price', () => assert.ok(months.includes(compact("under each bar: × that plan's monthly price")), months.slice(0, 120)));
   const heat = section('WHEN YOU WORKED', 'SUBSCRIPTION WASTE');
   verify('heatmap footer and later legend', () => { assert.ok(heat.includes('quiet Sun')); assert.match(heat, /╰─+╯/); });
   verify('later events', () => assert.ok(output.includes('EVENTS THIS WEEK') && output.includes('Gemini 4 Hydrogen launch')));
