@@ -24,7 +24,7 @@ import { schema } from '@json-render/ink/schema';
 import { createRenderer } from '@json-render/ink';
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
-import { blocks, C, W, bar, fg, bold, d, m, w, pad, lpad, len, strip, grad, fmtTok, usd, machineNotes, usageCostWithheld, wasteUnread, UNREAD } from '../src/draw.mjs';
+import { blocks, C, W, bar, fg, bold, d, m, w, pad, lpad, len, strip, grad, fmtTok, usd, machineNotes, usageCostWithheld, wasteUnread, wrap, UNREAD } from '../src/draw.mjs';
 import { scan, analyse, git, buildData, readHistory, audit, writeAudit, has, tilde, ROOT, HOME, sshHosts, savedHosts, saveHosts } from '../src/collect.mjs';
 import { settings, saveSettings } from '../src/settings.mjs';
 import { activeHosts, readHosts, hostsCommand } from '../src/hosts.mjs';
@@ -567,13 +567,13 @@ const SHARE_TOPICS = {
   waste: { title: 'unused allowance', hint: 'what you paid for and did not use', alias: ['unused', 'wasted'],
     text: D => { const un = D.waste.reduce((a, x) => a + (x.unused_usd || 0), 0), risk = D.waste.reduce((a, x) => a + (x.at_risk_usd || 0), 0), unread = wasteUnread(D).map(x => x.name.toLowerCase()).join(', ');
       if (!D.waste.length) return `how much ai allowance did i leave unused last week? not measured: ${UNREAD} i used. check yours: npx worthit`;
-      return `ai allowance i paid for and left unused last week: ${usd(un)}${risk ? `.. another ${usd(risk)} still open before the reset` : ''}${unread ? `. not measured: ${unread}` : ''}. check yours: npx worthit`; } },
+      return `ai allowance i paid for and left unused last week: ${usd(un)}${risk ? `.. another ${usd(risk)} still open before the reset` : D.waste.some(x => x.open) ? '.. a week is still open' : ''}${unread ? `. not measured: ${unread}` : ''}. check yours: npx worthit`; } },
 };
-// the card as a few terminal lines: the same headline, caption and rows the image shows
+// the card as a few terminal lines: the same headline, caption and rows the image shows; a long note goes on under itself, inside 80 columns
 const cardLines = c => [' ' + d(c.eyebrow.toUpperCase()), '', ' ' + bold(fg(c.color, c.hero)) + '  ' + w(c.cap) + (c.sub ? d('  ·  ') + fg(c.subColor, c.sub) : ''), '',
   ...c.rows.flatMap(r => {
-    const n = barCells(r.pct);
-    return [ ' ' + pad(fg(r.color, r.label), 26) + (r.pct == null ? ' '.repeat(c.rows.some(x => x.pct != null) ? 21 : 0) : fg(r.color, '█'.repeat(n)) + fg(C.track, '█'.repeat(20 - n)) + ' ') + lpad(bold(w(r.value)), 10) + '  ' + d(r.note), ...(r.retirement_note ? [' ' + d(r.retirement_note)] : [])];
+    const n = barCells(r.pct), head = ' ' + pad(fg(r.color, r.label), 26) + (r.pct == null ? ' '.repeat(c.rows.some(x => x.pct != null) ? 21 : 0) : fg(r.color, '█'.repeat(n)) + fg(C.track, '█'.repeat(20 - n)) + ' ') + lpad(bold(w(r.value)), 10) + '  ', [note = '', ...more] = wrap(r.note, 80 - len(head));
+    return [head + d(note), ...more.map(x => ' '.repeat(len(head)) + d(x)), ...(r.retirement_note ? [' ' + d(r.retirement_note)] : [])];
   })];
 const numbersIn = s => (strip(String(s)).match(/\d[\d,]*(?:\.\d+)?/g) || []).map(x => String(+x.replace(/,/g, '')));
 // every number the data holds (walked value by value, so neighbours in a list are never glued together), plus each one rounded to 0, 1 and 2 decimals

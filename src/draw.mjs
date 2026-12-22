@@ -52,7 +52,7 @@ export const wasteUnread = D => [['claude', 'claude', 'Claude'], ['google', 'ant
   .map(([key, tool]) => (D.plans || []).find(p => p.key === key) || (D.tools || []).find(t => t.key === tool && t.requests > 0))
   .filter(Boolean).map(x => ({ name: x.plan || x.tool, color: x.color || C.ink2 }));
 const usageDelta = (pct, goodWhenUp = true) => pct == null ? d('not compared') : delta(pct, goodWhenUp) + d(' vs prev 7 d');
-function wrap(text, n) { const out = []; let l = ''; for (const word of String(text).split(/\s+/)) { if ((l + ' ' + word).trim().length > n) { out.push(l); l = word; } else l = (l + ' ' + word).trim(); } if (l) out.push(l); return out; }
+export function wrap(text, n) { const out = []; let l = ''; for (const word of String(text).split(/\s+/)) { if ((l + ' ' + word).trim().length > n) { out.push(l); l = word; } else l = (l + ' ' + word).trim(); } if (l) out.push(l); return out; }
 
 // ---------------------------------------------------------------- blocks
 // what this run is missing, in words (each line fits the ranking box): machines that gave no answer, and saved machines left out
