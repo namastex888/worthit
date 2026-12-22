@@ -569,10 +569,10 @@ const SHARE_TOPICS = {
       if (!D.waste.length) return `how much ai allowance did i leave unused last week? not measured: ${UNREAD} i used. check yours: npx worthit`;
       return `ai allowance i paid for and left unused last week: ${usd(un)}${risk ? `.. another ${usd(risk)} still open before the reset` : D.waste.some(x => x.open) ? '.. a week is still open' : ''}${unread ? `. not measured: ${unread}` : ''}. check yours: npx worthit`; } },
 };
-// the card as a few terminal lines: the same headline, caption and rows the image shows; a long note goes on under itself, inside 80 columns
+// the card as a few terminal lines: the same headline, caption and rows the image shows; a long note goes on under itself, inside 80 columns unless the label or a word is too long
 const cardLines = c => [' ' + d(c.eyebrow.toUpperCase()), '', ' ' + bold(fg(c.color, c.hero)) + '  ' + w(c.cap) + (c.sub ? d('  ·  ') + fg(c.subColor, c.sub) : ''), '',
   ...c.rows.flatMap(r => {
-    const n = barCells(r.pct), head = ' ' + pad(fg(r.color, r.label), 26) + (r.pct == null ? ' '.repeat(c.rows.some(x => x.pct != null) ? 21 : 0) : fg(r.color, '█'.repeat(n)) + fg(C.track, '█'.repeat(20 - n)) + ' ') + lpad(bold(w(r.value)), 10) + '  ', [note = '', ...more] = wrap(r.note, 80 - len(head));
+    const n = barCells(r.pct), head = ' ' + pad(fg(r.color, r.label), 26) + (r.pct == null ? ' '.repeat(c.rows.some(x => x.pct != null) ? 21 : 0) : fg(r.color, '█'.repeat(n)) + fg(C.track, '█'.repeat(20 - n)) + ' ') + lpad(bold(w(r.value)), 10) + '  ', [note = '', ...more] = wrap(r.note, Math.max(20, 80 - len(head)));
     return [head + d(note), ...more.map(x => ' '.repeat(len(head)) + d(x)), ...(r.retirement_note ? [' ' + d(r.retirement_note)] : [])];
   })];
 const numbersIn = s => (strip(String(s)).match(/\d[\d,]*(?:\.\d+)?/g) || []).map(x => String(+x.replace(/,/g, '')));

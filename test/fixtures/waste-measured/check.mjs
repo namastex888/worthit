@@ -15,12 +15,12 @@ const errors = [], check = (label, fn) => { try { fn(); console.log(label + ': P
 const jsonl = (file, rows) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, rows.map(r => JSON.stringify(r)).join('\n') + '\n'); };
 const CAP = /hit the cap|100%|every weekly limit|badge earned|No account week closed/;
 
-// The card as `worthit share waste` prints it on a terminal, without its headline line: the CLI draws it only on a real TTY.
-const terminal = (python, options, ...args) => {
-  const r = spawnSync(python, ['-c', 'import pty, sys; sys.exit(pty.spawn(sys.argv[1:]))', process.execPath, path.join(root, 'bin/worthit.mjs'), 'share', 'waste', '--ai', 'no', '--no-files', ...args],
+// The rows of a card as `worthit share <topic>` prints them on a terminal, without its headline line: the CLI draws it only on a real TTY.
+const terminal = (python, options, topic, ...args) => {
+  const r = spawnSync(python, ['-c', 'import pty, sys; sys.exit(pty.spawn(sys.argv[1:]))', process.execPath, path.join(root, 'bin/worthit.mjs'), 'share', topic, '--ai', 'no', '--no-files', ...args],
     { ...options, input: 'n\n', encoding: 'utf8', timeout: 60000 });
   const lines = strip(r.stdout).replaceAll('\r', '').split('Suggested post')[0].split('\n');
-  return lines.slice(lines.findIndex(l => l.startsWith(' $')) + 1).filter(l => l.trim() && !l.startsWith(' ! '));
+  return lines.slice(lines.findIndex(l => /^ (\$|\d+%)/.test(l)) + 1).filter(l => l.trim() && !l.startsWith(' ! '));
 };
 const fits = (label, lines, why) => check(label, () => { assert.ok(lines.length, 'no card row'); assert.ok(lines.every(l => l.length <= 80), lines.join('\n')); assert.ok(lines.map(l => l.slice(60).trim()).join(' ').includes(why), lines.join('\n')); });
 
@@ -49,7 +49,7 @@ async function run(stretches, { hosts = 'none', offline = '' } = {}, name = '') 
     const D = JSON.parse(await cli('--json', '--git', 'no', '--hosts', hosts));
     const dashboard = strip(await cli('--git', 'no', '--ai', 'no', '--hosts', hosts)), post = JSON.parse(await cli('share', 'waste', '--ai', 'no', '--no-files')).text;
     const file = fs.readdirSync(tmp).find(f => /-worthit\.md$/.test(f)), md = fs.readFileSync(path.join(tmp, file), 'utf8').split('## Subscription waste')[1].split('\n## ')[0];
-    return { D, post, md, table: dashboard.slice(dashboard.indexOf('SUBSCRIPTION WASTE')).split('╰')[0], you: strip(blocks.LevelCard(D).join('\n')), card: JSON.stringify(cardSpec('waste', D)), rows: name === 'reopened' ? terminal(python, { cwd: tmp, env }) : [] };
+    return { D, post, md, table: dashboard.slice(dashboard.indexOf('SUBSCRIPTION WASTE')).split('╰')[0], you: strip(blocks.LevelCard(D).join('\n')), card: JSON.stringify(cardSpec('waste', D)), rows: name === 'reopened' ? terminal(python, { cwd: tmp, env }, 'waste') : [] };
   } finally { cleanup(); }
 }
 const unproven = (label, r, name) => {
@@ -119,7 +119,19 @@ console.log(JSON.stringify(buildData({ prices: JSON.parse(fs.readFileSync('core/
   // 5a. A row with no unused dollars says its own reason: 78% used with money still open is not a cap (#151).
   const demo = demoData();
   check('demo / card rows say what the JSON rows say', () => { assert.ok(demo.waste.some(x => x.at_risk_usd && !x.unused_usd)); assert.deepEqual(cardSpec('waste', demo).rows.slice(0, demo.waste.length).map(x => x.note), demo.waste.map(x => x.why)); });
-  fits('demo / terminal card says so in 80 columns', terminal(python, { cwd: tmp, env }, '--demo'), '$68 left (1 open)');
+  fits('demo / terminal card says so in 80 columns', terminal(python, { cwd: tmp, env }, 'waste', '--demo'), '$68 left (1 open)');
+  // 5b. A saved run, drawn as label|note per terminal line: a row without a why has no note, and a long label or word leaves no empty note line.
+  const saved = (topic, data) => { fs.mkdirSync(env.WORTHIT_HOME, { recursive: true }); fs.writeFileSync(path.join(env.WORTHIT_HOME, 'last.json'), JSON.stringify(data));
+    return terminal(python, { cwd: tmp, env }, topic).map(l => l.replace(/ *█+ +\d+%(?: used)? */, '|').trim()); };
+  const word = 'x'.repeat(25), wasteRow = (account, why) => ({ account, limit_usd: 310, used_pct: 78, unused_usd: 0, why });
+  const odd = { ...demo, waste: [wasteRow('Claude Ultra'), wasteRow('ChatGPT Pro 200', null), wasteRow('Google AI Ultra', word)] }, oddLines = saved('waste', odd);
+  check('row without a why / image card prints no note', () => assert.deepEqual([...cardHtml(cardSpec('waste', odd)).matchAll(/<span class="note">([^<]*)</g)].map(x => x[1]), ['', '', word]));
+  check('row without a why / terminal card prints no note', () => assert.deepEqual(oddLines.slice(0, 2), ['Claude Ultra|', 'ChatGPT Pro 200|']));
+  check('unbroken long note / stays on its row', () => assert.deepEqual(oddLines.slice(2), ['Google AI Ultra|' + word]));
+  const [name41, name48] = [41, 48].map(n => 'example-model-'.padEnd(n, 'x')), series = [[name41, false, 60], [name48, null, 40]].map(([model, open, pct]) => ({ model, open, share_pct: demo.model_mix.weeks.map(() => pct) }));
+  const modelLines = saved('models', { ...demo, model_mix: { ...demo.model_mix, series } });
+  for (const [name, note] of [[name41, 'closed'], [name48, 'model not recorded']]) check(`model name of ${name.length} characters / note stays on its row`, () => assert.ok(modelLines.includes(`${name}|${note}`), modelLines.join('\n')));
+  check('long model names / one line per row', () => assert.equal(modelLines.length, 2, modelLines.join('\n')));
   check('google / table names it', () => { assert.match(table, /Google AI Ultra .*not measured/); assert.doesNotMatch(table, CAP); });
 } finally { cleanup(); }
 // 6. On a card that mixes rows with and without a value, a row without one draws an empty track, never a small bar.
