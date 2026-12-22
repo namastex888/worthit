@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
+import { promisify } from 'node:util';
 import { isolatedEnvironment } from '../../support/environment.mjs';
 import { blocks, strip } from '../../../src/draw.mjs';
 import { cardHtml, cardSpec } from '../../../src/card.mjs';
@@ -13,24 +14,30 @@ const errors = [], check = (label, fn) => { try { fn(); console.log(label + ': P
 const jsonl = (file, rows) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, rows.map(r => JSON.stringify(r)).join('\n') + '\n'); };
 const CAP = /hit the cap|100%|every weekly limit|badge earned|No account week closed/;
 
-// One synthetic store per case, through the real scanner, core and CLI. A stretch: login, day, last meter reading.
-function run(stretches) {
-  const { tmp, home, env, cleanup } = isolatedEnvironment();
+// One synthetic store per case, through the real scanner, core and CLI. The clock stands at 14 Nov 12:00.
+// A stretch: login, day, first and last meter reading, day its weekly window resets (its own by default), machine.
+async function run(stretches, { hosts = 'none', offline = '' } = {}) {
+  const { tmp, home, bin, python, env, cleanup } = isolatedEnvironment();
   try {
-    env.NODE_OPTIONS = `--import=${path.join(root, 'test/support/clock.mjs')}`; env.PYTHONPATH = path.join(root, 'test/support');
-    const readings = [];
-    for (const { login, day, to } of stretches) {
-      const at = time => `2026-11-${day}T${time}:00Z`, id = s => `${login}-${s}`, reset = Date.parse(at('12:00')) / 1000;
-      jsonl(path.join(home, `.claude/projects/sample/${id('a')}.jsonl`), [{ timestamp: at('05:30'), sessionId: id('a'), requestId: 'r-' + login,
-        message: { id: 'm-' + login, model: 'claude-sonnet-5-5', usage: { input_tokens: 0, output_tokens: 500000 } } }]);
-      for (const [time, s, pct] of [['00:00', 'a', 0], ['00:01', 'b', 0], ['00:02', 'c', 0], ['05:00', 'a', to / 2], ['10:00', 'b', to]])
-        readings.push({ ts: at(time), session: id(s), account: login, model: 'claude-sonnet-5-5', seven_day: { used_percentage: pct, resets_at: reset }, five_hour: { used_percentage: 0, resets_at: reset } });
+    Object.assign(env, { FIXTURE_MACHINE: 'box-a', FIXTURE_TMP: tmp, FIXTURE_PYTHON: python, FIXTURE_TRACE: path.join(tmp, 'commands.jsonl'), FIXTURE_OFFLINE_ALIASES: offline });
+    if (hosts !== 'none') {
+      fs.mkdirSync(path.join(home, '.ssh')); fs.writeFileSync(path.join(home, '.ssh/config'), 'Host box-b\n  HostName box-b.invalid\n');
+      fs.writeFileSync(path.join(bin, 'ssh'), `#!/bin/sh\nexec '${process.execPath}' '${path.join(root, 'test/support/commands.mjs')}' ssh "$@"\n`, { mode: 0o755 });
     }
-    jsonl(path.join(home, '.worthit/claude-limits.jsonl'), readings);
-    const cli = (...args) => { const r = spawnSync(process.execPath, [path.join(root, 'bin/worthit.mjs'), ...args], { cwd: tmp, env: { ...env, COLUMNS: '120', LINES: '40' }, encoding: 'utf8', timeout: 60000, maxBuffer: 16 << 20 });
-      assert.equal(r.status, 0, r.stderr || String(r.error)); return r.stdout; };
-    const D = JSON.parse(cli('--json', '--git', 'no', '--hosts', 'none'));
-    const dashboard = strip(cli('--git', 'no', '--ai', 'no', '--hosts', 'none')), post = JSON.parse(cli('share', 'waste', '--ai', 'no', '--no-files')).text;
+    env.NODE_OPTIONS = `--import=${path.join(root, 'test/support/clock.mjs')}`; env.PYTHONPATH = path.join(root, 'test/support');
+    const readings = {};
+    for (const { login, day, from = 0, to, resetDay = day, machine = 'box-a' } of stretches) {
+      const at = time => `2026-11-${day}T${time}:00Z`, id = s => `${login}-${day}-${s}`, reset = Date.parse(`2026-11-${resetDay}T12:00:00Z`) / 1000;
+      const machineHome = machine === 'box-a' ? home : path.join(tmp, machine);
+      jsonl(path.join(machineHome, `.claude/projects/sample/${id('a')}.jsonl`), [{ timestamp: at('05:30'), sessionId: id('a'), requestId: 'r-' + id('a'),
+        message: { id: 'm-' + id('a'), model: 'claude-sonnet-5-5', usage: { input_tokens: 0, output_tokens: 500000 } } }]);
+      for (const [time, s, pct] of [['00:00', 'a', from], ['00:01', 'b', from], ['00:02', 'c', from], ['05:00', 'a', (from + to) / 2], ['10:00', 'b', to]])
+        (readings[machineHome] ||= []).push({ ts: at(time), session: id(s), account: login, model: 'claude-sonnet-5-5', seven_day: { used_percentage: pct, resets_at: reset }, five_hour: { used_percentage: 0, resets_at: reset } });
+    }
+    for (const [dir, rows] of Object.entries(readings)) jsonl(path.join(dir, '.worthit/claude-limits.jsonl'), rows);
+    const cli = async (...args) => (await promisify(execFile)(process.execPath, [path.join(root, 'bin/worthit.mjs'), ...args], { cwd: tmp, env: { ...env, COLUMNS: '120', LINES: '40' }, encoding: 'utf8', timeout: 60000, maxBuffer: 16 << 20 })).stdout;
+    const D = JSON.parse(await cli('--json', '--git', 'no', '--hosts', hosts));
+    const dashboard = strip(await cli('--git', 'no', '--ai', 'no', '--hosts', hosts)), post = JSON.parse(await cli('share', 'waste', '--ai', 'no', '--no-files')).text;
     const file = fs.readdirSync(tmp).find(f => /-worthit\.md$/.test(f)), md = fs.readFileSync(path.join(tmp, file), 'utf8').split('## Subscription waste')[1].split('\n## ')[0];
     return { D, post, md, table: dashboard.slice(dashboard.indexOf('SUBSCRIPTION WASTE')).split('╰')[0], you: strip(blocks.LevelCard(D).join('\n')), card: JSON.stringify(cardSpec('waste', D)) };
   } finally { cleanup(); }
@@ -42,18 +49,50 @@ const unproven = (label, r, name) => {
   check(label + ' / post says not measured', () => { assert.match(r.post, /not measured/); assert.doesNotMatch(r.post, /\$0/); });
 };
 
+// The cases share nothing, so three run at a time.
+const cases = {
+  below: [[{ login: 'login-a', day: 13, to: 60 }]],
+  mixed: [[{ login: 'login-a', day: 12, to: 100 }, { login: 'login-b', day: 13, to: 60 }]],
+  almost: [[{ login: 'login-a', day: 13, to: 99 }]],
+  capped: [[{ login: 'login-a', day: 13, to: 100 }]],
+  reopened: [[{ login: 'login-a', day: 12, to: 100, resetDay: 13 }, { login: 'login-a', day: 14, to: 35, resetDay: 20 }]],
+  openCap: [[{ login: 'login-a', day: 14, to: 100, resetDay: 20 }]],
+  both: [[{ login: 'login-a', day: 11, to: 40, resetDay: 13 }, { login: 'login-a', day: 12, from: 40, to: 100, resetDay: 13, machine: 'box-b' }], { hosts: 'box-b' }],
+  shared: [[{ login: 'login-a', day: 11, to: 100, resetDay: 13 }, { login: 'login-b', day: 12, to: 40, resetDay: 13 }]],
+  missing: [[{ login: 'login-a', day: 13, to: 100 }], { hosts: 'box-b', offline: 'box-b' }],
+};
+const done = {}, waiting = Object.keys(cases);
+await Promise.all([1, 2, 3].map(async () => { for (let name; (name = waiting.shift());) done[name] = await run(...cases[name]); }));
+const { below, mixed, almost, capped, reopened, openCap, both, shared, missing } = done;
+
 // 1. The meter stays at 60% for the whole week.
-unproven('below the cap', run([{ login: 'login-a', day: 13, to: 60 }]), 'Claude Code');
+unproven('below the cap', below, 'Claude Code');
+check('no plan value / card footer claims nothing', () => { assert.deepEqual(below.D.plans, []); assert.equal(cardSpec('waste', below.D).foot, ''); });
 // 2. One window ran to the cap, another closed at 60%: the plan has a value, but not a 100% share.
-const mixed = run([{ login: 'login-a', day: 12, to: 100 }, { login: 'login-b', day: 13, to: 60 }]);
 check('one of two windows capped / plan value kept', () => assert.equal(mixed.D.plans[0]?.meter_to, 100));
 unproven('one of two windows capped', mixed, 'Claude Ultra');
 // 3. A last reading of 99% is not a reading at the cap.
-unproven('stopped at 99%', run([{ login: 'login-a', day: 13, to: 99 }]), 'Claude Ultra');
+unproven('stopped at 99%', almost, 'Claude Ultra');
 // 4. Every window was read at 100%: the row stays.
-const capped = run([{ login: 'login-a', day: 13, to: 100 }]);
 check('capped / row stays', () => assert.deepEqual(capped.D.waste.map(x => [x.account, x.used_pct, x.unused_usd, x.why]), [['Claude Ultra', 100, 0, 'hit the cap']]));
 for (const surface of ['table', 'md', 'card']) check(`capped / ${surface}`, () => { assert.match(capped[surface], /hit the cap/); assert.doesNotMatch(capped[surface], /not measured/); });
+const rowOf = r => r.D.waste.map(x => [x.account, x.used_pct, !!x.open, x.why]);
+const oneCap = [['Claude Ultra', 100, false, 'hit the cap']];
+// 4a. The capped week closed and the next one is running: the cap stays proven, but not every limit is spent.
+check('new week open / row stays and says so', () => assert.deepEqual(rowOf(reopened), [['Claude Ultra', 100, true, 'hit the cap, new week open']]));
+for (const surface of ['table', 'md']) check(`new week open / ${surface}`, () => assert.match(reopened[surface], /hit the cap, new week open/));
+for (const surface of ['table', 'md', 'card', 'post', 'you']) check(`new week open / ${surface} does not say every limit was spent`, () => assert.doesNotMatch(reopened[surface], /every weekly limit|badge earned/));
+check('new week open / card and badge name the open week', () => { assert.match(reopened.card, /a week is still open/); assert.match(reopened.you, /still open/); });
+// 4b. An open window read at the cap is spent.
+check('open window at the cap / row stays', () => assert.deepEqual(rowOf(openCap), oneCap));
+// 4c. One account reached the cap on two machines, one after the other: two stretches, one rising line.
+check('one window on two machines / both answered', () => assert.deepEqual([both.D.machines, both.D.machines_missing], [2, []]));
+check('one window on two machines / row stays', () => assert.deepEqual(rowOf(both), oneCap));
+// 4d. Two lines share one reset time and the later one ends low: they are two accounts, so the window proves nothing.
+unproven('two lines with one reset', shared, 'Claude Ultra');
+// 4e. A selected machine gave no answer: the plan is a floor, and a floor cannot claim a cap.
+check('machine missing / plan is a floor', () => assert.deepEqual([missing.D.machines_missing.length, missing.D.plans[0]?.proof], [1, 'floor']));
+unproven('machine missing', missing, 'Claude Ultra');
 
 // 5. A Google quota error gives the plan a value, never a used share.
 const { tmp, env, cleanup } = isolatedEnvironment();

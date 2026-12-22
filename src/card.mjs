@@ -82,6 +82,7 @@ const moved = p => !measured(p) ? { t: floorLabel(p), c: C.ink3 } : p.change_vs_
   : p.change_vs_last_week_pct === 0 ? { t: '0% vs last week', c: C.ink3 }
   : { t: `${p.change_vs_last_week_pct >= 0 ? '▲' : '▼'} ${Math.abs(p.change_vs_last_week_pct)}% vs last week`, c: p.change_vs_last_week_pct >= 0 ? C.cx : C.red };
 const proofLine = D => { const a = D.plans.filter(measured).map(p => p.plan), b = D.plans.filter(p => !measured(p)).map(p => p.plan);
+  if (!D.plans.length) return '';
   if (!b.length) return 'every plan measured';
   if (!a.length) return 'every plan is a floor: at least this much';
   return [...(a.length ? [a.join(', ') + ' measured'] : []), ...(b.length ? [b.join(', ') + ' at least'] : [])].join(' · '); };
@@ -112,10 +113,10 @@ export const CARD_TOPICS = {
       rows: withheld ? [{ label: 'features merged', pct: null, color: C.cx, value: `${covered ? '' : 'at least '}${v.features}`, note: '' }] : ws.map(x => ({ label: 'week to ' + md(x.to), pct: x.usd_per_feature / mx, color: x.weeks_ago === 0 ? C.gold : C.ink2, value: '$' + x.usd_per_feature, note: `${covered ? '' : 'at least '}${x.features} features` })),
       foot: (withheld ? 'partial usage; not compared · ' : '') + (covered ? '' : 'cost uses a partial feature count; not compared · ') + 'a feature = a merged PR titled feat:' }; },
   waste(D) { const unread = wasteUnread(D), un = D.waste.reduce((a, x) => a + (x.unused_usd || 0), 0), risk = D.waste.reduce((a, x) => a + (x.at_risk_usd || 0), 0), color = name => (D.plans.find(p => name.startsWith(p.plan.split(' ')[0])) || {}).color || C.ink2;
-    return { eyebrow: 'AI allowance I paid for and did not use', hero: D.waste.length ? usd(un) : 'n/a', color: un ? C.red : D.waste.length ? C.cx : C.ink3, cap: un ? 'of weekly allowance left unused last week' : !D.waste.length ? 'no reading proves how much was used' : unread.length ? 'unused in the limits with a reading' : 'unused: every weekly limit was spent', sub: risk ? `${usd(risk)} more still open before the reset` : '', subColor: C.gold,
+    return { eyebrow: 'AI allowance I paid for and did not use', hero: D.waste.length ? usd(un) : 'n/a', color: un ? C.red : D.waste.length ? C.cx : C.ink3, cap: un ? 'of weekly allowance left unused last week' : !D.waste.length ? 'no reading proves how much was used' : unread.length ? 'unused in the limits with a reading' : D.waste.some(x => x.open) ? 'unused so far: a week is still open' : 'unused: every weekly limit was spent', sub: risk ? `${usd(risk)} more still open before the reset` : '', subColor: C.gold,
       rows: [...D.waste.slice().sort((a, b) => (b.unused_usd || 0) - (a.unused_usd || 0)).slice(0, 4).map(x => ({ label: x.account, pct: x.used_pct / 100, color: color(x.account), value: x.used_pct + '% used', note: x.unused_usd ? usd(x.unused_usd) + ' unused' : 'hit the cap' })),
         ...unread.map(x => ({ label: x.name, pct: null, color: x.color, value: D.waste.length ? 'n/a' : 'not measured', note: 'not measured: no reading proves it' }))],
-      foot: (unread.length ? 'limit values: ' : '') + proofLine(D) }; },
+      foot: (unread.length && D.plans.length ? 'limit values: ' : '') + proofLine(D) }; },
 };
 
 export function deliveryText(D) {

@@ -775,10 +775,16 @@ export function buildData(report, g, cfg, scanInfo) {
     const accounts = new Set(ok.map(x => x.acct).filter(Boolean)).size || 1, used = L ? Math.round(ok.reduce((a, x) => a + x.limit_usd * x.used_pct, 0) / L) : 0;
     const why = un && risk ? `$${risk.toLocaleString('en-US')} more still open` : un ? 'you spent less' : risk ? `$${risk} left, still open` : 'hit the cap';
     waste.push({ account: 'ChatGPT Pro 200' + (accounts > 1 ? ` (×${accounts})` : ''), accounts, account_weeks: ok.length, limit_usd: L, used_pct: used, unused_usd: un, at_risk_usd: risk, open: nOpen > 0, why }); }
-  // Claude logs do not name the account of a stretch, so a plan row needs every stretch of every weekly window that touches
-  // this week read at 100%. Google has no meter, and its quota error covers one model pool, not the plan: it gets no row (#154).
-  const claude = plans.find(p => p.key === 'claude'), stretches = (report.claude_stints || []).filter(s => Date.parse(s.window_reset) > w1);
-  if (claude && stretches.length && stretches.every(s => s.meter_end_pct >= 100)) waste.unshift({ account: claude.plan, limit_usd: claude.usd_per_full_week, used_pct: 100, unused_usd: 0, why: 'hit the cap' });
+  // Claude: each weekly window is judged on its own, from its stretches in start order (core sorts them). It proves the cap when
+  // they read as one line that rises to 100%, with core's 4-point tolerance: two accounts can share a reset time, and the logs do
+  // not name them. Google has no meter, and its quota error covers one model pool, not the plan: it gets no row (#154).
+  const claude = plans.find(p => p.key === 'claude' && p.proof === 'measured');
+  const windows = Object.values(Object.groupBy((report.claude_stints || []).filter(s => Date.parse(s.window_reset) > w1), s => s.window_reset));
+  const running = ws => Date.parse(ws[0].window_reset) > now && ws.every(s => s.meter_end_pct < 100);
+  const proven = ws => ws.at(-1).meter_end_pct >= 100 && ws.every((s, i) => !i || s.meter_start_pct >= ws[i - 1].meter_end_pct - 4);
+  const spent = windows.filter(ws => !running(ws));
+  if (claude && spent.length && spent.every(proven)) waste.unshift({ account: claude.plan, limit_usd: claude.usd_per_full_week, used_pct: 100, unused_usd: 0,
+    ...(spent.length < windows.length ? { open: true, why: 'hit the cap, new week open' } : { why: 'hit the cap' }) });
 
   const unpricedModels = Object.create(null);
   for (const row of report.project_activity || []) {

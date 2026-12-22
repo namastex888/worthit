@@ -95,10 +95,10 @@ export const blocks = {
       fg(C.go, '◆') + ' ' + w(g.streak_days + '-day streak') + d('  ' + g.days_tracked + ' days tracked')];
     for (const b of g.personal_bests || []) l.push(...wrap(b, 20).map((line, i) =>
       (i ? '  ' : fg(C.gold, '★') + ' ' + w('personal best') + '  ') + d(line)));
-    const un = (D.waste || []).reduce((s, x) => s + x.unused_usd, 0), risk = (D.waste || []).reduce((s, x) => s + (x.at_risk_usd || 0), 0), unread = wasteUnread(D).length;
-    const badge = un ? 'Zero Waste badge  (' + usd(un) + ' away)' : risk ? 'Zero Waste badge  (' + usd(risk) + ' still open)' : unread ? 'Zero Waste badge  (not every plan measured)' : 'Zero Waste badge earned';
+    const un = (D.waste || []).reduce((s, x) => s + x.unused_usd, 0), risk = (D.waste || []).reduce((s, x) => s + (x.at_risk_usd || 0), 0), unread = wasteUnread(D).length, open = (D.waste || []).some(x => x.open);
+    const badge = un ? 'Zero Waste badge  (' + usd(un) + ' away)' : risk ? 'Zero Waste badge  (' + usd(risk) + ' still open)' : unread ? 'Zero Waste badge  (not every plan measured)' : open ? 'Zero Waste badge  (week still open)' : 'Zero Waste badge earned';
     l.push('', ...(!(D.waste || []).length && !unread ? [d('badges unlock as weeks close')] : wrap(badge, 35).map((line, i) =>
-      (i ? '  ' : fg(un || risk || unread ? C.track : C.cx, '■') + ' ') + (un || risk || unread ? d(line) : m(line)))));
+      (i ? '  ' : fg(un || risk || unread || open ? C.track : C.cx, '■') + ' ') + (un || risk || unread || open ? d(line) : m(line)))));
     while (l.length < 9) l.splice(l.length - 1, 0, '');
     return box('YOU', l, 41, C.gold);
   },
