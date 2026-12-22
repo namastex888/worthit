@@ -24,7 +24,7 @@ import { schema } from '@json-render/ink/schema';
 import { createRenderer } from '@json-render/ink';
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
-import { blocks, C, W, bar, fg, bold, d, m, w, pad, lpad, len, strip, grad, fmtTok, usd, machineNotes, usageCostWithheld } from '../src/draw.mjs';
+import { blocks, C, W, bar, fg, bold, d, m, w, pad, lpad, len, strip, grad, fmtTok, usd, machineNotes, usageCostWithheld, wasteUnread, UNREAD } from '../src/draw.mjs';
 import { scan, analyse, git, buildData, readHistory, audit, writeAudit, has, tilde, ROOT, HOME, sshHosts, savedHosts, saveHosts } from '../src/collect.mjs';
 import { settings, saveSettings } from '../src/settings.mjs';
 import { activeHosts, readHosts, hostsCommand } from '../src/hosts.mjs';
@@ -105,7 +105,7 @@ const REPORT_FILE = path.join(HOME, 'report-cache.json');
 const reportKey = agent => { const D = DATA, t = D.totals || {}, g = D.git || {}, nums = { output_tokens: t.output_tokens, api_value_usd: t.api_value_usd, merged_prs: g.merged_prs, commits: g.commits, usd_per_merged_pr: g.usd_per_merged_pr };
   for (const p of D.plans) nums['plan_' + p.key] = p.usd_per_full_week;
   for (const x of D.waste) nums['unused_' + x.account] = x.unused_usd;
-  const exact = crypto.createHash('sha256').update(JSON.stringify([D.week.to, D.machines, D.machines_missing, D.machines_left_out, D.machines_retained, D.machines_retired, D.scan_errors, D.unpriced_models_output_tokens, D.plans.map(p => [p.key, p.proof, p.has_unpriced]), g.coverage?.prs, g.coverage?.commits, (D.events || []).map(e => e.date + e.title), D.game && [D.game.level, D.game.streak_days], agent.id, agent.model, SYSTEM])).digest('hex');
+  const exact = crypto.createHash('sha256').update(JSON.stringify([D.week.to, D.machines, D.machines_missing, D.machines_left_out, D.machines_retained, D.machines_retired, D.scan_errors, D.unpriced_models_output_tokens, D.plans.map(p => [p.key, p.proof, p.has_unpriced]), wasteUnread(D), g.coverage?.prs, g.coverage?.commits, (D.events || []).map(e => e.date + e.title), D.game && [D.game.level, D.game.streak_days], agent.id, agent.model, SYSTEM])).digest('hex');
   return { exact, nums }; };
 const sameReport = (a, b) => !!a && !!a.nums && a.exact === b.exact && Object.keys({ ...a.nums, ...b.nums }).every(k => { const x = +a.nums[k] || 0, y = +b.nums[k] || 0; return Math.abs(x - y) <= Math.max(1, 0.02 * Math.abs(x)); });
 const readReport = () => { try { return JSON.parse(fs.readFileSync(REPORT_FILE, 'utf8')); } catch { return null; } };
@@ -172,12 +172,13 @@ const catalog = defineCatalog(schema, { actions: {}, components: {
 } });
 const GIT_RULE = 'Git counts use independent git.coverage.prs and git.coverage.commits: absent or false means at least, never a week-over-week comparison or personal best. PR-based cost ratios use partial denominators, not lower bounds; label them partial and do not compare. Usage has independent machine coverage: null usage changes mean not compared. Null git.usd_per_merged_pr with merged_prs > 0 means costs are withheld because usage is a floor. Never turn null costs into zero.';
 const PLAN_RULE = 'When `proof` is `floor`, describe the value as “at least” and omit the week-over-week change. If `has_unpriced` is true, explain that some model prices are missing.';
+const WASTE_RULE = 'A plan with no row in `waste` has no measured share used: never say it hit the cap or that every limit was spent.';
 const COMMON = [
   'Output ONLY JSONL patches, one JSON object per line. No code fences, no prose, no blank lines.',
   'The first patch sets /root to a Stack. Then add elements in top-to-bottom order, a parent (with its full children list) before its children.',
   'Blocks with no props draw themselves from the data. Never restate their numbers in other blocks.',
   'Any number you write must be copied exactly from the data. To compare plans use usd_per_full_week and times_plan_price; never divide priced_usd yourself.',
-  GIT_RULE,
+  GIT_RULE, WASTE_RULE,
   'Do not use $state references. Keep ids short.'];
 const SYSTEM = catalog.prompt({ system: 'You compose the "Your week" terminal dashboard for worthit, a tool that tells a developer what their AI coding subscriptions were really worth this week and how productive they were. You place ready-made blocks and write two pieces of text.',
   customRules: [...COMMON,
@@ -305,7 +306,7 @@ function writeFiles(spec) {
     ...(DATA.model_mix ? ['## Model mix', '', `Share of output tokens per 7-day block (${DATA.model_mix.weeks.join(', ')}).`, '', '| Model | Weights | ' + DATA.model_mix.weeks.join(' | ') + ' | vs last week |', '|---|---|' + DATA.model_mix.weeks.map(() => '---|').join('') + '---|',
       ...[...DATA.model_mix.series, DATA.model_mix.open, DATA.model_mix.closed].map(s => `| ${s.model} | ${s.open == null ? '' : s.open ? 'open' : 'closed'} | ${s.share_pct.map(v => v + '%').join(' | ')} | ${s.change_pts == null ? '' : (s.change_pts > 0 ? '+' : '') + s.change_pts + ' pts'} |`), '', DATA.model_mix.open_rule + '.', ''] : []),
     '## Events this week', '', '| Date | Provider | Type | What happened | Source |', '|---|---|---|---|---|', ...(DATA.events || []).map(e => `| ${e.date} | ${e.provider} | ${e.type} | ${e.title} | ${e.source} |`), '',
-    '## Subscription waste', '', '| Account | Limit | Used | Unused | Why |', '|---|---|---|---|---|', ...DATA.waste.map(x => `| ${x.account} | ${usd(x.limit_usd)} | ${x.used_pct}% | ${usd(x.unused_usd)} | ${x.why} |`), '', ...(txt('Summary') ? ['## Summary', '', txt('Summary'), ''] : []),
+    '## Subscription waste', '', '| Account | Limit | Used | Unused | Why |', '|---|---|---|---|---|', ...DATA.waste.map(x => `| ${x.account} | ${usd(x.limit_usd)} | ${x.used_pct}% | ${usd(x.unused_usd)} | ${x.why} |`), ...wasteUnread(DATA).map(x => `| ${x.name} | | not measured | | ${UNREAD} |`), '', ...(txt('Summary') ? ['## Summary', '', txt('Summary'), ''] : []),
     '## How it is measured', '', 'Requests with a supported rate are priced at the provider\'s API list rate (input, cached input, cache writes, output with thinking). A plan\'s number is the priced usage inside one stretch of its weekly meter, scaled to 100% of the week. "Floor" means the value is at least the priced usage shown. Machine, source or price coverage can be incomplete. Unused allowance counts as waste only when the week closed without hitting the cap.', '',
     '```', ...dash.map(strip), '```', ''].join('\n');
   const f1 = `${STAMP}-worthit.md`; fs.writeFileSync(f1, md); audit('write', './' + f1); out.push(f1);
@@ -564,8 +565,9 @@ const SHARE_TOPICS = {
   ranking: { title: 'plan ranking', hint: 'which plan gave more', alias: ['plans', 'compare', 'comparison'],
     text: D => `which ai plan actually gives more? priced from my local logs this week: ${D.plans.slice().sort((a, b) => b.times_plan_price - a.times_plan_price).map(p => `${p.plan.toLowerCase()} ${p.times_plan_price}×${p.proof !== 'measured' ? ' (' + floorLabel(p) + ')' : p.retirement_note ? ' (' + p.retirement_note + ')' : ''}`).join(', ')} the price. one command: npx worthit` },
   waste: { title: 'unused allowance', hint: 'what you paid for and did not use', alias: ['unused', 'wasted'],
-    text: D => { const un = D.waste.reduce((a, x) => a + (x.unused_usd || 0), 0), risk = D.waste.reduce((a, x) => a + (x.at_risk_usd || 0), 0);
-      return `ai allowance i paid for and left unused last week: ${usd(un)}${risk ? `.. another ${usd(risk)} still open before the reset` : ''}. check yours: npx worthit`; } },
+    text: D => { const un = D.waste.reduce((a, x) => a + (x.unused_usd || 0), 0), risk = D.waste.reduce((a, x) => a + (x.at_risk_usd || 0), 0), unread = wasteUnread(D).map(x => x.name.toLowerCase()).join(', ');
+      if (!D.waste.length) return `how much ai allowance did i leave unused last week? not measured: ${UNREAD} i used. check yours: npx worthit`;
+      return `ai allowance i paid for and left unused last week: ${usd(un)}${risk ? `.. another ${usd(risk)} still open before the reset` : ''}${unread ? `. not measured: ${unread}` : ''}. check yours: npx worthit`; } },
 };
 // the card as a few terminal lines: the same headline, caption and rows the image shows
 const cardLines = c => [' ' + d(c.eyebrow.toUpperCase()), '', ' ' + bold(fg(c.color, c.hero)) + '  ' + w(c.cap) + (c.sub ? d('  ·  ') + fg(c.subColor, c.sub) : ''), '',
@@ -593,7 +595,7 @@ async function makeShare(D, ask, { agent = null, clipOk = false, files = true, s
     else { say(`asking ${agent.label} for a post about: ${ask}`);
       const system = 'You write ONE post for X about a developer\'s own AI coding statistics. Voice: lowercase, casual, first person, no hashtags, no emojis, at most 250 characters, and it ends with "npx worthit". '
         + 'Use only numbers that appear in the data; never invent or round differently. The data covers the last 7 days only: describe this week and never generalise (no "every", "always", "usually"). Reply with one line of JSON and nothing else: {"text":"...","headline":"...","caption":"...","facts":[{"label":"...","value":"..."}]}. The card image shows ONE big number: headline is that number exactly as in the data with its unit (like $53.95, 448 or 32%), at most 8 characters; caption says what it is in at most 60 characters; facts are 2 to 4 supporting numbers (label at most 24 characters, value at most 14).'
-        + ' ' + GIT_RULE + ' ' + PLAN_RULE;
+        + ' ' + GIT_RULE + ' ' + PLAN_RULE + ' ' + WASTE_RULE;
       const done = await new Promise(r => feed({ system, user: `What the person wants to share: ${ask}\n\nTheir data (JSON):\n${forModel()}`, agent }, () => {}, () => {}, r));
       let j = null; try { j = JSON.parse((/\{[\s\S]*\}/.exec(done.raw || '') || [])[0]); } catch { /* not JSON */ }
       const facts = j && Array.isArray(j.facts) ? j.facts.filter(f => f && f.label && f.value != null).slice(0, 4) : [];

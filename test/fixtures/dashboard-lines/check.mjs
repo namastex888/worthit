@@ -36,8 +36,8 @@ function check(name, columns, retained, { tty = false, pipeColumns = 80 } = {}) 
   const section = (start, end) => { const a = lines.findIndex(l => l.includes(start)); const b = lines.findIndex((l, i) => i > a && l.includes(end)); return lines.slice(a, b).join('\n'); };
   const waste = compact(section('SUBSCRIPTION WASTE', 'MONTH BY MONTH'));
   for (const [label, tokens] of [
-    ['Google account and unused value', ['GoogleAIUltra', '$120', retained ? '80%' : '100%', retained ? '$24' : '$0', retained ? 'spentless' : 'hitthecap']],
-    ['Claude account and unused value', ['ClaudeUltra', '$640', '100%', '$0', 'hitthecap']],
+    ['Google account has no measured share', ['GoogleAIUltra', 'notmeasured', 'noreadingprovestheshare']],
+    ['Claude account and unused value', ['ClaudeUltra', '$640', retained ? '80%' : '100%', retained ? '$24' : '$0', retained ? 'spentless' : 'hitthecap']],
     ['Codex account and open allowance', ['ChatGPTPro200(×2)', '$310', '78%', '$0', '$68left(1open)']],
     ['Total unused', ['Totalunused', retained ? '$24' : '$0']],
   ]) verify(label, () => assert.ok(waste.includes(tokens.join('')) || new RegExp(tokens.map(t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[^A-Za-z0-9$%]*')).test(waste), `missing ${tokens.join(' / ')}`));

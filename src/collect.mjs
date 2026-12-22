@@ -775,7 +775,10 @@ export function buildData(report, g, cfg, scanInfo) {
     const accounts = new Set(ok.map(x => x.acct).filter(Boolean)).size || 1, used = L ? Math.round(ok.reduce((a, x) => a + x.limit_usd * x.used_pct, 0) / L) : 0;
     const why = un && risk ? `$${risk.toLocaleString('en-US')} more still open` : un ? 'you spent less' : risk ? `$${risk} left, still open` : 'hit the cap';
     waste.push({ account: 'ChatGPT Pro 200' + (accounts > 1 ? ` (×${accounts})` : ''), accounts, account_weeks: ok.length, limit_usd: L, used_pct: used, unused_usd: un, at_risk_usd: risk, open: nOpen > 0, why }); }
-  for (const p of plans) if (p.key !== 'codex') waste.unshift({ account: p.plan, limit_usd: p.usd_per_full_week, used_pct: 100, unused_usd: 0, why: 'hit the cap' });
+  // Claude logs do not name the account of a stretch, so a plan row needs every stretch of every weekly window that touches
+  // this week read at 100%. Google has no meter, and its quota error covers one model pool, not the plan: it gets no row (#154).
+  const claude = plans.find(p => p.key === 'claude'), stretches = (report.claude_stints || []).filter(s => Date.parse(s.window_reset) > w1);
+  if (claude && stretches.length && stretches.every(s => s.meter_end_pct >= 100)) waste.unshift({ account: claude.plan, limit_usd: claude.usd_per_full_week, used_pct: 100, unused_usd: 0, why: 'hit the cap' });
 
   const unpricedModels = Object.create(null);
   for (const row of report.project_activity || []) {

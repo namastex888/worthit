@@ -57,8 +57,9 @@ try {
     ['all-bests', { ...data, game: { ...data.game, personal_bests: ['most tokens in a week', 'PRs merged in a week', 'lowest cost per PR'] } }, '■ Zero Waste badge ($68 still open)'],
     ['long-away', { ...data, waste: [{ unused_usd: 123456789012, at_risk_usd: 0 }] }, '■ Zero Waste badge ($123,456,789,012 away)'],
     ['long-open', { ...data, waste: [{ unused_usd: 0, at_risk_usd: 123456789012 }] }, '■ Zero Waste badge ($123,456,789,012 still open)'],
-    ['earned', { ...data, game: { ...data.game, personal_bests: [] }, waste: [{ unused_usd: 0, at_risk_usd: 0 }] }, '■ Zero Waste badge earned'],
-    ['no-weeks', { ...data, game: { ...data.game, personal_bests: [] }, waste: [] }, 'badges unlock as weeks close'],
+    ['earned', { ...data, game: { ...data.game, personal_bests: [] }, waste: ['Claude Ultra', 'Google AI Ultra', 'ChatGPT Pro 200'].map(account => ({ account, unused_usd: 0, at_risk_usd: 0 })) }, '■ Zero Waste badge earned'],
+    ['unmeasured', { ...data, game: { ...data.game, personal_bests: [] }, waste: [] }, '■ Zero Waste badge (not every plan measured)'],
+    ['no-weeks', { ...data, plans: [], tools: [], game: { ...data.game, personal_bests: [] }, waste: [] }, 'badges unlock as weeks close'],
   ];
   for (const [name, D, badge] of cases) {
     const lines = draw.blocks.LevelCard(D).map(draw.strip), text = words(lines), md = markdown(D);

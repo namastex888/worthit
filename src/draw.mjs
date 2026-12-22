@@ -45,6 +45,12 @@ const delta = (pct, goodWhenUp = true) => { if (pct == null) return d('no earlie
 // buildData sets cost = allMachines && merged_prs ? usage / merged_prs : null.
 // With observed PRs, null therefore means usage was withheld as a floor, not no PR data.
 export const usageCostWithheld = D => D.git?.merged_prs > 0 && D.git.usd_per_merged_pr === null;
+// Plans, or tools used this week without a plan value, that have no waste row: nothing proved their used share (#154).
+export const UNREAD = 'no reading proves the share';
+export const wasteUnread = D => [['claude', 'claude', 'Claude'], ['google', 'antigravity', 'Google'], ['codex', 'codex', 'ChatGPT']]
+  .filter(([, , name]) => !(D.waste || []).some(x => x.account?.startsWith(name)))
+  .map(([key, tool]) => (D.plans || []).find(p => p.key === key) || (D.tools || []).find(t => t.key === tool && t.requests > 0))
+  .filter(Boolean).map(x => ({ name: x.plan || x.tool, color: x.color || C.ink2 }));
 const usageDelta = (pct, goodWhenUp = true) => pct == null ? d('not compared') : delta(pct, goodWhenUp) + d(' vs prev 7 d');
 function wrap(text, n) { const out = []; let l = ''; for (const word of String(text).split(/\s+/)) { if ((l + ' ' + word).trim().length > n) { out.push(l); l = word; } else l = (l + ' ' + word).trim(); } if (l) out.push(l); return out; }
 
@@ -89,10 +95,10 @@ export const blocks = {
       fg(C.go, '◆') + ' ' + w(g.streak_days + '-day streak') + d('  ' + g.days_tracked + ' days tracked')];
     for (const b of g.personal_bests || []) l.push(...wrap(b, 20).map((line, i) =>
       (i ? '  ' : fg(C.gold, '★') + ' ' + w('personal best') + '  ') + d(line)));
-    const un = (D.waste || []).reduce((s, x) => s + x.unused_usd, 0), risk = (D.waste || []).reduce((s, x) => s + (x.at_risk_usd || 0), 0);
-    const badge = un ? 'Zero Waste badge  (' + usd(un) + ' away)' : risk ? 'Zero Waste badge  (' + usd(risk) + ' still open)' : 'Zero Waste badge earned';
-    l.push('', ...(!(D.waste || []).length ? [d('badges unlock as weeks close')] : wrap(badge, 35).map((line, i) =>
-      (i ? '  ' : fg(un || risk ? C.track : C.cx, '■') + ' ') + (un || risk ? d(line) : m(line)))));
+    const un = (D.waste || []).reduce((s, x) => s + x.unused_usd, 0), risk = (D.waste || []).reduce((s, x) => s + (x.at_risk_usd || 0), 0), unread = wasteUnread(D).length;
+    const badge = un ? 'Zero Waste badge  (' + usd(un) + ' away)' : risk ? 'Zero Waste badge  (' + usd(risk) + ' still open)' : unread ? 'Zero Waste badge  (not every plan measured)' : 'Zero Waste badge earned';
+    l.push('', ...(!(D.waste || []).length && !unread ? [d('badges unlock as weeks close')] : wrap(badge, 35).map((line, i) =>
+      (i ? '  ' : fg(un || risk || unread ? C.track : C.cx, '■') + ' ') + (un || risk || unread ? d(line) : m(line)))));
     while (l.length < 9) l.splice(l.length - 1, 0, '');
     return box('YOU', l, 41, C.gold);
   },
@@ -242,13 +248,14 @@ export const blocks = {
     return row([{ title: 'MODEL MIX', color: C.pink, right: 'most used first', w: wl, lines: left }, { title: 'OPEN vs CLOSED', color: C.pink, right: 'model weights', w: wr, lines: right }]);
   },
   WasteTable(D) {
-    const l = [d(pad('Plan', 22) + lpad('Limit', 7) + '   ' + pad('You used', 21) + '   ' + lpad('Unused', 6) + '   Why')];
-    if (!D.waste.length) return box('SUBSCRIPTION WASTE', [d('No account week closed in the last 7 days.')], W, C.red);
+    const l = [d(pad('Plan', 22) + lpad('Limit', 7) + '   ' + pad('You used', 21) + '   ' + lpad('Unused', 6) + '   Why')], unread = wasteUnread(D);
+    if (!D.waste.length && !unread.length) return box('SUBSCRIPTION WASTE', [d('No account week closed in the last 7 days.')], W, C.red);
     for (const x of D.waste) { const c = (D.plans.find(p => x.account.startsWith(p.plan)) || {}).color || C.ink2;
       l.push(pad(fg(c, x.account), 22) + lpad(w(usd(x.limit_usd)), 7) + '   ' + bar(x.used_pct, 100, 16, dark(c), c) + ' ' + lpad(w(x.used_pct + '%'), 4) + '   ' + lpad(bold(fg(x.unused_usd ? C.red : C.ink3, usd(x.unused_usd))), 6) + '   ' + fg(x.unused_usd ? C.gold : x.open ? C.ink2 : C.ink3, x.why)); }
+    for (const x of unread) l.push(pad(fg(x.color, x.name), 22) + lpad('', 7) + '   ' + pad(d('not measured'), 21) + '   ' + lpad('', 6) + '   ' + d(UNREAD));
     const un = D.waste.reduce((s, x) => s + x.unused_usd, 0);
     if (D.waste_hidden) l.push(d(D.waste_hidden + ' smaller account-weeks not shown'));
-    l.push(d(pad('Total unused', 22) + lpad('', 7) + '   ' + pad('', 21) + '   ') + lpad(bold(fg(un ? C.red : C.ink3, usd(un))), 6));
+    if (D.waste.length) l.push(d(pad('Total unused', 22) + lpad('', 7) + '   ' + pad('', 21) + '   ') + lpad(bold(fg(un ? C.red : C.ink3, usd(un))), 6));
     return box('SUBSCRIPTION WASTE', l, W, C.red, 'unused allowance is not the provider\'s fault');
   },
 
