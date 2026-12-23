@@ -27,6 +27,7 @@ const required = [
   'share-bar-bounds',
   'json-audit',
   'share-delivery-fallback',
+  'share-topics-listed',
   'share-no-plan',
   'dashboard-lines',
   'machine-notes',

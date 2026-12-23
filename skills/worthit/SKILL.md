@@ -435,6 +435,7 @@ Query it with `worthit sql "SELECT generated_at, week_to, safe FROM weekly ORDER
 
 ```
 worthit share allowance     # weekly limits per plan and whether they moved
+worthit share delivery      # what a shipped feature costs, week by week
 worthit share open          # open vs closed models
 worthit share models        # the models used, most to least
 worthit share value         # the best plan: dollars per weekly limit and times its price
@@ -456,7 +457,7 @@ With no allowance plans in the saved run, `allowance`, `value`, `ranking` and fa
 ## Helping the person
 
 1. **A question about usage:** answer from `get`, `days` or `sql`; run `worthit --json` first only when `generated_at` is too old for the question.
-2. **"Share this", "make me a post", "what should I post":** if they did not say what, offer the six topics in one line each. Run `worthit share <topic>`, then show them the `text`, the `image` path and the `url`, and repeat any `warnings`. Offer to adjust the wording yourself; keep every number exactly as in `text`.
+2. **"Share this", "make me a post", "what should I post":** if they did not say what, offer the topics above in one line each. Run `worthit share <topic>`, then show them the `text`, the `image` path and the `url`, and repeat any `warnings`. Offer to adjust the wording yourself; keep every number exactly as in `text`.
 3. **A weekly habit** (for example a Monday allowance post): `worthit weekly`; check `safe_to_post`, reasons and exit code before using its text and image.
 4. **Never** post for them, open a browser for them unless asked, or read their logs yourself: worthit is the only reader.
 5. If `worthit share` says there is no finished run, run `worthit --json` once and try again.
