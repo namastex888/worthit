@@ -14,7 +14,32 @@ def day(ts):
     return dt.datetime.fromisoformat(ts[:19] + '+00:00').astimezone().date().isoformat()
 
 
-def merge(saved, fresh, prices, meter_prices=None):
+def lost_units(saved, fresh):
+    """The local days and tools of one machine whose saved requests are not all in the fresh scan any more.
+    Compared per session and hour, so new usage never hides a lost log. An earlier loss stays known:
+    the scan that replaced the fuller one carries it."""
+    normalize_alex_bridges(saved)
+    normalize_alex_bridges(fresh)
+    def requests(scan):
+        n = defaultdict(int)
+        for b in scan.get('buckets', []): n[(b['provider'], b['session'], b['hour'])] += b.get('requests', 0)
+        # omp and dsh come as hourly rows per model from the usagemeter store, without a session
+        for r in scan.get('meter_usage', []): n[({'dsh-tui': 'dsh'}.get(r[2], r[2]), r[3], dt.datetime.fromtimestamp(r[1] / 1000, dt.timezone.utc).strftime('%Y-%m-%dT%H'))] += sum(r[4:8])
+        return n
+    have, cut = requests(fresh), dt.datetime.fromisoformat(fresh['since'][:19] + '+00:00')
+    lost = {(day(hour), provider) for (provider, session, hour), n in requests(saved).items() if have[(provider, session, hour)] < n}
+    lost |= {(u['day'], u['provider']) for u in saved.get('lost_units', []) if isinstance(u, dict) and 'day' in u and 'provider' in u}
+    # Only a day the fresh scan covers whole can have lost a log; an older one left its window.
+    return {u for u in lost if dt.datetime.fromisoformat(u[0]).astimezone() >= cut}
+
+
+def older_unit_rules(saved):
+    """Tools whose saved units a later fix counts differently (rules.json, "units")."""
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'rules.json')) as f: rules = json.load(f)['rules']
+    return {p for r in rules if r.get('units') and r['version'] > (saved.get('rules_version') or 0) for p in r['providers']}
+
+
+def merge(saved, fresh, prices, meter_prices=None, recounted=()):
     if not saved.get('since') or not fresh.get('since'):
         return fresh, []
     normalize_alex_bridges(saved)
@@ -50,7 +75,8 @@ def merge(saved, fresh, prices, meter_prices=None):
     for key in sorted(old.keys() | new.keys()):
         # Issue #24: machine + local day + provider; compare this run's API-list USD, then total
         # tokens, with fresh winning a full tie. Keep ONE whole unit, never sum/union its buckets.
-        use_old = key in old and (key not in new or score(old[key]) > score(new[key]))
+        # RFC 0009: a saved unit from before a fix does not compete on value when the fresh scan still holds its every request.
+        use_old = key in old and (key not in new or (key not in recounted and score(old[key]) > score(new[key])))
         unit, meta = (old[key], metadata[0]) if use_old else (new[key], metadata[1])
         if use_old:
             kept.append({'day': key[0], 'provider': key[1]})
@@ -117,16 +143,32 @@ def main(run_dir, keep_dir, hosts_file=None, started_at=None, days=None, live_na
         for pair in scans.values():
             for r in (pair[index] or {}).get('meter_usage', []): usage[r[0]] = r
     meter_prices = fit_meter_prices(usage.values())
+    # RFC 0009: what a run needs to know before it may replace a saved day: which days lost logs, from when on every
+    # answering machine has a saved scan to compare with, and which machine has none.
+    live, recount = set(json.loads(live_names or '[]')), {'since': '', 'lost': set(), 'unknown': []}
     for name, (saved, fresh) in scans.items():
         if saved is None:
+            if name in live: recount['unknown'].append(name[:-5])
             continue
         current = os.path.join(run_dir, name)
-        merged, units = merge(saved, fresh, prices, meter_prices)
-        if units:
+        recounted = ()
+        if saved.get('since') and fresh.get('since'):
+            lost = lost_units(saved, fresh)
+            older = older_unit_rules(saved)
+            recounted = {(day(b['hour']), b['provider']) for b in saved['buckets'] if b['provider'] in older} - lost
+        merged, units = merge(saved, fresh, prices, meter_prices, recounted)
+        if name in live:
+            if saved.get('since') and fresh.get('since'):
+                lost |= {(u['day'], u['provider']) for u in units}
+                recount['since'] = max(recount['since'], str(saved['since'])[:19], str(fresh['since'])[:19])
+                recount['lost'] |= lost
+                if lost: merged['lost_units'] = [dict(day=d, provider=p) for d, p in sorted(lost)]
+            else: recount['unknown'].append(name[:-5])
+        if units or merged.get('lost_units'):
             with open(current, 'w') as f:
                 json.dump(merged, f, separators=(',', ':'))
-            retained.append({'machine': 'this machine' if name == 'local.json' else name[:-5],
-                             'days_kept': len({u['day'] for u in units}), 'units': units})
+            if units: retained.append({'machine': 'this machine' if name == 'local.json' else name[:-5],
+                                       'days_kept': len({u['day'] for u in units}), 'units': units})
     if hosts_file is None:  # Keep the issue #24 helper's original interface.
         print(json.dumps(retained))
         return
@@ -180,7 +222,8 @@ def main(run_dir, keep_dir, hosts_file=None, started_at=None, days=None, live_na
             row['days_kept'] = len({u['day'] for u in row['units']})
         summaries.append({k: entry[k] for k in ('machine', 'retired_at', 'last_scan_at')} |
                          {'days_kept': len({u['day'] for u in units})})
-    print(json.dumps({'retained': retained, 'retired': summaries, 'conflicts': conflicts}))
+    print(json.dumps({'retained': retained, 'retired': summaries, 'conflicts': conflicts,
+                      'recount': dict(recount, lost=[dict(day=d, provider=p) for d, p in sorted(recount['lost'])])}))
 
 
 if __name__ == '__main__':

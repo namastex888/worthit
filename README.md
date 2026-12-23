@@ -52,7 +52,7 @@ and class in `scan_errors`. Either a scan error or missing prices in a current a
 `weekly` unsafe. Exit 3 still saves and prints the checkpoint. `--allow-partial` changes only the exit.
 
 The first updating scan adds nullable pricing flags to the daily ledgers and allowance observations.
-Older saved days keep their dollars and unknown coverage on rescan. A monthly or daily flag of 1
+Older saved days keep their dollars and unknown coverage on rescan, unless they are recounted (see **older count** below). A monthly or daily flag of 1
 means **at least**. Monthly weekly limits and changes require measured observations with known
 complete pricing. Released older builds stop saving daily rows on the upgraded store. Use the
 updated CLI on every machine that writes to that store. A newer schema produces a warning.
@@ -110,6 +110,7 @@ worthit get                      # sections of the last run, no scan
 worthit get plans                # one section; dots walk in: plans.0.usd_per_full_week
 worthit days --group month --by tool             # daily history, grouped: day|week|month by total|tool|model
 worthit days --since 2026-11-01 --by model
+worthit days restore                           # undo a recount of saved days (worthit days recount allows it again)
 worthit sql "SELECT day, SUM(api_usd) FROM day_provider GROUP BY day"   # one read-only SELECT on the local store
 worthit projects                 # saved per-project/model usage and project PR costs, no scan
 worthit schema                   # tables and columns, with meanings
@@ -127,8 +128,14 @@ lookups never read or write your store, even when it is missing or unreadable.
 
 Stored usage never decreases on rescan because tools prune their logs. Each usage
 field in `day_provider`, `day_model` and `history.json` keeps its maximum on every
-day. Later price cuts or dedupe fixes cannot lower days already stored; higher
-values still increase them. Git PR and commit counts keep their independent
+day. A later price cut never lowers a day already stored; higher
+values still increase it. When a release fixes a count, days saved before it are marked
+**older count** and no longer compared. If every machine answered and none of a day's logs
+is gone, the next run recounts it, and the report says which days changed and why. The old
+days are first copied to `~/.worthit/days-before-recount.json`; `worthit days restore` puts
+them back and stops recounting, `worthit days recount` allows it again. A day that lost logs
+keeps its numbers and its mark. A run reads 21 days back; `worthit --days 45` reaches
+further and can recount older days whose logs are still there. Git PR and commit counts keep their independent
 14-day, per-metric coverage rules. A complete PR scan recounts saved SQLite days
 covered from local midnight using the deduplicated PRs, including days that now
 have zero PRs. Saved machines with usage or unreadable saved scans stay left out

@@ -1,3 +1,4 @@
+import { savedDayNotes } from './saved-days.mjs';
 import { floorLabel, errorDetail } from './evidence.mjs';
 import { retirementBlocks, firstMeasuredAt } from './hosts.mjs';
 // worthit blocks: each function takes the week's data (and a few agent-written props) and returns ANSI lines.
@@ -210,14 +211,16 @@ export const blocks = {
         for (const k of keys) { const x = at(mo, k), v = x ? x.api_usd_used : 0, e = Math.max(x ? 1 : 0, Math.round(v / max * H * 8)), full = Math.floor(e / 8), rem = e % 8, top = full + (rem ? 1 : 0);
           if (r < full) cell += fg(color(k), '█'.repeat(bw)) + ' ';
           else if (r === full && rem) cell += fg(color(k), part[rem].repeat(bw)) + ' ';
-          else if (r === top && x) cell += bold(w(mid((x.has_unpriced === 1 ? '≥' : '') + short(v), slot)));
+          else if (r === top && x) cell += bold(w(mid((x.older_count_days ? '~' : x.has_unpriced === 1 ? '≥' : '') + short(v), slot)));
           else cell += ' '.repeat(slot); }
         line += cell + ' '.repeat(g - slot * keys.length); }
       lines.push(line);
     }
-    lines.push(' '.repeat(axis) + months.map(mo => keys.map(k => { const x = at(mo, k); return x ? bold(fg(color(k), mid((x.has_unpriced === 1 ? '≥' : '') + (x.used_times_plan_price >= 100 ? Math.round(x.used_times_plan_price) : x.used_times_plan_price) + '×', slot))) : ' '.repeat(slot); }).join('') + ' '.repeat(g - slot * keys.length)).join(''));
+    lines.push(' '.repeat(axis) + months.map(mo => keys.map(k => { const x = at(mo, k); return x ? bold(fg(color(k), mid((x.older_count_days ? '~' : x.has_unpriced === 1 ? '≥' : '') + (x.used_times_plan_price >= 100 ? Math.round(x.used_times_plan_price) : x.used_times_plan_price) + '×', slot))) : ' '.repeat(slot); }).join('') + ' '.repeat(g - slot * keys.length)).join(''));
     lines.push(' '.repeat(axis) + months.map(mo => { const days = Math.max(...keys.map(k => (at(mo, k) || {}).days_tracked || 0)); return w(mo) + d(' · ' + days + ' days') + ' '.repeat(Math.max(0, g - mo.length - (' · ' + days + ' days').length)); }).join(''));
-    if (ms.some(x => x.has_unpriced === 1)) lines.push(d('≥  at least · some model prices missing'));
+    if (ms.some(x => x.has_unpriced === 1 && !x.older_count_days)) lines.push(d('≥  at least · some model prices missing'));
+    if (ms.some(x => x.older_count_days)) lines.push(d('~  older count · holds days saved before a later fix, not compared'));
+    for (const note of savedDayNotes(D)) lines.push(...wrap(note, inner - 2).map((line, i) => (i ? '  ' : fg(C.gold, '! ')) + m(line)));
     return box('MONTH BY MONTH', lines, W, C.cx, "API value used · under each bar: × that plan's monthly price");
   },
   ModelMix(D) {                     // one row of bars per model, one bar per week, all on the same scale: no crossing lines

@@ -69,7 +69,7 @@ try {
   ]) check(name, run([path.join(folder, 'controls.mjs'), name, now, hour], { ...env, TZ: tz, WORTHIT_HOME: path.join(tmp, name) }));
   const schema = cli(['schema']);
   assert.match(schema.day_model.about, /UTC day.*never decreases.*MAX/);
-  assert.match(schema.day_model.about, /price cuts or dedupe fixes cannot lower/);
+  assert.match(schema.day_model.about, /before a counting fix.*is recounted when.*no log of the day is gone.*price cut never lowers a stored day/);
   assert.match(schema.day_provider.about, /local day.*never decreases.*MAX/);
   assert.match(schema.day.about, /14-day window.*sources answered.*MAX.*outside/);
   expected.done();

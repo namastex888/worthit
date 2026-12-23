@@ -5,7 +5,7 @@
 //   worthit hosts roots help   private registration only; declared-root machines use saved data only
 //   worthit hosts · worthit hosts retire <machine> [--since YYYY-MM-DD] · worthit hosts unretire <machine>
 //   worthit projects              saved project/model usage and project PR costs; no scan or network
-//   worthit get [section] · worthit days [--since D --until D --group day|week|month --by total|tool|model] · worthit sql "SELECT …" · worthit schema · worthit --skill
+//   worthit get [section] · worthit days [--since D --until D --group day|week|month --by total|tool|model] · worthit days restore|recount · worthit sql "SELECT …" · worthit schema · worthit --skill
 //   worthit share [allowance|open|models|value|ranking|waste|"anything"]   an X-ready post and card image from your last run
 //   worthit weekly [--hosts all|none|a,b] [--allow-partial] [--no-files]   fresh headless allowance checkpoint (exit 0 safe, 3 unsafe, 1 no result)
 //   worthit --demo (the whole run on sample data) · worthit install-skill (adds the agent skill to your coding agents)
@@ -32,6 +32,7 @@ import { rootsCommand, sourceRootPolicy } from '../src/source-roots.mjs';
 import { query, runForAgent, QUERY_COMMANDS, normalizeDemoArgs } from '../src/query.mjs';
 import { projectsResult, projectsText } from '../src/projects.mjs';
 import { floorLabel } from '../src/evidence.mjs';
+import { savedDayNotes } from '../src/saved-days.mjs';
 import { dataForAgent, redactProjects } from '../src/project-privacy.mjs';
 import { deliveryText, cardSpec, customSpec, renderCardImage, barCells, validPng } from '../src/card.mjs';
 import { copyImageToClipboard } from '../src/clipboard.mjs';
@@ -302,7 +303,7 @@ function writeFiles(spec) {
     '## Last 7 days', '', `- Output tokens: ${fmtTok(DATA.totals.output_tokens)}${DATA.totals.output_tokens_change_pct == null ? ' (not compared)' : ` (${DATA.totals.output_tokens_change_pct > 0 ? '+' : ''}${DATA.totals.output_tokens_change_pct}% vs the 7 days before)`}`, `- API value used: ${Object.keys(DATA.unpriced_models_output_tokens || {}).length ? 'at least ' : ''}${usd(DATA.totals.api_value_usd)}${DATA.totals.api_value_change_pct == null ? ' (not compared)' : ''}`,
     ...(DATA.git ? [`- Merged PRs: ${DATA.git.coverage?.prs ? '' : 'at least '}${DATA.git.merged_prs} · commits: ${DATA.git.coverage?.commits ? '' : 'at least '}${DATA.git.commits} · repos: ${DATA.git.repos}`, `- Cost per merged PR: ${DATA.git.usd_per_merged_pr == null ? 'n/a' : '$' + DATA.git.usd_per_merged_pr.toFixed(2)}${usageCostWithheld(DATA) ? ' (partial usage; not compared)' : DATA.git.coverage?.prs ? '' : ' (partial PR count; not compared)'}`] : []),
     `- Level ${DATA.game.level} (${DATA.game.title}), ${DATA.game.xp.toLocaleString('en-US')} XP, ${DATA.game.streak_days}-day streak`, '',
-    '## Month by month', '', '| Month | Plan | Days tracked | API value used | × monthly plan price | Measured weekly limit |', '|---|---|---|---|---|---|', ...(DATA.months || []).map(x => `| ${x.month} | ${x.plan} | ${x.days_tracked} | ${x.has_unpriced === 1 ? 'at least ' : ''}${usd(x.api_usd_used)} | ${x.has_unpriced === 1 ? 'at least ' : ''}${x.used_times_plan_price}× | ${x.weekly_limit_usd != null ? usd(x.weekly_limit_usd) : ''} |`), '',
+    '## Month by month', '', '| Month | Plan | Days tracked | API value used | × monthly plan price | Measured weekly limit |', '|---|---|---|---|---|---|', ...(DATA.months || []).map(x => `| ${x.month} | ${x.plan} | ${x.days_tracked} | ${x.older_count_days ? 'older count ' : x.has_unpriced === 1 ? 'at least ' : ''}${usd(x.api_usd_used)} | ${x.older_count_days ? 'older count ' : x.has_unpriced === 1 ? 'at least ' : ''}${x.used_times_plan_price}× | ${x.weekly_limit_usd != null ? usd(x.weekly_limit_usd) : ''} |`), '', ...savedDayNotes(DATA).map(x => '- ' + x), ...(savedDayNotes(DATA).length ? [''] : []),
     ...(DATA.model_mix ? ['## Model mix', '', `Share of output tokens per 7-day block (${DATA.model_mix.weeks.join(', ')}).`, '', '| Model | Weights | ' + DATA.model_mix.weeks.join(' | ') + ' | vs last week |', '|---|---|' + DATA.model_mix.weeks.map(() => '---|').join('') + '---|',
       ...[...DATA.model_mix.series, DATA.model_mix.open, DATA.model_mix.closed].map(s => `| ${s.model} | ${s.open == null ? '' : s.open ? 'open' : 'closed'} | ${s.share_pct.map(v => v + '%').join(' | ')} | ${s.change_pts == null ? '' : (s.change_pts > 0 ? '+' : '') + s.change_pts + ' pts'} |`), '', DATA.model_mix.open_rule + '.', ''] : []),
     '## Events this week', '', '| Date | Provider | Type | What happened | Source |', '|---|---|---|---|---|', ...(DATA.events || []).map(e => `| ${e.date} | ${e.provider} | ${e.type} | ${e.title} | ${e.source} |`), '',

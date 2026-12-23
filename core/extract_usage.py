@@ -1289,7 +1289,9 @@ def meter_usage():
             failed(e)
     return out
 
-res = {'host': HOST, 'generated_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(NOW)), 'days': DAYS, 'since': CUT_TS}
+# RFC 0009: the counting rules of this extractor. The same number as "version" in rules.json (a remote machine gets this file alone).
+RULES_VERSION = 2
+res = {'rules_version': RULES_VERSION, 'host': HOST, 'generated_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(NOW)), 'days': DAYS, 'since': CUT_TS}
 agy_info = {}
 for name, fn in (('claude', claude), ('codex', codex), ('antigravity', antigravity), ('alex', alex)):
     reader = name
