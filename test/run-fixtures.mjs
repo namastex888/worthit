@@ -103,6 +103,7 @@ const required = [
   'google-ledger-unproven-history',
   'waste-measured',
   'step-lines',
+  'demo-exit',
 ];
 // Per-fixture wall-time budget in ms; every fixture not listed gets the default.
 const budgets = { 'git-source-coverage': 180000 }, defaultBudget = 120000;

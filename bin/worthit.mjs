@@ -488,7 +488,7 @@ function Main({ cfg }) {
       const tablesNow = () => setPast(p => [...p, { kind: 'panel', id: 'tables', label: 'YOUR WEEK', who: 'your data', spec: builtin(), done: { secs: null } }]);
       const writing = () => ({ ...blank(), textOnly: true, label: 'SUMMARY' });
       if (DEMO) { tablesNow(); setDash(writing()); st(setDash)('drawing', 'placing Verdict'); setTimeout(() => st(setDash)('drawing', 'placing Summary'), 900);
-        setTimeout(() => { const sp = demoSpec(builtin(), DATA); setDash(finish({ ...writing(), spec: sp, show: textOnly(sp), n: 15 }, { secs: '6.2' })); if (!TTY) setTimeout(exit, 300); }, 1900); }
+        setTimeout(() => { const sp = demoSpec(builtin(), DATA); setDash(finish({ ...writing(), spec: sp, show: textOnly(sp), n: 15 }, { secs: '6.2' })); if (!TTY || !agent) setTimeout(exit, 300); }, 1900); }
       else if (!agent) setTimeout(() => { setDash(finish({ ...blank(), spec: builtin() }, { secs: null })); setTimeout(exit, 300); }, 120);
       else { const key = reportKey(agent), rc = FRESH ? null : readReport();
         if (rc && sameReport(rc.key, key) && ready(rc.spec)) {        // nothing material changed since the saved report: show it, do not call the model
