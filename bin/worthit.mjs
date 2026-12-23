@@ -341,7 +341,7 @@ const mid = (s, n) => s.length <= n ? s : s.slice(0, Math.floor(n * .45)) + '…
 function StepLine({ s, i, total, f, wd = W }) {
   const head = `Step ${i + 1} of ${total} · ${s.title}`;
   if (s.state === 'wait') return h(Text, { dimColor: true }, '· ' + head);
-  if (s.state === 'done') return h(Box, { flexDirection: 'column', marginBottom: 1 }, h(Text, {}, fg(C.cx, '✓') + ' ' + bold(w(head)) + d('  ' + s.secs + 's')), h(Text, { wrap: 'truncate-end' }, s.lines.map(l => '  ' + l).join('\n')));
+  if (s.state === 'done') return h(Box, { flexDirection: 'column', marginBottom: 1 }, h(Text, {}, fg(C.cx, '✓') + ' ' + bold(w(head)) + d('  ' + s.secs + 's')), h(Box, { paddingLeft: 2 }, h(Text, {}, s.lines.join('\n'))));     // wrap: truncate-end cuts the whole text at its first long line
   return h(Box, { flexDirection: 'column', marginBottom: 1 },
     h(Text, { wrap: 'truncate-end' }, fg(GOLD, FR[f % 10]) + ' ' + bold(w(head)) + '  ' + (s.pct == null ? d('working') : bar(s.pct, 1, 28, C.cl, C.pink) + ' ' + w(lpad(Math.round(s.pct * 100) + '%', 4))) + d('  ' + Math.round((Date.now() - s.t0) / 1000) + 's')),
     h(Text, { dimColor: true, wrap: 'truncate-end' }, '  ⎿ ' + mid(s.detail || 'starting', wd - 6)));     // one line: exactly what is being read right now
@@ -505,7 +505,7 @@ function Main({ cfg }) {
     return () => clearInterval(t); }, []);
   const collected = past.some(p => p.kind === 'steps');
   return h(Box, { flexDirection: 'column', marginTop: 1 },
-    h(Static, { items: past, style: { width: W } }, it => it.kind === 'steps' ? h(Box, { key: it.id, flexDirection: 'column' }, ...it.steps.map((s, i) => h(StepLine, { key: i, s, i, total: it.steps.length, f: 0 })))
+    h(Static, { items: past, style: { width: W } }, it => it.kind === 'steps' ? h(Box, { key: it.id, flexDirection: 'column', width: Math.min(W, cols) }, ...it.steps.map((s, i) => h(StepLine, { key: i, s, i, total: it.steps.length, f: 0 })))
       : h(Box, { key: it.id, flexDirection: 'column', marginBottom: 1 }, h(Title, { label: it.label || (it.id === 'dash' ? 'YOUR WEEK' : '› ' + it.q), live: it, f: 0, who: it.who || who }), it.show === false ? null : it.lines ? h(Text, {}, it.lines.join('\n')) : h(View, { spec: it.show || it.spec, k: it.id }))),
     collected ? null : h(Box, { flexDirection: 'row' }, h(Box, { flexDirection: 'column', width: showPet ? cols - PETW - 1 : undefined, flexShrink: 1 }, ...steps.map((s, i) => h(StepLine, { key: i, s, i, total: steps.length, f, wd: showPet ? Math.min(W, cols - PETW - 1) : W }))), showPet && !fail ? petBox() : null),
     fail ? h(Text, { color: 'red' }, '✖ ' + fail) : null,
