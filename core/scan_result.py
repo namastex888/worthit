@@ -34,7 +34,7 @@ def normalize_alex_bridges(scan):
             sid = b['session']
             moved[index] = (b['provider'], sid)
             affected.update((moved[index], ('alex', sid)))
-            b['provider'] = 'alex'
+            b['bridged_from'], b['provider'] = b['provider'], 'alex'
     if not moved:
         return
 

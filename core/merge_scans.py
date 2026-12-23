@@ -143,28 +143,37 @@ def main(run_dir, keep_dir, hosts_file=None, started_at=None, days=None, live_na
         for pair in scans.values():
             for r in (pair[index] or {}).get('meter_usage', []): usage[r[0]] = r
     meter_prices = fit_meter_prices(usage.values())
-    # RFC 0009: what a run needs to know before it may replace a saved day: which days lost logs, from when on every
-    # answering machine has a saved scan to compare with, and which machine has none.
-    live, recount = set(json.loads(live_names or '[]')), {'since': '', 'lost': set(), 'unknown': []}
+    # RFC 0009: what a run needs to know before it may replace a saved day: which days lost logs, from when on every answering
+    # machine's scan covers whole days ("since"), and from when on each has a scan of before to compare with ("compared").
+    # A scan that reaches further back than the one before it, or is a machine's first, proves nothing about its older days:
+    # comparing it with itself on the next run would hide a log that was gone already. So it carries `compared_from`.
+    live, recount = set(json.loads(live_names or '[]')), {'since': '', 'compared': '', 'lost': set()}
     for name, (saved, fresh) in scans.items():
-        if saved is None:
-            if name in live: recount['unknown'].append(name[:-5])
-            continue
         current = os.path.join(run_dir, name)
+        compared = None
+        if fresh.get('since'):
+            compared = str(saved.get('compared_from') or saved['since'])[:19] if saved and saved.get('since') else str(fresh.get('generated_at') or '9999')[:19]
+            if name in live:
+                recount['since'] = max(recount['since'], str(fresh['since'])[:19])
+                recount['compared'] = max(recount['compared'], compared)
+        elif name in live: recount['since'] = '9999-12-31T00:00:00'      # a scan without a start covers no day for certain
+        carry = compared is not None and compared > str(fresh['since'])[:19]
+        if saved is None:
+            if carry and name in live:
+                with open(current, 'w') as f: json.dump(dict(fresh, compared_from=compared), f, separators=(',', ':'))
+            continue
         recounted = ()
         if saved.get('since') and fresh.get('since'):
             lost = lost_units(saved, fresh)
             older = older_unit_rules(saved)
             recounted = {(day(b['hour']), b['provider']) for b in saved['buckets'] if b['provider'] in older} - lost
         merged, units = merge(saved, fresh, prices, meter_prices, recounted)
-        if name in live:
-            if saved.get('since') and fresh.get('since'):
-                lost |= {(u['day'], u['provider']) for u in units}
-                recount['since'] = max(recount['since'], str(saved['since'])[:19], str(fresh['since'])[:19])
-                recount['lost'] |= lost
-                if lost: merged['lost_units'] = [dict(day=d, provider=p) for d, p in sorted(lost)]
-            else: recount['unknown'].append(name[:-5])
-        if units or merged.get('lost_units'):
+        if name in live and saved.get('since') and fresh.get('since'):
+            lost |= {(u['day'], u['provider']) for u in units}
+            recount['lost'] |= lost
+            if lost: merged['lost_units'] = [dict(day=d, provider=p) for d, p in sorted(lost)]
+        if carry: merged['compared_from'] = compared
+        if units or merged.get('lost_units') or carry:
             with open(current, 'w') as f:
                 json.dump(merged, f, separators=(',', ':'))
             if units: retained.append({'machine': 'this machine' if name == 'local.json' else name[:-5],

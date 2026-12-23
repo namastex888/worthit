@@ -14,7 +14,7 @@ import { collectDeliveryEvidence } from './delivery-forges.mjs';
 import { roundPercent } from './percent.mjs';
 import { readHosts, writeHosts, activeHosts, retirementBlocks, retirementStatement } from './hosts.mjs';
 import { copyFileAtomic, writeFileAtomic, cleanSavedTemps } from './atomic.mjs';
-import { RULES_VERSION, readSavedDays, planRecount, olderDays, readCopy, copySavedDays, savedDaysReport, savedDayNotes, ensureRulesColumn, applyRecount } from './saved-days.mjs';
+import { RULES_VERSION, readSavedDays, planRecount, olderDays, copySavedDays, recordRecount, savedDaysReport, savedDayNotes, ensureRulesColumn, applyRecount, historyFollowed } from './saved-days.mjs';
 import { unreadCoverage, saveRootCoverage, sourceRootPolicy, rootHash } from './source-roots.mjs';
 
 export const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
@@ -836,32 +836,39 @@ export function buildData(report, g, cfg, scanInfo) {
   for (const [k, old] of Object.entries(hist.days)) if (!agg[k]) agg[k] = { out: old.out || 0, usd: old.usd || 0, prs: 0, commits: 0 };
   const oldValue = (k, f) => (hist.days[k] || {})[f] || 0;
   // RFC 0009: which saved days were counted before a later fix, and which of them this run can recount.
-  const dp = {}; for (const a of act) { const k = dayKey(a.t) + '|' + (a.provider === 'antigravity' ? 'google' : a.provider), o = dp[k] = dp[k] || { usd: 0, out: 0, req: 0, flag: 0 }; o.flag = a.has_unpriced == null || o.flag == null ? null : Math.max(o.flag, +a.has_unpriced); o.usd += a.usd || 0; o.out += a.output || 0; o.req += a.requests || 0; }
-  const freshDays = { day_provider: new Map(Object.entries(dp).map(([k, o]) => { const [day, provider] = k.split('|'); return [k, { day, provider, api_usd: o.usd, output_tokens: o.out, requests: o.req, has_unpriced: o.flag }]; })),
-    day_model: new Map((report.model_days || []).map(r => { const provider = r.provider === 'antigravity' ? 'google' : r.provider; return [[r.day, r.model, provider].join('|'), { day: r.day, model: r.model, provider, api_usd: r.usd, output_tokens: r.output, has_unpriced: r.has_unpriced == null ? null : +r.has_unpriced }]; })) };
+  const toolOf = p => p === 'antigravity' ? 'google' : p, dp = {}, beforeFix = { day_provider: new Map(), day_model: new Map() };
+  for (const a of act) { const k = dayKey(a.t) + '|' + toolOf(a.provider), o = dp[k] = dp[k] || { usd: 0, out: 0, req: 0, flag: 0, hours: 0 }; o.flag = a.has_unpriced == null || o.flag == null ? null : Math.max(o.flag, +a.has_unpriced); o.usd += a.usd || 0; o.out += a.output || 0; o.req += a.requests || 0; o.hours++; }
+  const freshDays = { day_provider: new Map(Object.entries(dp).map(([k, o]) => { const [day, provider] = k.split('|'); return [k, { day, provider, api_usd: o.usd, output_tokens: o.out, requests: o.req, has_unpriced: o.flag, hours: o.hours }]; })),
+    day_model: new Map((report.model_days || []).map(r => { const provider = toolOf(r.provider); return [[r.day, r.model, provider].join('|'), { day: r.day, model: r.model, provider, api_usd: r.usd, output_tokens: r.output, has_unpriced: r.has_unpriced == null ? null : +r.has_unpriced }]; })) };
+  for (const b of report.before_fix || []) for (const [table, key] of [['day_provider', [dayKey(Date.parse(b.hour + ':00:00Z')), b.provider]], ['day_model', [b.hour.slice(0, 10), b.model, b.provider]]]) {
+    const row = beforeFix[table].get(key.join('|')) || {}, x = row[b.issue] ||= { api_usd: 0, output_tokens: 0, requests: 0 }; x.api_usd += b.usd; x.output_tokens += b.output; x.requests += b.requests; beforeFix[table].set(key.join('|'), row); }
   let savedRows; try { savedRows = readSavedDays(HOME); } catch (e) { audit('note', e.message); throw e; }
-  const evidence = scanInfo.recount, lostDays = new Set((evidence?.lost || []).map(u => u.day + '|' + (u.provider === 'antigravity' ? 'google' : u.provider)));
-  const everyLog = answered && !scanErrors.length && !!evidence?.since && !evidence.unknown.length, comparableFrom = Date.parse((evidence?.since || '') + 'Z');
-  const localDayWhole = (day, provider) => { const start = +new Date(day + 'T00:00:00');
-    return start >= comparableFrom && !retired.some(r => !(Date.parse(r.last_scan_at) < start)) && !lostDays.has(day + '|' + provider) && !lostDays.has(day + '|alex'); };
+  // A run that stopped between the database and history.json left the recounted history rows there.
+  for (const [day, h] of Object.entries(savedRows.done.history || {})) if (hist.days[day]) Object.assign(hist.days[day], h);
+  const evidence = scanInfo.recount, lostDays = new Set((evidence?.lost || []).map(u => u.day + '|' + toolOf(u.provider)));
+  const everyLog = answered && !scanErrors.length && !!evidence?.since, wholeFrom = Date.parse((evidence?.since || '') + 'Z'), comparedFrom = Date.parse((evidence?.compared || '') + 'Z');
+  // The history row of a recounted day follows the day's rows, so those rows must hold everything the history row does.
+  const historyFits = day => { const h = hist.days[day], sum = f => savedRows.day_provider.reduce((s, r) => s + (r.day === day ? r[f] || 0 : 0), 0); return !h || (sum('output_tokens') + 9 >= (h.out || 0) && sum('api_usd') + 9 >= (h.usd || 0)); };
+  const localDay = (day, provider) => { const start = +new Date(day + 'T00:00:00');
+    if (!(start >= wholeFrom) || retired.some(r => !(Date.parse(r.last_scan_at) < start)) || lostDays.has(day + '|' + provider) || lostDays.has(day + '|alex') || !historyFits(day)) return false;
+    return start >= comparedFrom ? 'compared' : 'alone'; };
   // a day_model row is on a UTC day: both local days it can touch must be whole
-  const mayRecount = (table, day, provider) => everyLog && (table === 'day_provider' ? [day] : [...new Set([dayKey(Date.parse(day + 'T00:00:00Z')), dayKey(Date.parse(day + 'T23:59:59Z'))])]).every(k => localDayWhole(k, provider));
-  const recountPlan = planRecount(savedRows, freshDays, mayRecount);
-  const daysCopy = copySavedDays(HOME, savedRows, hist, recountPlan, now) || readCopy(HOME);
-  if (recountPlan.replaced.day_provider.size + recountPlan.replaced.day_model.size) audit('write', tilde(path.join(HOME, 'days-before-recount.json')) + '  (saved days as they were before the recount; worthit days restore puts them back)');
-  D.saved_days = savedDaysReport(recountPlan, daysCopy, savedRows.recount);
-  // The history row of a recounted day follows the day's rows, when those rows held everything the history row did.
+  const mayRecount = (table, day, provider) => { if (!everyLog) return false;
+    const sure = (table === 'day_provider' ? [day] : [...new Set([dayKey(Date.parse(day + 'T00:00:00Z')), dayKey(Date.parse(day + 'T23:59:59Z'))])]).map(k => localDay(k, provider));
+    return sure.includes(false) ? false : sure.includes('alone') ? 'alone' : 'compared'; };
+  const recountPlan = planRecount(savedRows, freshDays, beforeFix, mayRecount), recounted = recordRecount(savedRows.done, recountPlan, now);
+  if (copySavedDays(HOME, savedRows, hist, recountPlan)) audit('write', tilde(path.join(HOME, 'days-before-recount.json')) + '  (saved days as they were before the recount; worthit days restore puts them back)');
+  D.saved_days = savedDaysReport(recountPlan, recounted, savedRows.recount);
   const recountedHistory = {}; for (const day of new Set([...recountPlan.replaced.day_provider.values()].map(x => x.before.day))) {
-    const rows = savedRows.day_provider.filter(r => r.day === day), before = f => rows.reduce((s, r) => s + (r[f] || 0), 0), h = hist.days[day];
-    if (h && (before('output_tokens') + 9 < (h.out || 0) || before('api_usd') + 9 < (h.usd || 0))) { recountPlan.older.day_provider.push(...[...recountPlan.replaced.day_provider.values()].filter(x => x.before.day === day && x.rules.length).map(x => ({ day, provider: x.before.provider, rules: x.rules }))); continue; }
-    const final = new Map(rows.map(r => [r.provider, r]));
+    const final = new Map(savedRows.day_provider.filter(r => r.day === day).map(r => [r.provider, r]));
     for (const r of freshDays.day_provider.values()) if (r.day === day) { const s = final.get(r.provider); final.set(r.provider, s ? { api_usd: Math.max(s.api_usd || 0, r.api_usd), output_tokens: Math.max(s.output_tokens || 0, r.output_tokens) } : r); }
     for (const { before: b, after } of recountPlan.replaced.day_provider.values()) if (b.day === day) { if (after) final.set(b.provider, after); else final.delete(b.provider); }
     recountedHistory[day] = { out: Math.round([...final.values()].reduce((s, r) => s + (r.output_tokens || 0), 0)), usd: Math.round([...final.values()].reduce((s, r) => s + (r.api_usd || 0), 0)) };
   }
   const olderUsd = olderDays(recountPlan.older.day_provider, 'usd');
-  for (const [k, o] of Object.entries(agg)) hist.days[k] = { out: Math.max(Math.round(o.out), oldValue(k, 'out')), usd: Math.max(Math.round(o.usd), oldValue(k, 'usd')), prs: Math.max(o.prs, gitCovered(k, 'prs') ? 0 : oldValue(k, 'prs')), commits: Math.max(o.commits, gitCovered(k, 'commits') ? 0 : oldValue(k, 'commits')), ...recountedHistory[k] };
-  fs.mkdirSync(HOME, { recursive: true }); writeFileAtomic(historyFile, JSON.stringify(hist)); audit('write', tilde(historyFile) + `  (${Object.keys(hist.days).length} daily rows)`);
+  for (const [k, o] of Object.entries(agg)) hist.days[k] = { out: Math.max(Math.round(o.out), oldValue(k, 'out')), usd: Math.max(Math.round(o.usd), oldValue(k, 'usd')), prs: Math.max(o.prs, gitCovered(k, 'prs') ? 0 : oldValue(k, 'prs')), commits: Math.max(o.commits, gitCovered(k, 'commits') ? 0 : oldValue(k, 'commits')) };
+  fs.mkdirSync(HOME, { recursive: true }); writeFileAtomic(historyFile, JSON.stringify(hist)); for (const [day, h] of Object.entries(recountedHistory)) Object.assign(hist.days[day], h);      // on disk only once the database holds the recount
+  audit('write', tilde(historyFile) + `  (${Object.keys(hist.days).length} daily rows)`);
   // delivery: what the merged pull requests were (title prefix), ranked, and how features and their cost moved day by day, week by week, month by month
   if (g && g.kinds && g.kinds.length) {
     const K = g.kinds, count = rs => { const c = { prs: rs.length }; for (const [, k] of rs) c[k] = (c[k] || 0) + 1; return c; }, between = (a, b) => K.filter(([t]) => t >= a && t < b);
@@ -919,7 +926,7 @@ export function buildData(report, g, cfg, scanInfo) {
       if (version < 1) db.exec("INSERT OR REPLACE INTO meta (k,v) VALUES ('store_schema_version','1')");
     }
     ensureRulesColumn(db);
-    applyRecount(db, recountPlan);
+    applyRecount(db, recountPlan, recounted, recountedHistory);
     // Stored usage keeps per-field maxima outside a recount; Git has independent coverage. A new row gets this run's rules version, a saved one keeps its own.
     const upP = db.prepare(`INSERT INTO day_provider (day, provider, api_usd, output_tokens, requests, has_unpriced, rules_version) VALUES (?, ?, ?, ?, ?, ?, ${RULES_VERSION}) ON CONFLICT (day, provider) DO UPDATE SET has_unpriced = MAX(has_unpriced, excluded.has_unpriced), api_usd = MAX(api_usd, excluded.api_usd), output_tokens = MAX(output_tokens, excluded.output_tokens), requests = MAX(requests, excluded.requests)`);
     const upD = db.prepare('INSERT INTO day (day, prs, commits) VALUES (?, ?, ?) ON CONFLICT (day) DO UPDATE SET prs = CASE WHEN ? THEN excluded.prs ELSE MAX(prs, excluded.prs) END, commits = CASE WHEN ? THEN excluded.commits ELSE MAX(commits, excluded.commits) END');
@@ -940,6 +947,7 @@ export function buildData(report, g, cfg, scanInfo) {
     for (const r of report.model_days || []) upM.run(r.day, r.model, r.provider === 'antigravity' ? 'google' : r.provider,
       r.output, r.usd, r.has_unpriced == null ? null : +r.has_unpriced);
     db.exec('COMMIT');
+    if (Object.keys({ ...recountedHistory, ...savedRows.done.history }).length) { writeFileAtomic(historyFile, JSON.stringify(hist)); historyFollowed(db); }
     const lim = {}; for (const r of db.prepare("SELECT substr(day, 1, 7) AS month, provider, ROUND(AVG(usd_per_full_week)) AS v, COUNT(*) AS n FROM plan_value WHERE proof = 'measured' AND has_unpriced = 0 GROUP BY 1, 2").all()) lim[r.month + '|' + r.provider] = r;
     const prd = {}; for (const r of db.prepare('SELECT substr(day, 1, 7) AS month, SUM(prs) AS prs, SUM(commits) AS commits FROM day GROUP BY 1').all()) prd[r.month] = r;
     months = db.prepare('SELECT * FROM month ORDER BY month DESC, api_usd DESC').all().filter(r => PLAN[r.provider]).map(r => { const perMonth = report.prices.plan_usd_per_week[r.provider] * 52 / 12, l = lim[r.month + '|' + r.provider];
@@ -986,9 +994,11 @@ export function buildData(report, g, cfg, scanInfo) {
   const keys = Object.keys(hist.days).sort(), xp = keys.reduce((s, k) => s + Math.round(hist.days[k].out / 1e5) + 25 * hist.days[k].prs + 2 * hist.days[k].commits, 0), level = Math.floor(Math.sqrt(xp / 2500)) + 1;
   let streak = 0; for (let t = d0.getTime(); (hist.days[dayKey(t)] || {}).out > 0; t -= DAY) streak++;
   const old = keys.filter(k => k < dayKey(days[0])).reverse(), blocks = []; for (let i = 0; i + 7 <= old.length; i += 7) { const span = old.slice(i, i + 7), b = span.map(k => hist.days[k]); blocks.push({ older: span.some(k => olderUsd.has(k)), out: b.reduce((s, x) => s + x.out, 0), prs: b.reduce((s, x) => s + x.prs, 0), usd: b.reduce((s, x) => s + x.usd, 0) }); }
-  const bests = []; if (!rootsPresent && blocks.length) { if (D.totals.output_tokens > Math.max(...blocks.map(b => b.out))) bests.push('most tokens in a week');
+  // An older count can only be too high. This week beating one is still true for tokens, but no week is the cheapest while an earlier one may have cost less.
+  const olderOut = olderDays(recountPlan.older.day_provider, 'output'), weekHas = set => days.some(t => set.has(dayKey(t)));
+  const bests = []; if (!rootsPresent && blocks.length) { if (!weekHas(olderOut) && D.totals.output_tokens > Math.max(...blocks.map(b => b.out))) bests.push('most tokens in a week');
     if (D.git?.coverage?.prs && D.git.merged_prs > Math.max(...blocks.map(b => b.prs))) bests.push('PRs merged in a week');
-    const pc = blocks.filter(b => b.prs && !b.older).map(b => b.usd / b.prs); if (!days.some(t => olderUsd.has(dayKey(t))) && D.git?.coverage?.prs && D.git.usd_per_merged_pr != null && pc.length && D.git.usd_per_merged_pr < Math.min(...pc)) bests.push('lowest cost per PR'); }
+    const priced = blocks.filter(b => b.prs), pc = priced.map(b => b.usd / b.prs); if (!weekHas(olderUsd) && !priced.some(b => b.older) && D.git?.coverage?.prs && D.git.usd_per_merged_pr != null && pc.length && D.git.usd_per_merged_pr < Math.min(...pc)) bests.push('lowest cost per PR'); }
   D.game = { level, title: TITLES[Math.min(level - 1, TITLES.length - 1)], xp, xp_next: 2500 * level * level, streak_days: streak, days_tracked: keys.length, personal_bests: bests };
   const lastFile = path.join(HOME, 'last.json');
   try {

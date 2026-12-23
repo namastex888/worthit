@@ -606,6 +606,7 @@ meters = {}                                       # codex meter snapshots per (a
 stats = defaultdict(int)
 errors = Counter()
 
+bridged = {}      # session id -> the tool whose log held its alex requests; before #266 they were counted under that tool
 def is_alex_tier(model):
     return isinstance(model, str) and re.match(r'alex(?:-|\Z)', model, re.I) is not None
 
@@ -710,6 +711,7 @@ def claude():
                     if not nbook[prior_session]: del sessions[prior_session]   # its only booking moved: the session is not counted
                 cc = u.get('cache_creation') or {}
                 provider = 'alex' if is_alex_tier(model) else 'claude'
+                if provider == 'alex': bridged[sid] = 'claude'
                 session = (provider, sid)
                 cwd = o.get('cwd'); branch = o.get('gitBranch')
                 key = (provider, acct, model, o.get('effort') or o.get('perTurnEffort') or '', ts[:13], sid, acct, *resolve_project(cwd, logged_branch=branch), branch or ''); b = buckets[key]; before = None if m.get('model') else dict(b)
@@ -827,6 +829,7 @@ def codex():
                     if d is None: stats['codex_invalid_split'] += 1; continue
                 if not any(d.values()): continue
                 provider = 'alex' if is_alex_tier(model) else 'codex'
+                if provider == 'alex': bridged[s] = 'codex'
                 b = buckets[(provider, str(last_reset), model, effort, ts[:13], s, a, *resolve_project(cwd, repo, logged_branch=branch), branch or '')]
                 lc = 'lc_' if (lu.get('input_tokens') or d['input_tokens']) > 272000 else ''   # OpenAI long-context tier: >272K input per request
                 # input_tokens already holds cache reads and cache writes (usage.input_tokens_details is its breakdown)
@@ -1311,7 +1314,7 @@ res['token_semantics'] = {
     'output': 'output; codex and alex include reasoning, claude includes thinking', 'reasoning': 'subset of output where reported'}
 # 'account' keeps its old meaning (claude: tag, codex: reset anchor, agy: root) so merge_usage.py still works;
 # 'login' is the new per-session account tag used to split windows per account.
-res['buckets'] = [dict(provider=k[0], account=k[1], model=k[2], effort=k[3], hour=k[4], session=k[5], login=k[6], project=k[7], project_why=k[8], branch=k[9] or None, **v) for k, v in sorted(buckets.items(), key=lambda kv: tuple('' if x is None else str(x) for x in kv[0]))]
+res['buckets'] = [dict(provider=k[0], account=k[1], model=k[2], effort=k[3], hour=k[4], session=k[5], login=k[6], project=k[7], project_why=k[8], branch=k[9] or None, **({'bridged_from': bridged[k[5]]} if k[0] == 'alex' and k[5] in bridged else {}), **v) for k, v in sorted(buckets.items(), key=lambda kv: tuple('' if x is None else str(x) for x in kv[0]))]
 res['meters'] = sorted(meters.values(), key=lambda m: (str(m['resets_at']), m['slot'], m['hour']))
 res['events'] = sorted(events, key=lambda e: str(e.get('ts')))
 res['sessions'] = sorted(sessions.values(), key=lambda s: s['first'])

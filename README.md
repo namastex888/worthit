@@ -130,11 +130,12 @@ Stored usage never decreases on rescan because tools prune their logs. Each usag
 field in `day_provider`, `day_model` and `history.json` keeps its maximum on every
 day. A later price cut never lowers a day already stored; higher
 values still increase it. When a release fixes a count, days saved before it are marked
-**older count** and no longer compared. If every machine answered and none of a day's logs
-is gone, the next run recounts it, and the report says which days changed and why. The old
-days are first copied to `~/.worthit/days-before-recount.json`; `worthit days restore` puts
-them back and stops recounting, `worthit days recount` allows it again. A day that lost logs
-keeps its numbers and its mark. A run reads 21 days back; `worthit --days 45` reaches
+**older count** and no longer compared. If every machine answered and the
+logs still there, counted the old way, add up to everything saved for a day, the next run
+recounts it, and the report says which days changed and why. The old days are first copied
+to `~/.worthit/days-before-recount.json`; `worthit days restore` puts them back and stops
+recounting, `worthit days recount` allows it again. A day whose logs do not add up keeps
+its numbers and its mark. A run reads 21 days back; `worthit --days 45` reaches
 further and can recount older days whose logs are still there. Git PR and commit counts keep their independent
 14-day, per-metric coverage rules. A complete PR scan recounts saved SQLite days
 covered from local midnight using the deduplicated PRs, including days that now

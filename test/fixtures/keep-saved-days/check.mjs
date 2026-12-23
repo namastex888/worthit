@@ -222,7 +222,7 @@ else {const r=spawnSync(${JSON.stringify(python)},args,{stdio:'inherit'});proces
   fs.copyFileSync(path.join(fixture, 'truncated-saved.json'), path.join(corruptStore, 'run-keep/local.json'));
   const recovered = JSON.parse(run(process.execPath, ['bin/worthit.mjs', '--json', '--git', 'no', '--hosts', 'none'], { env: { ...env, WORTHIT_HOME: corruptStore, FIXTURE_SCAN_DIR: localDir } }));
   assert.deepEqual(recovered.machines_retained, [], 'truncated saved file does not abort the real run');
-  assert.deepEqual(read(path.join(corruptStore, 'run-keep/local.json')), withRootIdentity(read(path.join(localDir, 'local.json')), corruptStore), 'fresh replaces truncated saved file with exact root identity metadata');
+  assert.deepEqual(read(path.join(corruptStore, 'run-keep/local.json')), { ...withRootIdentity(read(path.join(localDir, 'local.json')), corruptStore), compared_from: read(path.join(localDir, 'local.json')).generated_at.slice(0, 19) }, 'fresh replaces truncated saved file with exact root identity metadata, and says no earlier scan was there to compare with (RFC 0009)');
 
   const sevenStore = path.join(tmp, 'seven-store'), sevenDir = path.join(tmp, 'seven-fresh');
   const cut = new Date(Date.now() - 7 * 864e5).toISOString().slice(0, 19);
