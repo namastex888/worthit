@@ -239,6 +239,9 @@ than 5%. `worthit schema` and the agent skill describe the complete JSON and tab
 `worthit projects` reads `last.json` without scanning or making a network request.
 It shows per-project API-list value, output tokens, requests, merged PRs and cost per PR;
 inside each project, models show those usage counts and their share of its API value.
+All usage of a session counts for the project of the folder it was started in. When a quarter or more
+of the Claude Code steps that name a file or folder were in other projects, a line under it says so
+(`work_elsewhere` in the JSON): its cost can be too high and theirs too low. No number moves.
 A terminal gets a table; piped output is JSON, with the `projects` block plus `week`,
 `generated_at`, `machines_missing`, `machines_left_out`, `machines_retained` and
 `machines_retired`. `worthit get projects` reads the same saved block. `worthit projects --demo`
@@ -443,7 +446,7 @@ unchanged. The store is `~/.worthit/` (or `WORTHIT_HOME`):
 | `run-keep/<alias>.json` | Latest active scan, merged with saved whole-day/provider winners |
 | `run-keep/retired/<alias>.json` | Frozen snapshot moved at retirement; no run changes it; unretire restores its bytes |
 | `history.json`, `worthit.db` | Daily usage and git history; the database also holds plan values, weekly checkpoints and 12 weeks of merged PR evidence in `pr_evidence` (disabled by `WORTHIT_NO_CACHE`) |
-| `scan-cache.db` | Per-machine scan cache. `folder_project` remembers projects by folder. `claude_identity` remembers salted account and organization tags by transcript path. Deleting the cache makes the next scan use each Claude home's current login. |
+| `scan-cache.db` | Per-machine scan cache. For Claude Code it also holds the folders a request worked in, never file names or commands. `folder_project` remembers projects by folder. `claude_identity` remembers salted account and organization tags by transcript path. Deleting the cache makes the next scan use each Claude home's current login. |
 | `last.json`, `weeks/` | Last run and weekly meter reports/ledger |
 
 Run JSON and weekly JSON include `machines_retired: [{machine, retired_at, last_scan_at,

@@ -306,7 +306,7 @@ def file_present(p, label):
 # ---------------- per-file cache: a log file that has not changed is not read again ----------------
 # The selected store's scan-cache.db keeps, per log file, only the few fields the scanner uses from each relevant line (no prompts, no code).
 # Unchanged file (same size and time) -> replayed from the cache. File that only grew -> only the new lines are read.
-CACHE_VER = 3                                     # 3: model-less Claude rows that are not assistant replies are left out (#191)
+CACHE_VER = 4                                     # 4: folders a Claude request's tool calls name (#225); 3: model-less Claude rows that are not assistant replies are left out (#191)
 PROJECT_VER = 1
 CLAUDE_IDENTITY_VER = 2
 _cdb = None
@@ -491,6 +491,38 @@ def resolve_project(folder, logged_id=None, label=None, *, logged_branch=None):
     return result
 
 
+FILE_TOOLS = ('Read', 'Edit', 'MultiEdit', 'Write', 'NotebookEdit')
+# `cd /folder` and `git -C /folder`, also under the home folder. Not a relative path, a variable or a path inside a text argument.
+COMMAND_FOLDER = re.compile(r'''(?:^|[;&|(\n])\s*(?:cd|git\s+-C)\s+(["']?)((?:~|\$HOME)?/[^\s"';&|()$`*?]+)\1(?=[\s;&|)]|$)''')
+def tool_folders(content):
+    """The folders a reply's tool calls work in: of the file it opens or changes, or the one a command names. File names, commands and everything else are dropped."""
+    out = set()
+    for c in content if isinstance(content, list) else ():
+        if not isinstance(c, dict) or c.get('type') != 'tool_use' or not isinstance(c.get('input'), dict): continue
+        if c.get('name') == 'Bash' and isinstance(c['input'].get('command'), str):
+            for _, p in COMMAND_FOLDER.findall(c['input']['command'].split('<<', 1)[0]):      # a here-document is text, not a command
+                out.add(os.path.normpath(re.sub(r'^(?:~|\$HOME)', lambda m: H, p)))
+        if c.get('name') not in FILE_TOOLS: continue
+        p = c['input'].get('file_path') or c['input'].get('notebook_path')
+        if isinstance(p, str) and os.path.isabs(p): out.add(os.path.dirname(os.path.normpath(p)))
+    return sorted(out)
+
+_repo_root = {}
+def folder_repository(folder):
+    """The project of a folder, or None: outside a repository, gone, or without a supported origin."""
+    path, seen = folder, []
+    while path not in _repo_root:
+        seen.append(path)
+        if not os.path.isdir(path): root = None; break
+        if os.path.lexists(os.path.join(path, '.git')): root = path; break
+        parent = os.path.dirname(path)
+        if parent == path: root = None; break
+        path = parent
+    else: root = _repo_root[path]
+    for p in seen: _repo_root[p] = root
+    return resolve_project(root)[0] if root else None
+
+
 def slim_claude(l):
     is_err = '"rate_limit' in l or '"apiError"' in l
     if '"usage"' not in l and not is_err: return None
@@ -510,6 +542,8 @@ def slim_claude(l):
     if isinstance(u, dict):
         s['message'] = {'id': m.get('id'), 'model': m.get('model'),
                         'usage': {k: u[k] for k in ('input_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens', 'output_tokens', 'cache_creation', 'output_tokens_details') if u.get(k) is not None}}
+        folders = tool_folders(m.get('content'))
+        if folders: s['folders'] = folders
     return s
 
 def slim_codex(l):
@@ -641,6 +675,15 @@ def claude():
                         ambiguous.add(real)
     _fl = list(recent(files))
     stats['claude_files'] = len(_fl)
+    file_work = {}      # request -> [bucket, its project, worked in a known project, worked in another one, folders]
+    def saw_folders(k, folders):
+        # #225: usage is filed under the session's folder. Count the requests that worked in another project; no usage moves.
+        w = file_work[k]
+        w[4].update(folders)
+        if not w[1]: return
+        for project in filter(None, map(folder_repository, folders)):
+            if not w[2]: w[0]['located_requests'] += 1; w[2] = True
+            if project != w[1] and not w[3]: w[0]['located_requests_elsewhere'] += 1; w[3] = True
     seen, seen_ev, nomodel, nbook = {}, set(), {}, Counter()   # nomodel: key -> what a model-less copy booked, taken back when a copy with a model follows; nbook: bookings per session
     for _i, f in enumerate(_fl):
         try:
@@ -682,6 +725,7 @@ def claude():
                     k = json.dumps([record_sid, ts, m.get('model') or '', u], sort_keys=True)
                 if k in seen and not (m.get('model') and k in nomodel):
                     stats['claude_dupes'] += 1
+                    saw_folders(k, o.get('folders') or ())      # a reply is logged one line per tool call, each a copy of the request
                     pb, po, plc, prior_thinking, booked_session = seen[k]
                     no = u.get('output_tokens') or 0
                     if no > po:
@@ -693,7 +737,7 @@ def claude():
                         seen[k] = (pb, no, plc, thinking, booked_session)
                         stats['claude_output_raised'] += 1
                     continue
-                po = 0
+                po = 0; folders = set(o.get('folders') or ())
                 od = u.get('output_tokens_details') or {}
                 thinking = od.get('thinking_tokens') or 0
                 if k in seen:                                     # the copy with a model owns the request, whichever came first (#191)
@@ -705,6 +749,10 @@ def claude():
                     delta['reasoning'] = prior_thinking
                     thinking = max(thinking, prior_thinking)
                     for f2, v in delta.items(): pb[f2] -= v
+                    moved = file_work.pop(k)
+                    if moved[2]: pb['located_requests'] -= 1
+                    if moved[3]: pb['located_requests_elsewhere'] -= 1
+                    folders |= moved[4]
                     if not any(pb.values()): del buckets[pkey]
                     sessions[prior_session]['tokens'] -= ptok; nbook[prior_session] -= 1
                     if not nbook[prior_session]: del sessions[prior_session]   # its only booking moved: the session is not counted
@@ -726,6 +774,7 @@ def claude():
                 if po > out: b[lc + 'output'] += po - out
                 if before is not None: nomodel[k] = (key, i + cw + cr + out, {f2: v - before.get(f2, 0) for f2, v in b.items() if v != before.get(f2, 0)})
                 nbook[session] += 1; sess(provider, sid, ts, i + cw + cr + max(out, po), cwd=cwd, branch=branch, account=acct)
+                file_work[k] = [b, key[7], False, False, set()]; saw_folders(k, folders)
     stats['claude_messages'] = len(seen)
 
 def claude_account():

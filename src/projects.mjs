@@ -14,9 +14,20 @@ export function projectFromKey(key) {
   } catch { return null; }
 }
 
+// #225: usage is filed under the folder a session started in. Where much of the work was in another project the
+// row says so; no number moves. Claude Code only: its log names the file a request opens and the folder a command runs in.
+export const ELSEWHERE_WARN_PCT = 25, ELSEWHERE_MIN_REQUESTS = 10;
+export function workElsewhere(files, elsewhere) {
+  if (!files) return null;
+  const share = Math.round(100 * elsewhere / files);
+  return { located_requests: files, elsewhere_requests: elsewhere, share_pct: share, source: 'claude',
+    warning: files >= ELSEWHERE_MIN_REQUESTS && 100 * elsewhere / files >= ELSEWHERE_WARN_PCT
+      ? `In Claude Code sessions started here, ${share}% of the steps that name a file or folder were in other projects. All of it is counted here, so this project's cost can be too high and theirs too low.` : null };
+}
+
 export function buildProjects(activity, g, machines, start, end, options = {}) {
   const rows = new Map(), no = { api_value_usd: 0, output_tokens: 0, requests: 0, why_usd: Object.fromEntries(PROJECT_REASONS.map(k => [k, 0])) };
-  const rowFor = id => { if (!rows.has(id)) rows.set(id, { project: id, name: id.split('/').at(-1), api_value_usd: 0, output_tokens: 0, requests: 0, merged_prs: g ? 0 : null, usd_per_merged_pr: null, models: new Map() }); return rows.get(id); };
+  const rowFor = id => { if (!rows.has(id)) rows.set(id, { project: id, name: id.split('/').at(-1), api_value_usd: 0, output_tokens: 0, requests: 0, merged_prs: g ? 0 : null, usd_per_merged_pr: null, work_elsewhere: [0, 0], models: new Map() }); return rows.get(id); };
   const add = (row, a) => { row.api_value_usd += a.usd || 0; row.output_tokens += a.output || 0; row.requests += a.requests || 0; };
   const unpricedProjects = new Set();
   let unresolvedRows = 0, unresolvedUsd = 0, deliveryUnlinked = 0;
@@ -32,6 +43,7 @@ export function buildProjects(activity, g, machines, start, end, options = {}) {
       // Branchless Antigravity project usage cannot reach a delivery, so delivery costs stay usage-only floors.
       if (a.provider === 'antigravity' && !a.branch) deliveryUnlinked++;
       const row = rowFor(a.project); add(row, a);
+      row.work_elsewhere[0] += a.located_requests || 0; row.work_elsewhere[1] += a.located_requests_elsewhere || 0;
       const key = JSON.stringify([a.provider, a.model]);
       if (!row.models.has(key)) row.models.set(key, { model: a.model, tool: a.provider, api_value_usd: 0, output_tokens: 0, requests: 0, share_pct: null });
       add(row.models.get(key), a);
@@ -50,6 +62,7 @@ export function buildProjects(activity, g, machines, start, end, options = {}) {
     r.models = [...r.models.values()].sort((a, b) => b.api_value_usd - a.api_value_usd || a.model.localeCompare(b.model));
     for (const m of r.models) { m.share_pct = r.api_value_usd ? Math.round(100 * m.api_value_usd / r.api_value_usd) : null; m.api_value_usd = Math.round(m.api_value_usd); }
     r.api_value_usd = Math.round(r.api_value_usd);
+    r.work_elsewhere = workElsewhere(...r.work_elsewhere);
     r.usd_per_merged_pr = machines && !unpricedProjects.has(r.project) && r.merged_prs ? r.api_value_usd / r.merged_prs : null;
   }
   no.api_value_usd = Math.round(no.api_value_usd);
@@ -76,6 +89,7 @@ export function projectsText(data) {
   const lines = [`Projects · ${p.week.from} to ${p.week.to} · saved ${p.generated_at}`,
     `Machine coverage: ${p.coverage.machines ? 'complete' : 'incomplete'}; unresolved: ${p.coverage.unresolved_rows} rows / $${usd(p.coverage.unresolved_usd)}; attributed: ${percent(p.coverage.attributed_pct)}%`,
     ...p.rows.flatMap(r => [`${r.name} (${r.project}) | ${usage(r)} | ${r.merged_prs == null ? 'PRs unavailable' : prFloor + r.merged_prs + (r.merged_prs === 1 ? ' merged PR' : ' merged PRs')} | ${r.usd_per_merged_pr == null ? 'cost n/a' : (partial ? '' : floor) + '$' + usd(r.usd_per_merged_pr) + '/PR' + (partial ? ' (partial PR count)' : '')}`,
+      ...(r.work_elsewhere?.warning ? [`  ! ${r.work_elsewhere.warning}`] : []),
       ...r.models.map(m => `  ${m.model} / ${m.tool} | ${usage(m)} | ${percent(m.share_pct)}% value`)]),
     `No repository | ${usage(p.no_repository)}`,
     ...Object.entries(p.no_repository.why_usd).map(([why, value]) => `  ${why}: ${floor}$${usd(value)}`),
