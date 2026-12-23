@@ -104,6 +104,7 @@ const required = [
   'waste-measured',
   'step-lines',
   'demo-exit',
+  'ask-once',
 ];
 // Per-fixture wall-time budget in ms; every fixture not listed gets the default.
 const budgets = { 'git-source-coverage': 180000 }, defaultBudget = 120000;

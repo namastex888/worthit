@@ -385,7 +385,7 @@ Flags for a scan (`worthit` or `worthit --json`):
 |---|---|
 | `--git yes\|no` | count commits and merged PRs (each logged-in `gh` account, Gitea when `tea` is logged in, and every logged-in `glab` host; absent or logged-out CLIs are skipped as a source), and read what each PR was from its title prefix |
 | `--ai claude\|codex\|omp\|dsh\|no` | which agent writes the summary; `no` = tables only |
-| `--ask "question"` | answer one question about the data, then exit |
+| `--ask "question"` | answer one question about the data, then exit; it needs an AI agent |
 | `--hosts all\|none\|a,b` | also read your saved ssh machines, in parallel |
 | `--days 21` | how far back to scan |
 | `--fresh` | rewrite the summary even if nothing changed |
