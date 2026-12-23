@@ -38,10 +38,10 @@ const invoke = (data, topic, { ai = 'no', mode = 'unusable' } = {}) => {
     stdout: result.stdout, stderr: result.stderr }));
   return result;
 };
-const unavailable = result => {
-  assert.equal(result.status, 1, 'no allowance is an intentional no-result exit');
+const unavailable = (result, what = 'allowance') => {
+  assert.equal(result.status, 1, `no ${what} data is an intentional no-result exit`);
   assert.equal(result.stdout, '', 'no fabricated successful JSON or post');
-  assert.equal(result.stderr, 'worthit share: no allowance data for this week\n',
+  assert.equal(result.stderr, `worthit share: no ${what} data for this week\n`,
     'one useful diagnostic, without a stack trace');
 };
 const usable = (result, topic, by = 'built-in') => {
@@ -100,6 +100,19 @@ try {
     const out = usable(invoke(saved, 'my output tokens', { ai: 'claude', mode: 'usable' }), 'custom', 'Claude Sonnet 5.5');
     assert.equal(out.text, 'my ai output this week: 100000 tokens. npx worthit');
   });
+  // A run with no usage writes no model_mix; a mix can also hold nothing but the "N smaller" row (#310).
+  const { model_mix: mix, ...noMix } = saved;
+  const onlySmaller = { ...saved, model_mix: { ...mix, series: [{ model: '21 smaller', open: null,
+    share_pct: [100], models: ['sample-a', 'sample-b'] }] } };
+  for (const topic of ['open', 'models']) {
+    check(`no model mix / ${topic}`, () => unavailable(invoke(noMix, topic), 'model'));
+  }
+  check('only smaller models / models', () => unavailable(invoke(onlySmaller, 'models'), 'model'));
+  check('only smaller models / usable open', () => usable(invoke(onlySmaller, 'open'), 'open'));
+  for (const [topic, data] of [['allowance', { ...noMix, plans: [plan] }], ['waste', noMix],
+    ['delivery', { ...supported, model_mix: undefined }]]) {
+    check(`no model mix / usable ${topic}`, () => usable(invoke(data, topic), topic));
+  }
   for (const proof of ['measured', 'floor']) {
     const data = { ...saved, plans: [{ ...plan, proof }] };
     for (const topic of ['allowance', 'value', 'ranking']) {

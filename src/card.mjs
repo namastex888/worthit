@@ -126,6 +126,7 @@ export function deliveryText(D) {
 
 export const cardSpec = (key, D) => {
   if (!D.plans.length && ['allowance', 'value', 'ranking'].includes(key)) throw new Error('no allowance data for this week');
+  if (key === 'open' ? !D.model_mix : key === 'models' && !D.model_mix?.series.some(x => !x.models)) throw new Error('no model data for this week');
   return { foot: '', ...CARD_TOPICS[key](D), date: '7 days to ' + day(D.week.to) };
 };
 // a card the person's agent described: one number, what it is, and up to four facts (no bars)
