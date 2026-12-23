@@ -31,6 +31,7 @@ const required = [
   'dashboard-lines',
   'machine-notes',
   'symmetric-percent',
+  'plan-box-adds-up',
   'demo-contract',
   'run-keep-atomic',
   'demo-lookups',
