@@ -21,8 +21,8 @@ export function workElsewhere(files, elsewhere) {
   if (!files) return null;
   const share = Math.round(100 * elsewhere / files);
   return { located_requests: files, elsewhere_requests: elsewhere, share_pct: share, source: 'claude',
-    warning: files >= ELSEWHERE_MIN_REQUESTS && 100 * elsewhere / files >= ELSEWHERE_WARN_PCT
-      ? `In Claude Code sessions started here, ${share}% of the steps that name a file or folder were in other projects. All of it is counted here, so this project's cost can be too high and theirs too low.` : null };
+    warning: files >= ELSEWHERE_MIN_REQUESTS && share >= ELSEWHERE_WARN_PCT
+      ? `In Claude Code sessions started here, ${share}% of the steps that name a file or folder in a project were in other projects. All of it is counted here, so this project's cost can be too high and theirs too low.` : null };
 }
 
 export function buildProjects(activity, g, machines, start, end, options = {}) {
