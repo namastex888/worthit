@@ -47,6 +47,40 @@ try {
   assert.equal(customOut.image, null);
   assert.deepEqual(fs.readdirSync(demoCwd), []);
 
+  // Case A2 (issue #313): a terminal on stdin with stdout piped or redirected. share prints JSON and nothing after it;
+  // a run that turned mouse reporting on still turns it off when ctrl+c ends it.
+  const ttyStdin = (file, ctrlC, ...args) => {
+    const r = spawnSync(python, ['-c', `
+import os, pty, subprocess, sys, time
+out, ctrl_c, *command = sys.argv[1:]
+master, slave = pty.openpty()
+p = subprocess.Popen(command, stdin=slave, stdout=open(out, 'wb') if out else None)
+deadline = time.monotonic() + 20
+while p.poll() is None:
+    if time.monotonic() > deadline:
+        p.kill()
+        p.wait()
+        sys.exit('CLI did not exit in 20 s')
+    if ctrl_c:
+        os.write(master, b'\\x03')  # ignored until the app reads keys, so it is sent until the run ends
+    time.sleep(0.2)
+sys.exit(p.returncode)
+`, file, ctrlC ? '1' : '', process.execPath, path.join(root, 'bin/worthit.mjs'), ...args], {
+      cwd: demoCwd, env: { ...env, WORTHIT_HOME: demoStore }, encoding: 'utf8', maxBuffer: 16 << 20, timeout: 30000,
+    });
+    assert.equal(r.status, 0, r.stderr);
+    return file ? fs.readFileSync(file, 'utf8') : r.stdout;
+  };
+  const stopped = ttyStdin('', true, '--demo');
+  for (const mode of ['1000', '1006']) {
+    const on = stopped.lastIndexOf(`\x1b[?${mode}h`);
+    assert.ok(on >= 0, `the first question turns mouse mode ${mode} on`);
+    assert.ok(stopped.lastIndexOf(`\x1b[?${mode}l`) > on, `ctrl+c turns mouse mode ${mode} off`);
+  }
+  const outputs = [ttyStdin('', false, 'share', 'allowance', '--demo', '--ai', 'no'), ttyStdin(path.join(tmp, 'share.json'), false, 'share', 'waste', '--demo', '--ai', 'no')];
+  assert.deepEqual(outputs.map(x => x.slice(x.lastIndexOf('}') + 1)), ['\n', '\n'], 'share to a pipe and to a file: nothing after the JSON');
+  assert.deepEqual(outputs.map(x => JSON.parse(x).topic), ['allowance', 'waste']);
+
   // Case B: Untrusted cwd name with quotes / command substitution must never execute or interpolate in clipboard commands.
   const trickyCwd = path.join(tmp, 'dir"$(touch pwn)');
   fs.mkdirSync(trickyCwd);

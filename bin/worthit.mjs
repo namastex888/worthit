@@ -360,12 +360,13 @@ function AskBar({ onSubmit, f, openUrl, onOpen }) {
 // the live area ends, so a click is turned into "N lines up from the last line". Mouse reporting is on only while a question
 // is on screen, so text selection works normally on the dashboard.
 const TEST_INPUT = process.env.WORTHIT_TEST_INPUT, MOUSE = TTY || !!TEST_INPUT;
-const mouseOff = () => { if (MOUSE && !JSON_MODE) process.stdout.write('\x1b[?1000l\x1b[?1006l'); };
+let mouseUsed = false;   // set once this run turns reporting on: a run that never did (share, hosts) keeps its stdout clean
+const mouseOff = () => { if (mouseUsed) process.stdout.write('\x1b[?1000l\x1b[?1006l'); };
 process.on('exit', mouseOff);
 function useClick(onClick) {
   const { internal_eventEmitter: ee } = useStdin(); const pend = useRef(null), cb = useRef(onClick); cb.current = onClick;
   useEffect(() => { if (!MOUSE || !ee) return;
-    process.stdout.write('\x1b[?1000h\x1b[?1006h');
+    mouseUsed = true; process.stdout.write('\x1b[?1000h\x1b[?1006h');
     const on = data => { const s = String(data), re = /\x1b\[<(\d+);(\d+);(\d+)([Mm])/g; let mm;
       while ((mm = re.exec(s))) if (mm[4] === 'M' && (+mm[1] & 3) === 0 && !(+mm[1] & 96)) { pend.current = { x: +mm[2], y: +mm[3] }; process.stdout.write('\x1b[6n'); }   // left button down, not a drag or wheel
       const r = /\x1b\[(\d+);(\d+)R/.exec(s); if (r && pend.current) { const p = pend.current; pend.current = null; cb.current(+r[1] - 1 - p.y, p.x); } };
