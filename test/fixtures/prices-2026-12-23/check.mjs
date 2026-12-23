@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { isolatedEnvironment } from '../../support/environment.mjs';
+import { checkAntigravity } from './antigravity.mjs';
 
 const root = path.resolve(import.meta.dirname, '../../..');
 const { tmp, python, env, cleanup } = isolatedEnvironment();
@@ -38,3 +39,4 @@ print(json.dumps([[price(b, PR, missing) for b in json.loads(sys.argv[2])], miss
   cases.forEach(([b, expected], i) => assert.ok(Math.abs(usd[i] - expected) < 1e-9, `${b.model}: ${usd[i]} != ${expected}`));
   assert.deepEqual(missing, { 'codex-auto-review': M, 'gemini-4-hydrogen-tiered-high': M });
 } finally { cleanup(); }
+checkAntigravity();

@@ -59,6 +59,7 @@ def agy_model(m):
     m = (m or '').strip()
     for k in ('Carbon', 'Argon', 'Hydrogen', 'Neon'):
         if 'Gemini 4 ' + k in m: return 'gemini-4-' + k.lower()     # settings label fallback for the 1% of steps without a record
+    if 'Gemini Helium' in m: return 'gemini-helium'
     return 'gemini-3.8-flash' if 'Flash' in m else m
 
 

@@ -923,7 +923,7 @@ def iso_at(ts):
 def us_iso(us):
     return time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(us // 10**6))
 
-AGY_NAME = re.compile(rb'(gemini-4-[a-z]+|gemini-3\.\d-flash|claude-(?:opus|sonnet|haiku)-\d-\d)')
+AGY_NAME = re.compile(rb'(gemini-4-[a-z]+|gemini-helium|gemini-3\.\d-flash|claude-(?:opus|sonnet|haiku)-\d-\d)')
 AGY_LSI = re.compile(rb'\n\x0flast_step_index\x12([\x00-\x7f])')
 AGY_ENUM = re.compile(rb'MODEL_PLACEHOLDER_M\d+')
 AGY_CID = re.compile(r'(?:cascade|conversation|trajectory)[_ ]?[iI][dD]["=: ]+([0-9a-f]{8}-[0-9a-f-]{27})')
