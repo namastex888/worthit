@@ -6,7 +6,7 @@
 //   worthit hosts · worthit hosts retire <machine> [--since YYYY-MM-DD] · worthit hosts unretire <machine>
 //   worthit projects              saved project/model usage and project PR costs; no scan or network
 //   worthit get [section] · worthit days [--since D --until D --group day|week|month --by total|tool|model] · worthit days restore|recount · worthit sql "SELECT …" · worthit schema · worthit --skill
-//   worthit share [allowance|open|models|value|ranking|waste|"anything"]   an X-ready post and card image from your last run
+//   worthit share [allowance|delivery|open|models|value|ranking|waste|"anything"]   an X-ready post and card image from your last run
 //   worthit weekly [--hosts all|none|a,b] [--allow-partial] [--no-files]   fresh headless allowance checkpoint (exit 0 safe, 3 unsafe, 1 no result)
 //   worthit --demo (the whole run on sample data) · worthit install-skill (adds the agent skill to your coding agents)
 //   --git yes|no   --ai claude|codex|omp|dsh|no   --days 21   --hosts all|none|a,b (saved ssh machines to include)   --ask "question"   --no-files
@@ -397,21 +397,24 @@ function MultiChoice({ q, options, initial, onDone }) {   // ↑↓ move, space 
       h(Text, { bold: k === i, color: k === i ? GOLD : undefined }, o.alias), h(Text, { dimColor: true }, o.hostname !== o.alias ? o.hostname : ''))),
     h(Text, { color: GOLD, bold: true }, `   [ Confirm · this machine${sel.size ? ' + ' + sel.size + ' more' : ' only'} ]`));
 }
+const ASK_HOSTS = F_HOSTS == null && DETECTED.length + RETIRED.length > 0;
+// The next question that neither a flag nor an answer has settled: 0 git, 1 AI, 2 which agent; null when nothing is left to ask.
+const nextQ = c => c.git == null ? 0 : c.ai == null && AGENTS.length ? 1 : c.ai && !c.agent && AGENTS.length > 1 ? 2 : null;
 function Setup({ onDone }) {
-  const [hostsAsked, setHostsAsked] = useState(!(F_HOSTS == null && (DETECTED.length || RETIRED.length)));
-  const [ans, setAns] = useState([]); const [step, setStep] = useState(0); const [cfg, setCfg] = useState({});
-  const pick = (label, patch, next) => o => { setAns(a => [...a, label + ': ' + o.label]); const c = { ...cfg, ...patch(o) }; setCfg(c); if (next === null || (next === 2 && !c.ai)) onDone(c); else setStep(next); };
+  const [hostsAsked, setHostsAsked] = useState(!ASK_HOSTS);
+  const [ans, setAns] = useState([]); const [cfg, setCfg] = useState({ ...(F_GIT && { git: F_GIT !== 'no' }), ...(F_AI && { ai: F_AI !== 'no', agent: AGENTS.find(a => a.id === F_AI) || null }) }), step = nextQ(cfg);
+  const pick = (label, patch) => o => { setAns(a => [...a, label + ': ' + o.label]); const c = { ...cfg, ...patch(o) }; setCfg(c); if (nextQ(c) === null) onDone(c); };
   const qs = [
-    h(Choice, { key: 'g', q: 'Include git data (commits, merged PRs)?', onPick: pick('Git data', o => ({ git: o.v }), AGENTS.length ? 1 : null),
+    h(Choice, { key: 'g', q: 'Include git data (commits, merged PRs)?', onPick: pick('Git data', o => ({ git: o.v })),
       options: [{ label: 'Yes', key: 'y', v: true, hint: 'recommended · your merged PRs (gh) and local commits; adds cost per PR' }, { label: 'No', key: 'n', v: false, hint: 'tokens and plan value only' }] }),
-    h(Choice, { key: 'a', q: 'Use an AI agent for the summary and your questions?', onPick: pick('AI', o => ({ ai: o.v }), AGENTS.length > 1 ? 2 : null),
+    h(Choice, { key: 'a', q: 'Use an AI agent for the summary and your questions?', onPick: pick('AI', o => ({ ai: o.v })),
       options: [{ label: 'Yes', key: 'y', v: true, hint: 'recommended · runs through your own CLI login; the week\'s data is sent to it' }, { label: 'No', key: 'n', v: false, hint: 'same dashboard, nothing leaves this machine, no questions' }] }),
-    h(Choice, { key: 'w', q: 'Which agent?', onPick: pick('Agent', o => ({ agent: o.v }), null),
+    h(Choice, { key: 'w', q: 'Which agent?', onPick: pick('Agent', o => ({ agent: o.v })),
       options: AGENTS.map((a, k) => ({ label: a.label, v: a, hint: (k === 0 ? 'recommended · ' : '') + (a.via || 'medium reasoning, via ' + a.cli) })) })];
   return h(Box, { flexDirection: 'column' }, ...ans.map(a => h(Box, { key: a, gap: 1 }, h(Text, { color: 'green' }, '✓'), h(Text, {}, a))),
     AGENTS.length === 0 && step === 0 && hostsAsked ? h(Text, { dimColor: true }, '  no claude or codex CLI found: the dashboard will be built without AI') : null,
     hostsAsked ? qs[step] : h(MultiChoice, { q: 'Include your other machines?', options: DETECTED, initial: SAVED || [],
-      onDone: sel => { HOSTS = sel; if (!DEMO) saveHosts(sel); setAns(a => [...a, 'Machines: this one' + (sel.length ? ' + ' + sel.join(', ') : ' only')]); setHostsAsked(true); } }));
+      onDone: sel => { HOSTS = sel; if (!DEMO) saveHosts(sel); setAns(a => [...a, 'Machines: this one' + (sel.length ? ' + ' + sel.join(', ') : ' only')]); setHostsAsked(true); if (step === null) onDone(cfg); } }));
 }
 const blank = () => ({ spec: null, n: 0, status: 'starting', trace: '', done: null });
 // what an answer said, in words: the blocks placed and any text in them (kept so the next question can refer back)
@@ -436,13 +439,13 @@ function Main({ cfg }) {
   const ask = q => { q = redactProjects(q, DATA); setXUrl(null); setCur({ ...blank(), q }); const t0 = Date.now(), turn = { q, a: null };
     const earlier = [...(dash && dash.spec ? ['[the week summary you wrote] ' + answerText(dash.spec)] : []), ...talk.current.slice(-12).map(x => `Person: ${x.q}\nYou: ${x.a}`)];
     const base = 'DATA:\n' + forModel() + (earlier.length ? '\n\nEARLIER IN THIS SESSION (oldest first):\n' + earlier.join('\n') : '') + '\n\nQuestion: ' + q;
-    const closeAsk = done => { setCur(x => { if (x && !turn.a) { turn.a = x.said || (done.err ? '(failed: ' + done.err + ')' : answerText(x.spec)); talk.current.push(turn); } setPast(p => [...p, { kind: 'panel', ...x, done: { ...done, secs: ((Date.now() - t0) / 1000).toFixed(1) }, id: 'a' + p.length }]); return null; }); if (!TTY) setTimeout(exit, 200); };
+    const closeAsk = done => { setCur(x => { if (x && !turn.a) { turn.a = x.said || (done.err ? '(failed: ' + done.err + ')' : answerText(x.spec)); talk.current.push(turn); } setPast(p => [...p, { kind: 'panel', ...x, done: { ...done, secs: ((Date.now() - t0) / 1000).toFixed(1) }, id: 'a' + p.length }]); return null; }); if (!TTY || ASK) setTimeout(exit, 200); };
     if (DEMO) { setCur(x => ({ ...x, spec: demoAnswer(), n: 2 })); setTimeout(() => closeAsk({ n: 2 }), 700); return; }
     // the agent may first ask for lookups in the local store (worthit get / days / sql / schema): they are run here, read-only, and logged
     const round = (user, lookups) => feed({ system: ASK_SYSTEM, user, agent }, (spec, n) => setCur(x => ({ ...x, spec, n })), st(setCur), done => {
       const sh = !done.n && !done.err ? /^\s*`?SHARE:\s*(.+?)`?\s*$/m.exec(String(done.raw || '')) : null;
       if (sh) { const topic = sh[1].trim().replace(/^["']|["']$/g, ''); st(setCur)('making the card', 'worthit share ' + topic); audit('run', `worthit share ${topic}   (asked for in the question bar)`);
-        return makeShare(DATA, topic, { agent, clipOk: TTY && !TEST_INPUT, say: t => st(setCur)('writing the post', t) }).then(r => { if (TTY) setXUrl(r.url); setCur(x => x && ({ ...x, lines: sharePanel(r, TTY), said: `made a share card (${r.key}) and this post: ${r.text}` })); closeAsk({ n: 1 }); }, e => closeAsk({ err: e.message })); }
+        return makeShare(DATA, topic, { agent, clipOk: TTY && !TEST_INPUT, say: t => st(setCur)('writing the post', t) }).then(r => { if (TTY) setXUrl(r.url); setCur(x => x && ({ ...x, lines: sharePanel(r, TTY && !ASK), said: `made a share card (${r.key}) and this post: ${r.text}` })); closeAsk({ n: 1 }); }, e => closeAsk({ err: e.message })); }
       const cmds = !done.n && !done.err && lookups < 2 ? [...String(done.raw || '').matchAll(/^\s*`?QUERY:\s*worthit\s+(.+?)`?\s*$/gm)].map(x => x[1].trim()).slice(0, 3) : [];
       if (!cmds.length) return closeAsk(done);
       const res = cmds.map(c => { const av = [...c.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map(x => x[1] ?? x[2] ?? x[3]); st(setCur)('looking up', 'worthit ' + c); audit('run', `worthit ${c}   (lookup in the local store, asked for by ${agent.cli})`);
@@ -489,7 +492,7 @@ function Main({ cfg }) {
       const tablesNow = () => setPast(p => [...p, { kind: 'panel', id: 'tables', label: 'YOUR WEEK', who: 'your data', spec: builtin(), done: { secs: null } }]);
       const writing = () => ({ ...blank(), textOnly: true, label: 'SUMMARY' });
       if (DEMO) { tablesNow(); setDash(writing()); st(setDash)('drawing', 'placing Verdict'); setTimeout(() => st(setDash)('drawing', 'placing Summary'), 900);
-        setTimeout(() => { const sp = demoSpec(builtin(), DATA); setDash(finish({ ...writing(), spec: sp, show: textOnly(sp), n: 15 }, { secs: '6.2' })); if (!TTY || !agent) setTimeout(exit, 300); }, 1900); }
+        setTimeout(() => { const sp = demoSpec(builtin(), DATA); setDash(finish({ ...writing(), spec: sp, show: textOnly(sp), n: 15 }, { secs: '6.2' })); if (ASK) ask(ASK); else if (!TTY || !agent) setTimeout(exit, 300); }, 1900); }
       else if (!agent) setTimeout(() => { setDash(finish({ ...blank(), spec: builtin() }, { secs: null })); setTimeout(exit, 300); }, 120);
       else { const key = reportKey(agent), rc = FRESH ? null : readReport();
         if (rc && sameReport(rc.key, key) && ready(rc.spec)) {        // nothing material changed since the saved report: show it, do not call the model
@@ -515,8 +518,8 @@ function Main({ cfg }) {
     cur ? h(Box, { flexDirection: 'column' }, h(Title, { label: '› ' + cur.q, live: cur, f, who }), h(View, { spec: cur.spec, k: cur.n })) : null,
     saved && saved.length && !cur ? h(Text, {}, fg(C.cx, '✓') + m(' Saved to ./  ') + saved.map(x => w(x)).join(d('  ·  '))) : null,
     hw && hw.seconds && dash && dash.moved && !cur ? h(Text, { wrap: 'truncate-end' }, fg(C.pink, '◆') + m(' This run cost your machine  ') + d(petSummary(hw))) : null,
-    dash && dash.moved && !cur && TTY && agent ? h(AskBar, { onSubmit: ask, f, openUrl: xUrl, onOpen: openX }) : null,
-    dash && dash.moved && !agent ? h(Text, { dimColor: true }, '  AI is off: run again and pick an agent to ask questions about your usage') : null);
+    dash && dash.moved && !cur && TTY && agent && !ASK ? h(AskBar, { onSubmit: ask, f, openUrl: xUrl, onOpen: openX }) : null,
+    dash && dash.moved && !agent && !ASK ? h(Text, { dimColor: true }, '  AI is off: run again and pick an agent to ask questions about your usage') : null);
 }
 function SkillQ({ onDone }) {      // "Install skill?": runs the skills CLI, which installs the worthit skill into the coding agents it finds
   const [state, setState] = useState('ask'), [msg, setMsg] = useState('');
@@ -531,9 +534,16 @@ function SkillQ({ onDone }) {      // "Install skill?": runs the skills CLI, whi
   return h(Choice, { q: 'Install the worthit skill for your coding agents?', onPick: pick,
     options: [{ label: 'Yes', key: 'y', v: true, hint: 'recommended · they can then answer usage questions with worthit' }, { label: 'No', key: 'n', v: false, hint: 'later: npx worthit install-skill' }] });
 }
+// --ask without an agent: said in one sentence instead of dropping the question. The demo answers from its sample, so it needs none.
+const askNeedsAgent = () => `--ask needs an AI agent, and ${AGENTS.length ? 'AI is off for this run' : 'none was found (claude, codex, omp or dsh)'}: the question was not answered.`;
+function NoAgent() {
+  const { exit } = useApp();
+  useEffect(() => { process.exitCode = 2; setTimeout(exit, 100); }, []);
+  return h(Text, { color: 'red' }, '✖ ' + askNeedsAgent());
+}
 function App() {
   const preset = () => { const ai = F_AI ? F_AI !== 'no' : AGENTS.length > 0; return { git: F_GIT ? F_GIT !== 'no' : true, ai: ai && AGENTS.length > 0, agent: !ai ? null : (F_AI ? AGENTS.find(a => a.id === F_AI) : AGENTS[0] || null) }; };
-  const [cfg, setCfg] = useState((!TTY && !TEST_INPUT) || (F_GIT && F_AI) ? preset() : null);
+  const [cfg, setCfg] = useState((!TTY && !TEST_INPUT) || (F_GIT && (F_AI || (!AGENTS.length && !ASK_HOSTS))) ? preset() : null);
   // asked once: the answer is remembered in ~/.worthit/settings.json
   const [skillAsked, setSkillAsked] = useState(!(TTY || TEST_INPUT) || !!(F_GIT && F_AI) || (!DEMO && (!!settings(HOME).skill || !has('npx'))));
   // after one finished run: offer the same answers again; No starts the questions over
@@ -543,6 +553,7 @@ function App() {
     return h(Choice, { q: 'Same settings as last time?', onPick: o => { if (o.v) { HOSTS = hosts; setCfg({ git: !!last.git, ai, agent }); } setReuse('no'); },
       options: [{ label: 'Yes', key: 'y', v: true, hint: sum }, { label: 'No', key: 'n', v: false, hint: 'answer the questions again' }] }); }
   if (!cfg) return h(Setup, { onDone: c => setCfg({ agent: c.ai ? (c.agent || AGENTS[0] || null) : null, ...c }) });
+  if (ASK && !DEMO && !(cfg.ai && cfg.agent)) return h(NoAgent);
   return skillAsked ? h(Main, { cfg }) : h(SkillQ, { onDone: () => setSkillAsked(true) });
 }
 // ---------------------------------------------------------------- worthit share: one stat as an X-ready post
@@ -679,6 +690,7 @@ if (WEEKLY) {
   await finish();
 }
 else {
+if (ASK && !DEMO && (F_AI === 'no' || !AGENTS.length)) { console.error('worthit: ' + askNeedsAgent()); process.exit(2); }   // the flags already settle it: no scan
 console.log('\n' + LOGO.join('\n') + '\n ' + m('what your AI coding subscription is really worth') + d(`  ·  v${VERSION}  ·  ` + (DEMO ? 'demo · sample data' : 'reads your local logs')));
 const fake = () => { const s = new PassThrough(); s.isTTY = true; s.setRawMode = () => s; s.ref = () => s; s.unref = () => s; return s; };   // no keyboard (pipes, tests): a stand-in input
 const stdin = process.stdin.isTTY ? null : fake();

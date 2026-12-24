@@ -28,14 +28,17 @@ const required = [
   'share-bar-bounds',
   'json-audit',
   'share-delivery-fallback',
+  'share-topics-listed',
   'share-no-plan',
   'dashboard-lines',
   'machine-notes',
   'symmetric-percent',
+  'plan-box-adds-up',
   'demo-contract',
   'run-keep-atomic',
   'demo-lookups',
   'project-stats',
+  'work-elsewhere',
   'removed-worktree-project',
   'reused-worktree-path',
   'delivery-models',
@@ -69,6 +72,7 @@ const required = [
   'unpriced-models',
   'claude-list-prices',
   'price-gpt-6-luna',
+  'prices-2026-12-23',
   'pricing-upgrade',
   'corrupt-zst-archive',
   'antigravity-transcript-audit',
@@ -105,6 +109,7 @@ const required = [
   'waste-measured',
   'step-lines',
   'demo-exit',
+  'ask-once',
 ];
 // Per-fixture wall-time budget in ms; every fixture not listed gets the default.
 const budgets = { 'git-source-coverage': 180000 }, defaultBudget = 120000;

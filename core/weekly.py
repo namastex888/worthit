@@ -431,6 +431,7 @@ for b in B:
     a_['unpriced_output'] += b.get('unpriced_output', 0)
     pa_ = _project_act[(b['hour'], b['provider'], b['model'] or '?', b.get('project') or '', (b.get('project_why') or '') if 'project' in b else 'saved_before_projects', b.get('branch') or '', not b.get('unpriced'))]
     for f_ in ('output', 'requests'): pa_[f_] += b.get(f_, 0) + b.get('lc_' + f_, 0)
+    for f_ in ('located_requests', 'located_requests_elsewhere'): pa_[f_] += b.get(f_, 0)
     pa_['usd'] += b['usd']
 
 # A tool's hour is rounded to cents before the collector puts it in a local day.
@@ -458,7 +459,7 @@ for (hour, provider), models in model_hours.items():
         day[2] |= unpriced_usage
 report['model_days'] = [dict(day=day, provider=provider, model=model, output=int(output), usd=cents / 100, has_unpriced=missing)
                         for (day, provider, model), (output, cents, missing) in sorted(model_days.items())]
-report['project_activity'] = [dict(hour=k[0], provider=k[1], model=k[2], project=k[3] or None, project_why=k[4] or None, branch=k[5] or None, cost_complete=k[6], output=int(v['output']), requests=int(v['requests']), usd=v['usd']) for k, v in sorted(_project_act.items())]
+report['project_activity'] = [dict(hour=k[0], provider=k[1], model=k[2], project=k[3] or None, project_why=k[4] or None, branch=k[5] or None, cost_complete=k[6], output=int(v['output']), requests=int(v['requests']), usd=v['usd'], **{f_: int(v[f_]) for f_ in ('located_requests', 'located_requests_elsewhere') if v[f_]}) for k, v in sorted(_project_act.items())]
 report['activity'] = [{'hour': h_, 'provider': p_, 'has_unpriced': 0, 'unpriced_output': 0, **{k_: (round(v_, 2) if k_ == 'usd' else int(v_)) for k_, v_ in a_.items()}} for (h_, p_), a_ in sorted(_act.items())]
 # RFC 0009: what each counting fix took out of a tool's hour. This run's count plus these amounts is what the older rules would
 # have counted from the same logs; a saved day is recounted only when that accounts for every number saved for it.

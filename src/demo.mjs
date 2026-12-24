@@ -2,6 +2,7 @@
 import fs from 'node:fs'; import path from 'node:path';
 import { ROOT } from './collect.mjs';
 import { demoDelivery } from './demo-delivery.mjs';
+import { workElsewhere } from './projects.mjs';
 
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const hex = n => Array.from({ length: n }, () => '0123456789abcdef'[Math.floor(Math.random() * 16)]).join('');
@@ -53,6 +54,7 @@ export function demoData({ git = true } = {}) {
   for (const plan of D.plans) plan.not_compared = plan.proof !== 'measured' ? ['floor'] : plan.change_vs_last_week_pct == null ? ['no_baseline'] : [];
   D.generated_at = now.toISOString(); D.week = { from: new Date(now - 7 * 864e5).toISOString().slice(0, 10), to: now.toISOString().slice(0, 10) };
   D.projects.delivery = git ? demoDelivery(D, now) : null;
+  D.projects.rows.forEach((row, i) => { row.work_elsewhere = workElsewhere(...[[8200, 410], [2600, 1010]][i] || [0, 0]); });
   if (!git) {
     delete D.git; delete D.delivery;
     D.projects.coverage.prs_sources = D.projects.coverage.prs_attributed = null;

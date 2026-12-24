@@ -34,7 +34,7 @@ Parts of the last run. Dots walk into objects and arrays (`plans.0.usd_per_full_
 
 | Section | What it holds |
 |---|---|
-| `plans` | Per plan: `usd_per_full_week` (API-list dollars one full weekly limit is worth), `times_plan_price`, `proof` (`measured`, `floor`), `not_compared` (reasons including `floor`, `unpriced_model`, `roots_changed`, `no_baseline`, `invalid_baseline`), `stretches`, `meter`, `priced_usd`, `models`, `history` (earlier 7-day blocks, oldest first, then this week), `weeks` (the same with dates and gaps: `weeks_ago`, `to`, `usd`, `proof`, up to 12; a missing week had no meter reading), `change_vs_last_week_pct`, and when machines without a meter log were busy in the same hours: `other_machines_usd`, `usd_per_full_week_all_machines` (an upper figure) |
+| `plans` | Per plan: `usd_per_full_week` (API-list dollars one full weekly limit is worth), `times_plan_price`, `proof` (`measured`, `floor`), `not_compared` (reasons including `floor`, `unpriced_model`, `roots_changed`, `no_baseline`, `invalid_baseline`), `stretches`, `meter`, `priced_usd`, `models`, `history` (earlier 7-day blocks, oldest first, then this week), `weeks` (the same with dates and gaps: `weeks_ago`, `to`, `usd`, `proof`, up to 12; a missing week had no meter reading), `change_vs_last_week_pct`, and when machines without a meter log were busy in the same hours: `other_machines_usd` (what those machines spent in those hours, not scaled to a full week) and `usd_per_full_week_all_machines` (an upper figure for one full weekly limit: never `usd_per_full_week` plus `other_machines_usd`) |
 | `totals` | Last 7 days against the 7 before: output tokens, API value, changes in % |
 | `tools` | Per tool, last 7 days: requests, output, cached and fresh input, dollars, `unpriced_output_tokens`, where the data came from (`source`) and how it is priced (`priced`). Codex fresh input excludes both cache reads and cache writes. An `alex` row (source `session logs`, priced `not priced`) appears when alex logs or bridged alex usage are found |
 | `months` | Per month and plan: API value used, times the monthly plan price, days tracked, and `weekly_limit_usd` / `weekly_limit_readings` (averaged over measured `plan_value` rows with `has_unpriced = 0` only; `null` / `0` otherwise) |
@@ -440,6 +440,7 @@ Query it with `worthit sql "SELECT generated_at, week_to, safe FROM weekly ORDER
 
 ```
 worthit share allowance     # weekly limits per plan and whether they moved
+worthit share delivery      # what a shipped feature costs, week by week
 worthit share open          # open vs closed models
 worthit share models        # the models used, most to least
 worthit share value         # the best plan: dollars per weekly limit and times its price
@@ -461,7 +462,7 @@ With no allowance plans in the saved run, `allowance`, `value`, `ranking` and fa
 ## Helping the person
 
 1. **A question about usage:** answer from `get`, `days` or `sql`; run `worthit --json` first only when `generated_at` is too old for the question.
-2. **"Share this", "make me a post", "what should I post":** if they did not say what, offer the six topics in one line each. Run `worthit share <topic>`, then show them the `text`, the `image` path and the `url`, and repeat any `warnings`. Offer to adjust the wording yourself; keep every number exactly as in `text`.
+2. **"Share this", "make me a post", "what should I post":** if they did not say what, offer the topics above in one line each. Run `worthit share <topic>`, then show them the `text`, the `image` path and the `url`, and repeat any `warnings`. Offer to adjust the wording yourself; keep every number exactly as in `text`.
 3. **A weekly habit** (for example a Monday allowance post): `worthit weekly`; check `safe_to_post`, reasons and exit code before using its text and image.
 4. **Never** post for them, open a browser for them unless asked, or read their logs yourself: worthit is the only reader.
 5. If `worthit share` says there is no finished run, run `worthit --json` once and try again.
@@ -490,13 +491,20 @@ Markdown or share cards. AI lookups expose only usage data, not project/PR ident
   `prs_sources` is git.coverage.prs; `prs_attributed` is true iff no PR lacks a project.
   Both are null with git off.
 - `rows`: `{project, name, api_value_usd, output_tokens, requests, merged_prs,
-  usd_per_merged_pr, models}`. Dollars round to whole dollars; tokens/requests are exact.
+  usd_per_merged_pr, work_elsewhere, models}`. Dollars round to whole dollars; tokens/requests are exact.
   Rows plus no_repository reconcile with totals within dollar rounding. Includes PR-only
   projects. `name` is the last path component, qualified with owner on collision.
   `models` holds `{model, tool, api_value_usd, output_tokens, requests, share_pct}`.
   `share_pct` is rounded 100 * raw model USD / raw project USD, null when project USD=0;
   it is a value share, with no PR credit per model. `usd_per_merged_pr` divides rounded
   project USD by PR count without rounding the ratio; null with zero PRs.
+- `rows[].work_elsewhere`: `{located_requests, elsewhere_requests, share_pct, source, warning}` or null.
+  All usage of a session is filed under the project of the folder it started in. This says how
+  often it worked in another project; no number moves. `located_requests` counts requests that name a
+  place in a known project: a file opened or changed, or a command with `cd` or `git -C` and a full path.
+  `elsewhere_requests` counts those with a place in another project. `source` is `claude`: other tools
+  are not read for this and most requests name no place, so never call it a share of all usage or cost.
+  `warning` is a sentence for people from 25% of at least 10 such requests, else null. When it is set, say that this project's cost can be too high and others' too low.
 - `no_repository`: `{api_value_usd, output_tokens, requests, why_usd}`. why_usd has all six
   reasons: outside_a_repository, no_origin, origin_not_supported, folder_gone,
   no_folder_read, saved_before_projects. The last four are unresolved, even at $0.

@@ -170,7 +170,7 @@ export function restoreDays(home) {
     for (const day of days) { const old = copy.history[day]; if (!old) continue; const now = history.days[day] ||= { out: 0, usd: 0, prs: old.prs, commits: old.commits }; now.out = Math.max(now.out || 0, old.out || 0); now.usd = Math.max(now.usd || 0, old.usd || 0); }
     writeFileAtomic(historyFile, JSON.stringify(history));
     putMeta(db, 'recounted', JSON.stringify({ ...NOTHING(), kept: done.kept }));      // last: a restore that stopped before this can be run again
-    return { restored_days: new Set([...days, ...done.rows.day_model.map(k => k.split('|')[0])]).size, recount: 'off', note: 'The saved days are back as they were, and later runs leave them alone. To let them be recounted again: worthit days recount' };
+    return { restored_days: new Set([...days, ...done.rows.day_model.map(k => k.split('|')[0])]).size, recount: 'off', note: 'Every recounted day has its older count back; usage added since then stays. Later runs recount nothing. To let them recount again: worthit days recount' };
   } finally { db.close(); }
 }
 export function allowRecount(home) {
