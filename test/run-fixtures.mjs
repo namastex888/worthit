@@ -13,6 +13,7 @@ const required = [
   'left-out-machine',
   'second-code-host-account',
   'keep-saved-days',
+  'saved-days-recount',
   'history-unparsable',
   'history-scan-coverage',
   'day-model-complete-day',

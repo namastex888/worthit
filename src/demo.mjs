@@ -41,7 +41,8 @@ export function demoData({ git = true } = {}) {
   D.source_roots = [];
   D.scan_errors = []; D.warnings = []; D.unpriced_models_output_tokens = {};
   for (const tool of D.tools) tool.unpriced_output_tokens = 0;
-  for (const month of D.months) month.has_unpriced = 0;
+  D.saved_days = { older: [], recounted: [], copy: null, recount: 'on' };
+  for (const month of D.months) { month.has_unpriced = 0; month.older_count_days = 0; }
   for (const plan of D.plans) {
     plan.has_unpriced = false;
     plan.weeks = plan.history.map((usd, i, history) => {

@@ -1,0 +1,10 @@
+{
+ "_about": "RFC 0009. One entry per fix that changed how a saved day is counted. A saved row with an older rules_version that an entry matches shows an older count until it is recounted. Add an entry with the next version when a fix lowers or moves a stored number. Match: providers, and per table an optional 'with' (another tool has a row on that day) or 'model' (a pattern).",
+ "version": 2,
+ "rules": [
+  { "version": 1, "issue": 208, "providers": ["codex"], "affects": ["usd"], "units": true, "day_provider": {}, "day_model": {},
+    "why": "cache writes were counted twice in the dollars" },
+  { "version": 2, "issue": 266, "providers": ["claude", "codex"], "affects": ["usd", "output"], "day_provider": { "with": "alex" }, "day_model": { "model": "^alex(-|$)" },
+    "why": "requests answered by alex were counted here and under alex" }
+ ]
+}

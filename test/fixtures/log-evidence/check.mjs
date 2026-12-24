@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { isolatedEnvironment } from '../../support/environment.mjs';
 import { expectedData } from '../../support/expected-data.mjs';
+import { RULES_VERSION } from '../../../src/saved-days.mjs';
 
 const folder = path.dirname(fileURLToPath(import.meta.url)), root = path.resolve(folder, '../../..');
 const isolated = isolatedEnvironment(), { tmp, home, bin, python, env } = isolated;
@@ -21,9 +22,11 @@ const run = (exe, args, overrides = {}) => {
 const cli = (args, overrides) => JSON.parse(run(process.execPath, [path.join(app, 'bin/worthit.mjs'), ...args], overrides));
 const scan = (days, hosts = 'none', overrides) => cli(['--json', '--no-files', '--days', String(days), '--hosts', hosts, '--git', 'no', '--ai', 'no'], overrides);
 const sql = (query, overrides) => cli(['sql', query], overrides);
+// every row this version writes carries its counting rules (RFC 0009)
+const stamped = rows => rows.map(({ rules_version, ...row }) => { assert.equal(rules_version, RULES_VERSION); return row; });
 const snapshot = overrides => ({
-  providers: sql('SELECT * FROM day_provider ORDER BY day, provider', overrides),
-  models: sql('SELECT * FROM day_model ORDER BY day, provider, model', overrides),
+  providers: stamped(sql('SELECT * FROM day_provider ORDER BY day, provider', overrides)),
+  models: stamped(sql('SELECT * FROM day_model ORDER BY day, provider, model', overrides)),
   months: sql('SELECT * FROM month ORDER BY month, provider', overrides),
   history: JSON.parse(fs.readFileSync(path.join(overrides?.WORTHIT_HOME || env.WORTHIT_HOME, 'history.json'))).days,
 });

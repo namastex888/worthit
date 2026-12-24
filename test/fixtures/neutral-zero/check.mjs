@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import { floorLabel } from '../../../src/evidence.mjs';
+import { savedDayNotes } from '../../../src/saved-days.mjs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import '../../support/clock.mjs';
@@ -43,7 +44,7 @@ const check = (label, fn) => {
 const surfaces = data => {
   const lines = [...blocks.Tiles(data), '', ...blocks.Delivery(data)];
   const files = new Map();
-  const context = vm.createContext({ ...draw, floorLabel, DATA: data, NO_FILES: false,
+  const context = vm.createContext({ ...draw, floorLabel, savedDayNotes, DATA: data, NO_FILES: false,
     VERSION: 'synthetic', STAMP: '2026-11-14', LOGO: [], process: { env: {} },
     specLines: () => lines, audit() {}, writeAudit() {},
     fs: { existsSync: () => false, writeFileSync: (name, value) => files.set(name, value) } });

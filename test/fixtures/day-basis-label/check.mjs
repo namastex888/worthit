@@ -42,6 +42,7 @@ try {
         if (!utc) row.requests++;
       }
       if (by === 'total' && !model) for (const row of rows) Object.assign(row, { merged_prs: null, commits: null });
+      for (const row of rows) row.older_count_days = row.days;      // unstamped Codex rows predate the #208 fix (RFC 0009)
       const args = ['days', '--by', by, '--group', group, '--since', '2026-10-31', '--until', '2026-11-02', ...(model ? ['--model', 'fixture'] : [])];
       for (const tty of [false, true]) {
         // Exercise terminal detection without depending on a platform-specific PTY utility.
@@ -59,7 +60,8 @@ try {
   observations.push({ result: empty, utc: true });
   console.log('day-basis-label: 31 stdout snapshots (day/week/month, model filters, terminal/piped, empty)');
   for (const { result, utc, ...context } of observations) {
-    assert.equal(result.stderr, `worthit days: ${utc ? 'UTC days (day_model)' : 'local days (day_provider)'}\n`, `visible basis: ${JSON.stringify(context)}`);
+    const older = result === empty ? '' : 'worthit days: rows with older_count_days were counted before a later fix: do not compare them (worthit get saved_days says why)\n';
+    assert.equal(result.stderr, older + `worthit days: ${utc ? 'UTC days (day_model)' : 'local days (day_provider)'}\n`, `visible basis: ${JSON.stringify(context)}`);
   }
   console.log('day-basis-label: stderr labels match the selected table in non-UTC TZ');
 } finally { isolated.cleanup(); }

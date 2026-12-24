@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import { floorLabel } from '../../../src/evidence.mjs';
+import { savedDayNotes } from '../../../src/saved-days.mjs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { isolatedEnvironment } from '../../support/environment.mjs';
@@ -34,7 +35,7 @@ const writers = section('function specLines(spec)', 'function builtin()')
 const spec = { root: 'row', elements: { row: { type: 'Row', children: ['you', 'ranking'] },
   you: { type: 'LevelCard', props: {} }, ranking: { type: 'PlanRanking', props: {} } } };
 const markdown = data => {
-  const files = new Map(), context = vm.createContext({ ...draw, floorLabel, DATA: data, NO_FILES: false,
+  const files = new Map(), context = vm.createContext({ ...draw, floorLabel, savedDayNotes, DATA: data, NO_FILES: false,
     VERSION: 'synthetic', STAMP: '2026-11-14', LOGO: [], process: { env: {} },
     ready: value => value, safe: (type, props) => draw.blocks[type](data, props),
     audit() {}, writeAudit() {}, fs: { existsSync: () => false, writeFileSync: (name, value) => files.set(name, value) } });

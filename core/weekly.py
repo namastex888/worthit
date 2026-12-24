@@ -461,6 +461,19 @@ report['model_days'] = [dict(day=day, provider=provider, model=model, output=int
                         for (day, provider, model), (output, cents, missing) in sorted(model_days.items())]
 report['project_activity'] = [dict(hour=k[0], provider=k[1], model=k[2], project=k[3] or None, project_why=k[4] or None, branch=k[5] or None, cost_complete=k[6], output=int(v['output']), requests=int(v['requests']), usd=v['usd'], **{f_: int(v[f_]) for f_ in ('located_requests', 'located_requests_elsewhere') if v[f_]}) for k, v in sorted(_project_act.items())]
 report['activity'] = [{'hour': h_, 'provider': p_, 'has_unpriced': 0, 'unpriced_output': 0, **{k_: (round(v_, 2) if k_ == 'usd' else int(v_)) for k_, v_ in a_.items()}} for (h_, p_), a_ in sorted(_act.items())]
+# RFC 0009: what each counting fix took out of a tool's hour. This run's count plus these amounts is what the older rules would
+# have counted from the same logs; a saved day is recounted only when that accounts for every number saved for it.
+_before_fix = defaultdict(lambda: [0, 0, 0.0])
+def _in_price(b):
+    only = dict(b, input_uncached=b.get('cache_write', 0), lc_input_uncached=b.get('lc_cache_write', 0))
+    return price(dict(only, **{pre + k: 0 for pre in ('', 'lc_') for k in ('cache_read', 'cache_write', 'output')}), PR)
+for b in B:
+    if b['provider'] == 'codex' and b.get('cache_write', 0) + b.get('lc_cache_write', 0):
+        _before_fix[(b['hour'], 'codex', b['model'] or '?', 208)][2] += _in_price(b)
+    if b['provider'] == 'alex' and b.get('bridged_from'):
+        x = _before_fix[(b['hour'], b['bridged_from'], b['model'] or '?', 266)]
+        x[0] += b.get('output', 0) + b.get('lc_output', 0); x[1] += b.get('requests', 0) + b.get('lc_requests', 0)
+report['before_fix'] = [dict(hour=h_, provider=p_, model=m_, issue=i_, output=int(o_), requests=int(r_), usd=round(u_, 4)) for (h_, p_, m_, i_), (o_, r_, u_) in sorted(_before_fix.items())]
 report['sessions_by_provider'] = dict(Counter(s_['provider'] for s_ in best.values()))
 report['scan_stats'] = {h_: v_ for h_, v_ in hosts.items()}
 with open(os.path.join(outdir, 'report.json'), 'w') as fh:

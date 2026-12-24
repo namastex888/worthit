@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Queued |
+| Status | In delivery: #208 and #266 built as section 5 says; #195, #184 and #214 open |
 | Created | 2026-12-09 |
 | Issue | #184, #195, #208, #214 |
 | Depends on | #24 (the saved unit rule), #44 (a history day is replaced only after a whole-day scan by every machine), RFC 0002 (the proof rule), RFC 0007 (two proof values, the day pricing flags) |
@@ -224,3 +224,38 @@ the current rules version keep their current cases.
    days only (`src/collect.mjs:363`), and nothing in this repository shows how long the store keeps them.
    A lost meter row and a removed duplicate look the same. Recommended: yes, if usagemeter never deletes
    `pr` rows. If it does, delivery 3 has nothing to repair that `day` does not already, and is dropped.
+
+## 5. As built: #208 and #266
+
+Deliveries 1 and 2 shipped as one PR, because marks alone would withhold comparisons for days that the
+same run can recount. Where this section and sections 1-4 differ, this section describes the code.
+
+- **Rules.** `core/rules.json` has #208 and #266 (requests answered by alex counted under Claude Code or
+  Codex as well). #266 matches a `day_provider` row only on a day that also has an `alex` row, and a
+  `day_model` row only for an `alex` model.
+- **Fields.** `days` rows and `months[]` carry `older_count_days`, a count, and the run carries `saved_days`
+  with the tools, dates and reasons in words. They replace `unrepaired`. `day.rules_version`, store version
+  2 and the `month` view's `rules_version` wait for a delivery that needs them.
+- **The test** has two parts, and a day must pass both. (1) Today's logs, counted by the rules the row was saved
+  with, must give at least every number the row holds: dollars, output tokens and requests. For this the core
+  reports `before_fix`, what each fix took out of a tool's hour. (2) No earlier scan of that machine holds a
+  request, by session and hour, that is gone now; days that failed stay in the saved scan as `lost_units`.
+  Where no earlier scan reaches the day (a machine's first scan, or a longer `--days`), part 1 must match the
+  tokens and requests exactly, and the scan carries `compared_from` so it is never taken as proof about itself.
+  A row that failed once, or grew in a run that could not recount, is remembered and stays marked: it holds
+  today's numbers by then, so matching them proves nothing.
+- **Saved units.** A unit from before a fix is replaced only when its machine passes the test. One that fails
+  competes on value as before and makes its week a floor through `machines_retained`. Section 3 dropped it
+  instead; this way a day with lost logs is never lowered, only marked.
+- **`history.json`.** Only recounted days follow the tables. All other days keep their maximum.
+- **One commit point.** The recounted rows, the record of them (`meta.recounted`) and the new history rows are
+  saved in one database transaction. `history.json` follows after it, or on the next run if that one stopped.
+- **A copy and a way back.** Before the first recount all saved days are written to
+  `days-before-recount.json`. `worthit days restore` puts the recounted ones back, touches no other day, and
+  stops recounting until `worthit days recount`.
+- **Question 1** is built as recommended: a day's unpriced flag is cleared only by a complete recount in
+  which every record has a price. It needs no rule entry.
+- **Not built: the insert trigger.** A build older than v0.76.0 that writes to an upgraded store can raise a
+  recounted Claude Code or Codex row again (a day with alex usage; before the cache-write fix, any Codex day),
+  and that row keeps its new stamp.
+  Use the updated CLI on every machine that writes to the store.
