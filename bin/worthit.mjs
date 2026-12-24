@@ -396,21 +396,24 @@ function MultiChoice({ q, options, initial, onDone }) {   // ↑↓ move, space 
       h(Text, { bold: k === i, color: k === i ? GOLD : undefined }, o.alias), h(Text, { dimColor: true }, o.hostname !== o.alias ? o.hostname : ''))),
     h(Text, { color: GOLD, bold: true }, `   [ Confirm · this machine${sel.size ? ' + ' + sel.size + ' more' : ' only'} ]`));
 }
+const ASK_HOSTS = F_HOSTS == null && DETECTED.length + RETIRED.length > 0;
+// The next question that neither a flag nor an answer has settled: 0 git, 1 AI, 2 which agent; null when nothing is left to ask.
+const nextQ = c => c.git == null ? 0 : c.ai == null && AGENTS.length ? 1 : c.ai && !c.agent && AGENTS.length > 1 ? 2 : null;
 function Setup({ onDone }) {
-  const [hostsAsked, setHostsAsked] = useState(!(F_HOSTS == null && (DETECTED.length || RETIRED.length)));
-  const [ans, setAns] = useState([]); const [step, setStep] = useState(0); const [cfg, setCfg] = useState({});
-  const pick = (label, patch, next) => o => { setAns(a => [...a, label + ': ' + o.label]); const c = { ...cfg, ...patch(o) }; setCfg(c); if (next === null || (next === 2 && !c.ai)) onDone(c); else setStep(next); };
+  const [hostsAsked, setHostsAsked] = useState(!ASK_HOSTS);
+  const [ans, setAns] = useState([]); const [cfg, setCfg] = useState({ ...(F_GIT && { git: F_GIT !== 'no' }), ...(F_AI && { ai: F_AI !== 'no', agent: AGENTS.find(a => a.id === F_AI) || null }) }), step = nextQ(cfg);
+  const pick = (label, patch) => o => { setAns(a => [...a, label + ': ' + o.label]); const c = { ...cfg, ...patch(o) }; setCfg(c); if (nextQ(c) === null) onDone(c); };
   const qs = [
-    h(Choice, { key: 'g', q: 'Include git data (commits, merged PRs)?', onPick: pick('Git data', o => ({ git: o.v }), AGENTS.length ? 1 : null),
+    h(Choice, { key: 'g', q: 'Include git data (commits, merged PRs)?', onPick: pick('Git data', o => ({ git: o.v })),
       options: [{ label: 'Yes', key: 'y', v: true, hint: 'recommended · your merged PRs (gh) and local commits; adds cost per PR' }, { label: 'No', key: 'n', v: false, hint: 'tokens and plan value only' }] }),
-    h(Choice, { key: 'a', q: 'Use an AI agent for the summary and your questions?', onPick: pick('AI', o => ({ ai: o.v }), AGENTS.length > 1 ? 2 : null),
+    h(Choice, { key: 'a', q: 'Use an AI agent for the summary and your questions?', onPick: pick('AI', o => ({ ai: o.v })),
       options: [{ label: 'Yes', key: 'y', v: true, hint: 'recommended · runs through your own CLI login; the week\'s data is sent to it' }, { label: 'No', key: 'n', v: false, hint: 'same dashboard, nothing leaves this machine, no questions' }] }),
-    h(Choice, { key: 'w', q: 'Which agent?', onPick: pick('Agent', o => ({ agent: o.v }), null),
+    h(Choice, { key: 'w', q: 'Which agent?', onPick: pick('Agent', o => ({ agent: o.v })),
       options: AGENTS.map((a, k) => ({ label: a.label, v: a, hint: (k === 0 ? 'recommended · ' : '') + (a.via || 'medium reasoning, via ' + a.cli) })) })];
   return h(Box, { flexDirection: 'column' }, ...ans.map(a => h(Box, { key: a, gap: 1 }, h(Text, { color: 'green' }, '✓'), h(Text, {}, a))),
     AGENTS.length === 0 && step === 0 && hostsAsked ? h(Text, { dimColor: true }, '  no claude or codex CLI found: the dashboard will be built without AI') : null,
     hostsAsked ? qs[step] : h(MultiChoice, { q: 'Include your other machines?', options: DETECTED, initial: SAVED || [],
-      onDone: sel => { HOSTS = sel; if (!DEMO) saveHosts(sel); setAns(a => [...a, 'Machines: this one' + (sel.length ? ' + ' + sel.join(', ') : ' only')]); setHostsAsked(true); } }));
+      onDone: sel => { HOSTS = sel; if (!DEMO) saveHosts(sel); setAns(a => [...a, 'Machines: this one' + (sel.length ? ' + ' + sel.join(', ') : ' only')]); setHostsAsked(true); if (step === null) onDone(cfg); } }));
 }
 const blank = () => ({ spec: null, n: 0, status: 'starting', trace: '', done: null });
 // what an answer said, in words: the blocks placed and any text in them (kept so the next question can refer back)
@@ -532,7 +535,7 @@ function SkillQ({ onDone }) {      // "Install skill?": runs the skills CLI, whi
 }
 function App() {
   const preset = () => { const ai = F_AI ? F_AI !== 'no' : AGENTS.length > 0; return { git: F_GIT ? F_GIT !== 'no' : true, ai: ai && AGENTS.length > 0, agent: !ai ? null : (F_AI ? AGENTS.find(a => a.id === F_AI) : AGENTS[0] || null) }; };
-  const [cfg, setCfg] = useState((!TTY && !TEST_INPUT) || (F_GIT && F_AI) ? preset() : null);
+  const [cfg, setCfg] = useState((!TTY && !TEST_INPUT) || (F_GIT && (F_AI || (!AGENTS.length && !ASK_HOSTS))) ? preset() : null);
   // asked once: the answer is remembered in ~/.worthit/settings.json
   const [skillAsked, setSkillAsked] = useState(!(TTY || TEST_INPUT) || !!(F_GIT && F_AI) || (!DEMO && (!!settings(HOME).skill || !has('npx'))));
   // after one finished run: offer the same answers again; No starts the questions over
