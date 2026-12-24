@@ -6,7 +6,7 @@
 //   worthit hosts · worthit hosts retire <machine> [--since YYYY-MM-DD] · worthit hosts unretire <machine>
 //   worthit projects              saved project/model usage and project PR costs; no scan or network
 //   worthit get [section] · worthit days [--since D --until D --group day|week|month --by total|tool|model] · worthit sql "SELECT …" · worthit schema · worthit --skill
-//   worthit share [allowance|open|models|value|ranking|waste|"anything"]   an X-ready post and card image from your last run
+//   worthit share [allowance|delivery|open|models|value|ranking|waste|"anything"]   an X-ready post and card image from your last run
 //   worthit weekly [--hosts all|none|a,b] [--allow-partial] [--no-files]   fresh headless allowance checkpoint (exit 0 safe, 3 unsafe, 1 no result)
 //   worthit --demo (the whole run on sample data) · worthit install-skill (adds the agent skill to your coding agents)
 //   --git yes|no   --ai claude|codex|omp|dsh|no   --days 21   --hosts all|none|a,b (saved ssh machines to include)   --ask "question"   --no-files
