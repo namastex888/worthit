@@ -70,6 +70,7 @@ const required = [
   'unpriced-models',
   'claude-list-prices',
   'price-gpt-6-luna',
+  'prices-2026-12-23',
   'pricing-upgrade',
   'corrupt-zst-archive',
   'antigravity-transcript-audit',
