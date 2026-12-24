@@ -486,13 +486,20 @@ Markdown or share cards. AI lookups expose only usage data, not project/PR ident
   `prs_sources` is git.coverage.prs; `prs_attributed` is true iff no PR lacks a project.
   Both are null with git off.
 - `rows`: `{project, name, api_value_usd, output_tokens, requests, merged_prs,
-  usd_per_merged_pr, models}`. Dollars round to whole dollars; tokens/requests are exact.
+  usd_per_merged_pr, work_elsewhere, models}`. Dollars round to whole dollars; tokens/requests are exact.
   Rows plus no_repository reconcile with totals within dollar rounding. Includes PR-only
   projects. `name` is the last path component, qualified with owner on collision.
   `models` holds `{model, tool, api_value_usd, output_tokens, requests, share_pct}`.
   `share_pct` is rounded 100 * raw model USD / raw project USD, null when project USD=0;
   it is a value share, with no PR credit per model. `usd_per_merged_pr` divides rounded
   project USD by PR count without rounding the ratio; null with zero PRs.
+- `rows[].work_elsewhere`: `{located_requests, elsewhere_requests, share_pct, source, warning}` or null.
+  All usage of a session is filed under the project of the folder it started in. This says how
+  often it worked in another project; no number moves. `located_requests` counts requests that name a
+  place in a known project: a file opened or changed, or a command with `cd` or `git -C` and a full path.
+  `elsewhere_requests` counts those with a place in another project. `source` is `claude`: other tools
+  are not read for this and most requests name no place, so never call it a share of all usage or cost.
+  `warning` is a sentence for people from 25% of at least 10 such requests, else null. When it is set, say that this project's cost can be too high and others' too low.
 - `no_repository`: `{api_value_usd, output_tokens, requests, why_usd}`. why_usd has all six
   reasons: outside_a_repository, no_origin, origin_not_supported, folder_gone,
   no_folder_read, saved_before_projects. The last four are unresolved, even at $0.

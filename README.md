@@ -239,6 +239,9 @@ than 5%. `worthit schema` and the agent skill describe the complete JSON and tab
 `worthit projects` reads `last.json` without scanning or making a network request.
 It shows per-project API-list value, output tokens, requests, merged PRs and cost per PR;
 inside each project, models show those usage counts and their share of its API value.
+All usage of a session counts for the project of the folder it was started in. When a quarter or more
+of the Claude Code steps that name a file or folder in a project were in other projects, a line under it says so
+(`work_elsewhere` in the JSON): its cost can be too high and theirs too low. No number moves.
 A terminal gets a table; piped output is JSON, with the `projects` block plus `week`,
 `generated_at`, `machines_missing`, `machines_left_out`, `machines_retained` and
 `machines_retired`. `worthit get projects` reads the same saved block. `worthit projects --demo`
@@ -393,7 +396,7 @@ Flags for a scan (`worthit` or `worthit --json`):
 
 What leaves your machine:
 
-Delivery 1 project statistics add no network request. Every machine also reads the session folders’ `.git` file, `commondir` and shared `config`, and for Antigravity the `conversation_id` and `workspace_uris` columns of `conversation_summaries.db` in `.gemini/antigravity-cli/` and `.gemini/antigravity/` (a conversation's first local `file://` folder). That database is never opened in place: the file and any `-wal`/`-shm` sidecars are copied into a private temporary folder, the two columns are read from the copy, and the copy, which also holds titles and previews, is deleted. No lock is taken on the original and nothing is written beside it. If that file is missing or unreadable, the run's warnings and audit log name the problem by class and count, without a path; it limits project attribution only and is never a scan error. Each read appears in the audit log; the summaries file appears as `~/.gemini/<root>/conversation_summaries.db` and the repository metadata of an Antigravity folder as `antigravity workspace folder (.git|commondir|config)`, so the folder's path never crosses SSH or reaches the audit log. Remote URL credentials are removed on that machine before caching or returning IDs through the existing SSH scan.
+Delivery 1 project statistics add no network request. Every machine also reads the session folders’ `.git` file, `commondir` and shared `config`, and for Antigravity the `conversation_id` and `workspace_uris` columns of `conversation_summaries.db` in `.gemini/antigravity-cli/` and `.gemini/antigravity/` (a conversation's first local `file://` folder). That database is never opened in place: the file and any `-wal`/`-shm` sidecars are copied into a private temporary folder, the two columns are read from the copy, and the copy, which also holds titles and previews, is deleted. No lock is taken on the original and nothing is written beside it. If that file is missing or unreadable, the run's warnings and audit log name the problem by class and count, without a path; it limits project attribution only and is never a scan error. Each read appears in the audit log; the summaries file appears as `~/.gemini/<root>/conversation_summaries.db` and the repository metadata of an Antigravity folder as `antigravity workspace folder (.git|commondir|config)`, so the folder's path never crosses SSH or reaches the audit log. The repositories that Claude Code file tools and commands (`cd`, `git -C`) name are looked up the same way, as `claude tool folder (.git|commondir|config)`. Remote URL credentials are removed on that machine before caching or returning IDs through the existing SSH scan.
 
 - RFC 0004 delivery 2 adds read-only requests to GitHub via `gh`: pull metadata and paginated
   `/repos/:owner/:repo/pulls/:number/commits`, `/repos/:owner/:repo/commits/:sha` (parents,
@@ -443,7 +446,7 @@ unchanged. The store is `~/.worthit/` (or `WORTHIT_HOME`):
 | `run-keep/<alias>.json` | Latest active scan, merged with saved whole-day/provider winners |
 | `run-keep/retired/<alias>.json` | Frozen snapshot moved at retirement; no run changes it; unretire restores its bytes |
 | `history.json`, `worthit.db` | Daily usage and git history; the database also holds plan values, weekly checkpoints and 12 weeks of merged PR evidence in `pr_evidence` (disabled by `WORTHIT_NO_CACHE`) |
-| `scan-cache.db` | Per-machine scan cache. `folder_project` remembers projects by folder. `claude_identity` remembers salted account and organization tags by transcript path. Deleting the cache makes the next scan use each Claude home's current login. |
+| `scan-cache.db` | Per-machine scan cache. For Claude Code it also holds the folders a request worked in, never file names or commands. `folder_project` remembers projects by folder. `claude_identity` remembers salted account and organization tags by transcript path. Deleting the cache makes the next scan use each Claude home's current login. |
 | `last.json`, `weeks/` | Last run and weekly meter reports/ledger |
 
 Run JSON and weekly JSON include `machines_retired: [{machine, retired_at, last_scan_at,

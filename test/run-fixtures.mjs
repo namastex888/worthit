@@ -37,6 +37,7 @@ const required = [
   'run-keep-atomic',
   'demo-lookups',
   'project-stats',
+  'work-elsewhere',
   'removed-worktree-project',
   'reused-worktree-path',
   'delivery-models',
