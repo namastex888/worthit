@@ -388,9 +388,10 @@ do not scan or write audit files; saved `last.json` and query output shapes stay
 unchanged. `share`, `hosts retire` / `unretire` and `install-skill` write
 `./<date>-worthit-share-audit.log`, `-hosts-audit.log` and `-install-skill-audit.log`: a second
 run the same day is added below the first, and the path is named on stderr. `share` lists the AI
-call with the data it sent (a line over 4,000 characters is cut and says its length), the card and the files; when that log cannot be written it asks no
-agent and falls back to the `allowance` post. A question asked after the dashboard is added to the
-dashboard's log. `--no-files` writes none of them. The store is `~/.worthit/` (or `WORTHIT_HOME`):
+call with the data it sent (a line over 4,000 characters is cut and says its length), the card and the files; the call is in the
+log before the agent starts, and when it cannot be written no agent is asked and the `allowance`
+post is used. A question asked after the dashboard is added to the dashboard's log by the same rule.
+`share --demo` asks no agent. `--no-files` writes none of them. The store is `~/.worthit/` (or `WORTHIT_HOME`):
 
 | Path | Kept data |
 |---|---|

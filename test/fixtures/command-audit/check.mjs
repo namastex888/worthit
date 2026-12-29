@@ -16,7 +16,7 @@ const calls = path.join(tmp, 'calls'), called = () => fs.existsSync(calls) ? fs.
 const program = (name, body) => fs.writeFileSync(path.join(bin, name), `#!${process.execPath}\nconst fs = require('node:fs'); fs.appendFileSync(${JSON.stringify(calls)}, ${JSON.stringify(name)} + '\\n');\n${body}`, { mode: 0o755 });
 // The Claude CLI's stream format. For a share it finds the log already naming the call; for the rest it draws one headline.
 program('claude', `const sent = fs.readFileSync(0, 'utf8'), log = process.env.FIXTURE_LOG;
-if (log) fs.writeFileSync(${JSON.stringify(path.join(tmp, 'log-while-asking'))}, fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '');
+if (log) fs.writeFileSync(${JSON.stringify(path.join(tmp, 'log-while-asking'))}, fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : ''), fs.appendFileSync(log, 'a run in another terminal\\n');
 const text = sent.startsWith('What the person wants to share') ? '{"text":"not usable"}'
   : [{ op: 'add', path: '/root', value: 'v' }, { op: 'add', path: '/elements/v', value: { type: 'Verdict', props: { text: 'the stand-in answers' }, children: [] } }].map(p => JSON.stringify(p) + '\\n').join('');
 console.log(JSON.stringify({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text } } }));`);
@@ -46,14 +46,15 @@ try {
   for (const line of [CALL, SENT, /  agent claude finished: /, /  sent\s+What the person wants to share: my busiest hours$/m, /  run\s+headless Chrome screenshot of the allowance card/, /  write\s+.*-worthit-share-allowance\.png$/m, /  write\s+.*-worthit-share-audit\.log$/m]) assert.match(log, line);
   assert.match(log, /  sent\s+\{".* … \(\d+ characters\)$/m, 'the data itself is shown; a long line is cut and says how long it was');
   const during = fs.readFileSync(path.join(tmp, 'log-while-asking'), 'utf8');
-  assert.match(during, /^worthit \S+ audit log · /, 'the log exists before the agent can answer: ctrl+c cannot lose it');
+  for (const line of [CALL, SENT]) assert.match(during, line, 'the log holds the call before the agent starts: ctrl+c cannot lose it');
+  assert.match(log, /^a run in another terminal\n\nworthit \S+ audit log · the run of 2026-11-14T\S+ goes on\n\S+  agent claude finished: /m, 'two runs at once: neither loses a line');
 
   // 2. A second share the same day goes below the first; a built-in topic asks nobody. The scan's own log is untouched.
   run(shared, ['share', 'waste', '--ai', 'claude']);
   log = read(shared, 'share-');
-  assert.equal(count(log, /^worthit \S+ audit log · /gm), 2, 'one part per run');
+  assert.equal(count(log, /^worthit \S+ audit log · 2026/gm), 2, 'one part per run');
   assert.equal(count(log, new RegExp(CALL, 'gm')), 1, 'the first run is still there and the second asked no agent');
-  assert.match(log.split(/^worthit \S+ audit log/m)[2], /  run\s+headless Chrome screenshot of the waste card/);
+  assert.match(log.split(/^worthit \S+ audit log · 2026/m)[2], /  run\s+headless Chrome screenshot of the waste card/);
   assert.equal(read(shared, ''), 'the scan of this morning');
   assert.deepEqual(called(), ['claude']);
 
@@ -64,9 +65,9 @@ try {
   assert.match(refused.stderr, /could not write audit log/);
   assert.deepEqual(called(), ['claude'], 'no agent was asked');
   const bare = folder('bare');
-  for (const args of [['share', TOPIC, '--ai', 'claude', '--no-files'], ['share', 'waste', '--demo']]) assert.equal(run(bare, args).stderr, '');
+  for (const args of [['share', TOPIC, '--ai', 'claude', '--no-files'], ['share', 'waste', '--demo'], ['share', TOPIC, '--demo', '--ai', 'claude']]) assert.equal(run(bare, args).stderr, '');
   assert.deepEqual(fs.readdirSync(bare), []);
-  assert.deepEqual(called(), ['claude', 'claude']);
+  assert.deepEqual(called(), ['claude', 'claude'], '--no-files asks the agent, the sample never does');
 
   // 4. hosts: a change is listed, a look is not.
   const hosts = folder('hosts'), scan = { host: 'box', since: '2026-11-01', generated_at: '2026-11-14T00:00:00Z', buckets: [] };
@@ -92,6 +93,12 @@ try {
   log = read(asked, '');
   assert.equal(count(log, new RegExp(CALL, 'gm')), 2, 'the report and the question');
   assert.match(log, /  sent\s+Question: which plan gave more$/m); assert.equal(count(log, /  agent claude finished: /g), 2);
+
+  // The log cannot be added to any more when the question comes: the question is not sent, and the run says so.
+  const full = `import fs from 'node:fs';const add=fs.appendFileSync;fs.appendFileSync=(f,...a)=>{if(/audit\\.log$/.test(f))throw new Error('ENOSPC');return add(f,...a)};`;
+  const stuck = folder('stuck'), asks = called().length;
+  const no = run(stuck, ['--hosts', 'none', '--git', 'no', '--ai', 'claude', '--fresh', '--ask', 'which plan gave more'], { status: 1, NODE_OPTIONS: `${env.NODE_OPTIONS} --import=data:text/javascript,${encodeURIComponent(full)}` });
+  assert.equal(called().length, asks + 1, 'the report only'); assert.match(no.stdout.replace(/\s+/g, ' '), /could not write audit log/);
 
   assert.deepEqual(fs.readdirSync(tmp).filter(x => x.startsWith('worthit-')), [], 'no working folder of an agent is left behind');
   console.log('command-audit: PASS');
