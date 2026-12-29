@@ -14,7 +14,7 @@ import { collectDeliveryEvidence } from './delivery-forges.mjs';
 import { roundPercent } from './percent.mjs';
 import { readHosts, writeHosts, activeHosts, retirementBlocks, retirementStatement } from './hosts.mjs';
 import { copyFileAtomic, writeFileAtomic, cleanSavedTemps } from './atomic.mjs';
-import { RULES_VERSION, readSavedDays, planRecount, olderDays, copySavedDays, recordRecount, savedDaysReport, savedDayNotes, ensureRulesColumn, applyRecount, historyFollowed } from './saved-days.mjs';
+import { RULES_VERSION, readSavedDays, planRecount, olderDays, copySavedDays, recordRecount, savedDaysReport, savedDayNotes, laterPriced, ensureRulesColumn, applyRecount, historyFollowed } from './saved-days.mjs';
 import { unreadCoverage, saveRootCoverage, sourceRootPolicy, rootHash } from './source-roots.mjs';
 
 export const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
@@ -859,11 +859,13 @@ export function buildData(report, g, cfg, scanInfo) {
   const localDay = (day, provider) => { const start = +new Date(day + 'T00:00:00');
     if (!(start >= wholeFrom) || retired.some(r => !(Date.parse(r.last_scan_at) < start)) || lostDays.has(day + '|' + provider) || lostDays.has(day + '|alex') || !historyFits(day)) return false;
     return start >= comparedFrom ? 'compared' : 'alone'; };
+  const localDays = (table, day) => table === 'day_provider' ? [day] : [...new Set([dayKey(Date.parse(day + 'T00:00:00Z')), dayKey(Date.parse(day + 'T23:59:59Z'))])];
   // a day_model row is on a UTC day: both local days it can touch must be whole
   const mayRecount = (table, day, provider) => { if (!everyLog) return false;
-    const sure = (table === 'day_provider' ? [day] : [...new Set([dayKey(Date.parse(day + 'T00:00:00Z')), dayKey(Date.parse(day + 'T23:59:59Z'))])]).map(k => localDay(k, provider));
+    const sure = localDays(table, day).map(k => localDay(k, provider));
     return sure.includes(false) ? false : sure.includes('alone') ? 'alone' : 'compared'; };
-  const recountPlan = planRecount(savedRows, freshDays, beforeFix, mayRecount), recounted = recordRecount(savedRows.done, recountPlan, now);
+  const readWhole = (table, day) => everyLog && localDays(table, day).every(k => +new Date(k + 'T00:00:00') >= wholeFrom);
+  const recountPlan = planRecount(savedRows, freshDays, beforeFix, mayRecount, readWhole), recounted = recordRecount(savedRows.done, recountPlan, now);
   if (copySavedDays(HOME, savedRows, hist, recountPlan)) audit('write', tilde(path.join(HOME, 'days-before-recount.json')) + '  (saved days as they were before the recount; worthit days restore puts them back)');
   D.saved_days = savedDaysReport(recountPlan, recounted, savedRows.recount);
   const recountedHistory = {}; for (const day of new Set([...recountPlan.replaced.day_provider.values()].map(x => x.before.day))) {
@@ -994,7 +996,7 @@ export function buildData(report, g, cfg, scanInfo) {
     if (db?.isOpen) db.close();
   }
   D.months = months;
-  D.warnings.push(...savedDayNotes(D, now));
+  D.warnings.push(...savedDayNotes(D, now), ...laterPriced(savedRows, new Date(now - cfg.days * DAY).toISOString().slice(0, 10), now));
   if (rootsPresent && D.model_mix) {
     for (const row of [...D.model_mix.series, D.model_mix.open, D.model_mix.closed]) row.change_pts = null;
   }

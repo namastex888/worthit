@@ -1,4 +1,4 @@
-import { savedDayNotes } from './saved-days.mjs';
+import { dayNotes } from './saved-days.mjs';
 import { floorLabel, errorDetail, lostLogNotes } from './evidence.mjs';
 import { retirementBlocks, firstMeasuredAt } from './hosts.mjs';
 // worthit blocks: each function takes the week's data (and a few agent-written props) and returns ANSI lines.
@@ -66,6 +66,8 @@ export const machineNotes = D => { const out = [], few = a => a[0].slice(0, 16) 
     out.push(`${few(kept.map(x => x.machine))}: kept ${days} older day${same && counts[0] === 1 ? '' : 's'}${kept.length > 1 ? ' each' : ''}`);
   }
   out.push(...lostLogNotes(D));
+  const noPrice = Object.entries(D.unpriced_models_output_tokens || {}).sort((a, b) => b[1] - a[1]);
+  if (noPrice.length) out.push(`no price known for ${noPrice.slice(0, 2).map(([name, n]) => `${name} (${fmtTok(n)} out)`).join(', ')}${noPrice.length > 2 ? ` and ${noPrice.length - 2} more` : ''}: not in the dollars`);
   for (const r of D.machines_retired || []) out.push(`${r.machine}: retired, kept ${r.days_kept} saved days`);
   for (const r of D.retirement_conflicts || []) out.push(`${r.machine} is retired but answers as ${r.same_as}`);
   for (const r of retirementBlocks(D.machines_retired || [], Date.parse(D.generated_at)))
@@ -221,7 +223,7 @@ export const blocks = {
     lines.push(' '.repeat(axis) + months.map(mo => { const days = Math.max(...keys.map(k => (at(mo, k) || {}).days_tracked || 0)); return w(mo) + d(' · ' + days + ' days') + ' '.repeat(Math.max(0, g - mo.length - (' · ' + days + ' days').length)); }).join(''));
     if (ms.some(x => x.has_unpriced === 1 && !x.older_count_days)) lines.push(d('≥  at least · some model prices missing'));
     if (ms.some(x => x.older_count_days)) lines.push(d('~  older count · holds days saved before a later fix, not compared'));
-    for (const note of savedDayNotes(D)) lines.push(...wrap(note, inner - 2).map((line, i) => (i ? '  ' : fg(C.gold, '! ')) + m(line)));
+    for (const note of dayNotes(D)) lines.push(...wrap(note, inner - 2).map((line, i) => (i ? '  ' : fg(C.gold, '! ')) + m(line)));
     return box('MONTH BY MONTH', lines, W, C.cx, "API value used · under each bar: × that plan's monthly price");
   },
   ModelMix(D) {                     // one row of bars per model, one bar per week, all on the same scale: no crossing lines

@@ -30,6 +30,7 @@ const required = [
   'share-delivery-fallback',
   'share-topics-listed',
   'share-no-plan',
+  'price-added-later',
   'dashboard-lines',
   'machine-notes',
   'symmetric-percent',

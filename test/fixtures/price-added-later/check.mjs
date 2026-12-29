@@ -1,0 +1,66 @@
+// A model without a price is named, and days saved before a model had a price can be counted again.
+// Everything is synthetic: real CLI runs over made-up Codex logs in an isolated home.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { DatabaseSync } from 'node:sqlite';
+import { isolatedEnvironment } from '../../support/environment.mjs';
+import { machineNotes } from '../../../src/draw.mjs';
+import { hasPrice } from '../../../src/saved-days.mjs';
+
+const root = path.resolve(import.meta.dirname, '../../..'), support = path.join(root, 'test/support');
+const iso = isolatedEnvironment(), { python, tmp, cleanup } = iso, store = path.join(tmp, 'store');
+const env = { ...iso.env, WORTHIT_HOME: store, NODE_OPTIONS: `--import=${path.join(support, 'clock.mjs')}`, PYTHONPATH: support, COLUMNS: '120' };
+const cli = (...args) => { const r = spawnSync(process.execPath, [path.join(root, 'bin/worthit.mjs'), ...args], { cwd: tmp, env, encoding: 'utf8', timeout: 60000, maxBuffer: 16 << 20 }); assert.equal(r.status, 0, r.stderr); return r.stdout; };
+const quiet = ['--git', 'no', '--ai', 'no', '--hosts', 'none', '--no-files'], scan = (...more) => JSON.parse(cli('--json', ...quiet, ...more));
+const file = (day, id) => path.join(env.CODEX_HOME, `sessions/${day.replaceAll('-', '/')}/rollout-${day}-${id}.jsonl`);
+const codex = (day, id, model) => { const u = { input_tokens: 100000, cached_input_tokens: 0, output_tokens: 10000, reasoning_output_tokens: 0, total_tokens: 110000 }, at = `${day}T12:00:0`;
+  fs.mkdirSync(path.dirname(file(day, id)), { recursive: true });
+  fs.writeFileSync(file(day, id), [{ timestamp: at + '0Z', type: 'session_meta', payload: { id: day + id } }, { timestamp: at + '0Z', type: 'turn_context', payload: { model } },
+    { timestamp: at + '1Z', type: 'event_msg', payload: { type: 'token_count', info: { total_token_usage: u, last_token_usage: u } } }].map(x => JSON.stringify(x)).join('\n') + '\n'); };
+const db = fn => { const d = new DatabaseSync(path.join(store, 'worthit.db')); try { return fn(d); } finally { d.close(); } };
+const day = d => db(x => { const r = x.prepare("SELECT api_usd, has_unpriced FROM day_provider WHERE day = ? AND provider = 'codex'").get(d); return [r.api_usd, r.has_unpriced]; });
+const AGAIN = /count again: worthit --days/, notes = D => D.warnings.filter(w => AGAIN.test(w));
+
+try {
+  // OpenAI's list, https://developers.openai.com/api/docs/pricing.md, read 2026-12-29: input, cached, 30-minute cache write, output; long context.
+  const M = 1e6, short = { provider: 'codex', input_uncached: M, cache_read: M, cache_write: M, output: M }, long = { provider: 'codex', lc_input_uncached: M, lc_cache_read: M, lc_cache_write: M, lc_output: M };
+  const sol = [5 + 0.5 + 6.25 + 30, 10 + 1 + 12.5 + 45], cases = [['gpt-5.6-sol', ...sol], ['gpt-5.6', ...sol], ['gpt-5.6-terra', 2 + 0.2 + 2.5 + 12, 4 + 0.4 + 5 + 18], ['gpt-5.6-luna', 0.2 + 0.02 + 0.25 + 1.2, 0.4 + 0.04 + 0.5 + 1.8]];
+  const ids = ['gpt-5.6', 'gpt-6.3-astra', 'gpt-6.3-astra-2026-12-01', 'codex-auto-review', 'gpt-9-made-up'].map(m => ['codex', m]).concat(
+    ['claude-opus-5-6', 'claude-opus-5-6[1m]', 'claude-haiku-4-5[1m]', 'claude-opus-5-5-20261001', 'claude-made-up'].map(m => ['claude', m]),
+    ['gemini-4-neon-high', 'gemini-4-neon', 'claude-opus-5-5-high', 'gemini-4-hydrogen-tiered-high'].map(m => ['google', m]), [['alex', 'alex-1']]);
+  const r = spawnSync(python, ['-c', `
+import json, sys
+from collections import Counter
+from pricing import price
+PR = json.load(open(sys.argv[1])); cases, ids = json.loads(sys.argv[2])
+def known(p, m):
+    missing = Counter(); price({'provider': 'antigravity' if p == 'google' else p, 'model': m, 'output': 1}, PR, missing); return not missing
+print(json.dumps([[price(b, PR) for b in cases], [known(p, m) for p, m in ids]]))`, path.join(root, 'core/prices.json'),
+    JSON.stringify([cases.flatMap(([model]) => [{ ...short, model }, { ...long, model }]), ids])], { cwd: tmp, env: { ...iso.env, PYTHONPATH: path.join(root, 'core') }, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr); const [usd, known] = JSON.parse(r.stdout);
+  cases.forEach(([model, a, b], i) => { assert.ok(Math.abs(usd[2 * i] - a) < 1e-9, `${model}: ${usd[2 * i]}`); assert.ok(Math.abs(usd[2 * i + 1] - b) < 1e-9, `${model}, long: ${usd[2 * i + 1]}`); });
+  ids.forEach(([p, m], i) => assert.equal(hasPrice(p, m), known[i], `${p} ${m}: the same answer as core/pricing.py`));
+
+  codex('2026-10-20', 'a', 'gpt-6.3-astra'); codex('2026-10-20', 'b', 'gpt-6.1-sol'); codex('2026-10-21', 'a', 'gpt-6.3-astra'); codex('2026-11-03', 'a', 'gpt-6.3-astra'); codex('2026-11-11', 'a', 'gpt-9-made-up');
+  scan('--days', '40');
+  // As the store looks when those days were saved before gpt-6.3-astra had a price.
+  db(d => d.exec("UPDATE day_model SET api_usd = 0, has_unpriced = 1 WHERE model = 'gpt-6.3-astra'; UPDATE day_provider SET api_usd = CASE WHEN day = '2026-10-20' THEN 0.3 ELSE 0 END, has_unpriced = 1 WHERE day < '2026-11-05'"));
+
+  // The usual run: the day inside its window is counted again, the older ones stay "at least" and the report says what to do.
+  let D = scan();
+  assert.deepEqual(day('2026-11-03'), [1.2, 0], 'inside the window: counted again'); assert.deepEqual([day('2026-10-20'), day('2026-10-21')], [[0.3, 1], [0, 1]], 'outside the window: untouched, at least');
+  assert.equal(notes(D).length, 1); assert.match(notes(D)[0], /^Codex, 2 days between 2026-10-20 and 2026-10-21: at least, gpt-6\.3-astra had no price then and has one now\. If the logs are still there, count again: worthit --days 27$/);
+  // A model nobody has a price for is named on the dashboard, with its tokens.
+  assert.ok(machineNotes(D).includes('no price known for gpt-9-made-up (10K out): not in the dollars'), machineNotes(D).join('\n'));
+  const shown = cli(...quiet).replace(/\x1b\[[0-9;]*m/g, '').replace(/\s*│[^│\n]*│?\s*/g, x => x); assert.match(shown, /no price known for gpt-9-made-up/); assert.match(shown, /count again/);
+
+  // One of the two old logs is gone. The advice, followed: what is there is counted again, the rest stays "at least", and the advice ends.
+  fs.rmSync(file('2026-10-21', 'a')); fs.rmSync(path.join(store, 'run-keep'), { recursive: true });
+  D = scan('--days', '27');
+  assert.deepEqual(day('2026-10-20'), [1.5, 0], 'the log is there: counted again'); assert.deepEqual(day('2026-10-21'), [0, 1], 'the log is gone: still at least');
+  assert.deepEqual(notes(D), []); assert.equal(D.months.find(m => m.month === '2026-10').has_unpriced, 1);
+  assert.deepEqual(notes(scan()), [], 'the advice does not come back');
+  console.log('price-added-later: PASS');
+} finally { cleanup(); }
