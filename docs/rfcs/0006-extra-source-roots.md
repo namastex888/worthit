@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted |
+| Status | In delivery, 2026-11-18 (delivery 1a: #147 the fixture, #153 registering roots; reading them is open, #145) |
 | Created | 2026-11-16 |
 | Issue | #125 |
 | Depends on | RFC 0002 snapshot/proof rules; RFC 0004 project resolution; RFC 0005 basis semantics (delivery 1a does not depend on its implementation) |
