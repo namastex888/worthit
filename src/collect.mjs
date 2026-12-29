@@ -800,7 +800,7 @@ export function buildData(report, g, cfg, scanInfo) {
   const namedGone = gone.filter(u => !retained.some(x => x.machine === u.machine && x.units.some(k => k.day === u.day && k.provider === u.provider)));
   for (const [end, means] of [[now, 'this week is at least'], [w1, 'last week is not compared']]) {
     const units = namedGone.filter(u => retainedUnitOverlapsWeek(u, end) && (end === now || !retainedUnitOverlapsWeek(u, now)));
-    for (const [machine, of] of Object.entries(Object.groupBy(units, u => u.machine))) warnings.push(`${machine}: some logs of ${of.map(u => `${u.day} ${u.provider}`).join(', ')} ${LOGS_GONE} (${means})`);
+    for (const [machine, of] of Object.entries(Object.groupBy(units, u => u.machine))) warnings.push(`${machine}: earlier usage of ${of.map(u => `${u.day} ${u.provider}`).join(', ')} ${LOGS_GONE} (${means})`);
   }
   for (const e of scanErrors) warnings.push(`${e.machine}: ${e.error_count} scan error(s): ${errorDetail(e)}`);
   for (const c of cacheErrors) warnings.push(`${c.machine}: scan cache disabled (${c.error})`);

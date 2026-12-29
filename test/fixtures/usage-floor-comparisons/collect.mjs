@@ -30,6 +30,7 @@ const retainedDay = { 'retained-current': '2026-11-10', 'retained-boundary': '20
 if (retainedDay) scan.retained = [{ machine: 'box-b', days_kept: 1, units: [{ day: retainedDay, provider: 'claude' }] }];
 // Logs of that day are gone, but the fresh scan was worth more, so nothing was retained (#329).
 const lostDay = { 'lost-current': '2026-11-10', 'lost-boundary': '2026-11-07', 'lost-prior': '2026-11-03', 'lost-outside': '2026-10-25' }[mode];
+if (mode === 'retained-current') scan.recount = { lost: [{ machine: 'box-b', day: '2026-11-10', provider: 'claude' }] };      // the merge lists a kept day here too
 if (lostDay) scan.recount = { since: '2026-10-20T00:00:00', compared: '2026-10-20T00:00:00', lost: [{ machine: 'box-b', day: lostDay, provider: 'claude' }] };
 const measured = { api_usd: 300, output_tokens: 2000000, cached_input_tokens: 0, model_mix_by_usd: {} };
 const report = { activity, prices: { plan_usd_per_week: { claude: 46 } },

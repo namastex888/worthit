@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { isolatedEnvironment } from '../../support/environment.mjs';
-import { blocks, strip, usageCostWithheld } from '../../../src/draw.mjs';
+import { blocks, machineNotes, strip, usageCostWithheld } from '../../../src/draw.mjs';
 import { prepareWeekly } from '../../../src/weekly.mjs';
 import { cardSpec, cardHtml, deliveryText } from '../../../src/card.mjs';
 
@@ -74,13 +74,15 @@ try {
       else assert.equal(data.plans[0].proof, floor ? 'floor' : 'measured');
       if (mode.includes('missing') || mode === 'saved-answer') assert.equal(data.machines_missing.length, 1);
       if (mode === 'left-out') assert.deepEqual(data.machines_left_out, ['box-c']);
-      if (mode.startsWith('retained-')) assert.equal(data.machines_retained.length, 1);
+      if (mode.startsWith('retained-')) { assert.equal(data.machines_retained.length, 1); assert.ok(!data.warnings.some(w => /not in the logs any more/.test(w)), 'a kept day is named once'); }
       if (mode.startsWith('lost-')) {
         assert.deepEqual(data.machines_retained, [], 'no older scan was kept, so none is claimed');
-        const said = data.warnings.filter(w => /^box-b: some logs of .*claude are gone/.test(w));
+        const said = data.warnings.filter(w => /^box-b: earlier usage of .*claude is not in the logs any more/.test(w));
         assert.equal(said.length, mode === 'lost-outside' ? 0 : 1, 'the machine and the day are named');
         const { reasons, safe_to_post } = prepareWeekly(structuredClone(data), null);
-        assert.equal(reasons.some(r => /are gone/.test(r)), floor); if (floor) assert.equal(safe_to_post, false);
+        assert.ok(said.every(w => w.endsWith(floor ? '(this week is at least)' : '(last week is not compared)')), 'what it means for the reader');
+        assert.deepEqual(machineNotes(data).filter(n => n.startsWith('box-b: earlier usage')), said, 'the dashboard repeats it');
+        assert.deepEqual(reasons.filter(r => r.startsWith('box-b')), floor ? said : []); assert.equal(safe_to_post, !floor);
       }
     });
     // These positive non-half percentages also follow symmetric rounding; every
