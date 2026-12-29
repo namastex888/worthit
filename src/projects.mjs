@@ -88,7 +88,7 @@ export function projectsText(data) {
   const count = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
   const usage = r => `${floor}$${usd(r.api_value_usd)} | ${floor}${r.output_tokens} output tokens | ${floor}${r.requests} ${r.requests === 1 ? 'request' : 'requests'}`;
   const lines = [`Projects · ${p.week.from} to ${p.week.to} · saved ${p.generated_at}`,
-    `Machine coverage: ${p.coverage.machines ? 'complete' : 'incomplete'}; unresolved: ${p.coverage.unresolved_rows} rows / $${usd(p.coverage.unresolved_usd)}; attributed: ${percent(p.coverage.attributed_pct)}%`,
+    `Machine coverage: ${p.coverage.machines ? 'complete' : 'incomplete'}; unresolved: ${count(p.coverage.unresolved_rows, 'row')} / $${usd(p.coverage.unresolved_usd)}; attributed: ${percent(p.coverage.attributed_pct)}%`,
     ...p.rows.flatMap(r => [`${r.name} (${r.project}) | ${usage(r)} | ${r.merged_prs == null ? 'PRs unavailable' : prFloor + r.merged_prs + (r.merged_prs === 1 ? ' merged PR' : ' merged PRs')} | ${r.usd_per_merged_pr == null ? 'cost n/a' : (partial ? '' : floor) + '$' + usd(r.usd_per_merged_pr) + '/PR' + (partial ? ' (partial PR count)' : '')}`,
       ...(r.work_elsewhere?.warning ? [`  ! ${r.work_elsewhere.warning}`] : []),
       ...r.models.map(m => `  ${m.model} / ${m.tool} | ${usage(m)} | ${m.share_pct == null && r.models.some(x => x.share_pct != null) ? 'no known price, not in this split' : percent(m.share_pct) + '% value'}`)]),

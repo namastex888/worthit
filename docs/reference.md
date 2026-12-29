@@ -61,12 +61,14 @@ presentation artifacts for plain runs, `weekly` and `share`; network requests an
 can still occur. A bare `worthit` or `worthit --demo` draws a dashboard even when piped;
 `--demo --json` and `weekly --demo` print sample JSON. `--skill` prints Markdown; `install-skill`
 runs `npx skills add` to download the skill (npx may also fetch the installer) and inherits its
-output. See the scan flags and “What leaves your machine” below.
+output. See the [scan flags](../README.md#for-agents) and
+[Network requests and local reads](#network-requests-and-local-reads).
 
 `worthit get <section> --demo` reads the same bundled sample as `worthit --json --demo`,
 including dotted fields; `worthit get --demo` lists its sections. The standalone
 `--demo` flag may also precede the lookup command. `days --demo` and `sql ... --demo`
-exit 2 with a one-line error: the sample has no historical query tables. These demo
+exit 2 with a one-line error: the sample has no historical query tables. So do `hosts` and
+`install-skill`, which would work on this computer and not on the sample. These demo
 lookups never read or write your store, even when it is missing or unreadable.
 
 ## Saved days
@@ -138,7 +140,8 @@ An older saved run needs `worthit --json` once to fill projects.
 
 The rolling seven days match `totals` and git. Project rows plus `no_repository` reconcile with
 usage totals (tokens/requests exactly, dollars within whole-dollar rounding). Model shares use
-raw API value, not request counts; shares and attributed percent are null at zero total value.
+raw API value, not request counts; shares and attributed percent are null at zero total value,
+and a model's share is null when none of its usage has a known price.
 PRs count by their stored host-qualified key, including projects with no usage. Hostless keys
 stay in `prs_without_project.why.no_host_in_key`, never matched by repository name.
 
@@ -269,7 +272,7 @@ stay saved; short windows keep partial-day usage and outside-window git history.
 If the frozen snapshot is missing, restore it or use `hosts unretire` to remove the
 retirement record and reselect the machine. A corrupt `hosts.json` or invalid
 `retired_at` fails with exit 2 and a one-line instruction to fix or remove the file;
-`--demo` continues to ignore the store.
+`worthit --demo` still ignores the store.
 
 ## Extra roots: registration only
 
@@ -380,7 +383,7 @@ root `audit_log` field. It writes no Markdown or PNG and runs no Chrome.
 `audit_log` is null with `--no-files` or `--demo`; `--no-files` still updates the
 store, while demo reads and writes no store or output files. On exit 1 after
 activity, the JSON scan attempts to retain its audit and names the path on stderr,
-without printing success JSON. Query commands (`get`, `days`, `sql`, `schema`)
+without printing success JSON. Query commands (`get`, `days`, `sql`, `schema`, `projects`)
 do not scan or write audit files; saved `last.json` and query output shapes stay
 unchanged. The store is `~/.worthit/` (or `WORTHIT_HOME`):
 
