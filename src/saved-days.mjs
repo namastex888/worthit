@@ -20,13 +20,16 @@ export function hasPrice(provider, model) {
   return m.startsWith('claude-') ? has('claude', m) || has('claude', m.replace(/-(?:low|medium|high|xhigh)$/, '')) : has('google', m) || has('google', m.replace(/-(?:minimal|low|medium|high|xhigh)$/, ''));
 }
 // Days saved while a model had no price: inside the scan window they are counted again on their own. Older ones stay "at least"
-// until a run looks back that far. `from` is the first UTC day this run read whole.
+// until a run looks back that far, so the report says how. `looked` holds the rows a run did look at and could not make good
+// (their logs are gone): no use to ask for them again. It only ends this advice, it never stands in the way of a recount.
+// before(day): the day began before this run's window. start(day): when it began here, as a time.
 const AGAIN = 'If the logs are still there, count again: worthit --days ';
-export function laterPriced(saved, from, now) {
+const nowPriced = row => row.has_unpriced === 1 && hasPrice(row.provider, row.model);
+export function laterPriced(saved, start, before, now) {
   if (saved.recount !== 'on') return [];
-  const by = Object.groupBy(saved.day_model.filter(r => r.has_unpriced === 1 && r.day < from && hasPrice(r.provider, r.model) && !saved.done.kept.day_model.includes(rowKey('day_model', r))), r => r.provider);
-  return Object.entries(by).map(([tool, rows]) => { const days = [...new Set(rows.map(r => r.day))].sort(), models = [...new Set(rows.map(r => r.model))].sort(), one = models.length === 1;
-    return `${TOOL_NAME[tool]}, ${count(days.length)} ${dates({ days: days.length, from: days[0], to: days.at(-1) })}: at least, ${models.join(', ')} had no price then and ${one ? 'has' : 'have'} one now. ${AGAIN}${Math.ceil((now - Date.parse(days[0] + 'T00:00:00Z')) / 864e5) + 1}`; });
+  const by = Object.groupBy(saved.day_model.filter(r => nowPriced(r) && before(r.day) && !saved.done.looked.includes(rowKey('day_model', r))), r => r.provider);
+  return Object.entries(by).map(([tool, rows]) => { const days = [...new Set(rows.map(r => r.day))].sort(), models = [...new Set(rows.map(r => r.model))].sort();
+    return `${TOOL_NAME[tool]}, ${count(days.length)} ${dates({ days: days.length, from: days[0], to: days.at(-1) })} (UTC): at least, ${models.join(', ')} had no price then and ${models.length === 1 ? 'has' : 'have'} one now. ${AGAIN}${Math.ceil((now - start(days[0])) / 864e5) + 1}`; });
 }
 const TABLES = { day_provider: ['day', 'provider', 'api_usd', 'output_tokens', 'requests', 'has_unpriced', 'rules_version'],
   day_model: ['day', 'model', 'provider', 'output_tokens', 'api_usd', 'has_unpriced', 'rules_version'] };
@@ -44,7 +47,7 @@ export const savedRows = (db, table) => {
 // What was recounted so far. It lives in the database, so it changes in the same transaction as the rows it speaks of.
 // `rows` were recounted. `kept` failed the proof once, or grew in a run that could not recount: a row that holds today's
 // numbers matches them, so a later match would prove nothing.
-const NOTHING = () => ({ rows: { day_provider: [], day_model: [] }, kept: { day_provider: [], day_model: [] }, days: [] });
+const NOTHING = () => ({ rows: { day_provider: [], day_model: [] }, kept: { day_provider: [], day_model: [] }, looked: [], days: [] });
 const readDone = db => { const v = hasTable(db, 'meta') ? db.prepare("SELECT v FROM meta WHERE k = 'recounted'").get()?.v : null; return v ? { ...NOTHING(), ...JSON.parse(v) } : NOTHING(); };
 const putMeta = (db, k, v) => db.prepare('INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)').run(k, v);
 // Read before a run changes anything. `recount` is 'off' after `worthit days restore`.
@@ -72,17 +75,15 @@ const reasons = (rules, took, row, now) => [...rules.filter(r => took(r.issue)).
 // the same day holds nothing that is gone) or 'alone' (no earlier scan reaches that day).
 // The proof that nothing is missing is the row itself: today's logs, counted by the rules the row was saved with, must give at
 // least every number it holds. A day no earlier scan reaches must give exactly the same tokens and requests.
-// whole(table, day): this run read every log there still is of that day.
+// whole(day): this run read every log there still is of that day.
 export function planRecount(saved, fresh, before, may, whole = () => false) {
-  const replaced = { day_provider: new Map(), day_model: new Map() }, older = { day_provider: [], day_model: [] }, kept = { day_provider: [], day_model: [] };
+  const replaced = { day_provider: new Map(), day_model: new Map() }, older = { day_provider: [], day_model: [] }, kept = { day_provider: [], day_model: [] }, looked = [];
   for (const table of ['day_provider', 'day_model']) {
     const tools = new Set([...saved[table], ...fresh[table].values()].map(r => r.day + '|' + r.provider));
     for (const row of saved[table]) {
       const rules = olderRules(table, row, tools), key = rowKey(table, row), now = fresh[table].get(key), fixes = before[table].get(key) || {};
+      if (table === 'day_model' && saved.recount === 'on' && nowPriced(row) && whole(row.day)) looked.push(key);      // taken off again below when it is made good
       const priced = !rules.length && row.has_unpriced === 1 && now?.has_unpriced === 0;
-      // The day was read whole and holds less of this model than the saved row: its logs are gone. It stays "at least", and asking again is no use.
-      if (table === 'day_model' && saved.recount === 'on' && row.has_unpriced === 1 && hasPrice(row.provider, row.model) && whole(table, row.day)
-        && Math.round(now?.output_tokens || 0) < (row.output_tokens || 0)) kept[table].push(key);
       if (!rules.length && !priced) continue;
       const took = issue => fixes[issue] && Object.values(fixes[issue]).some(v => v > 0);
       const then = field => (now?.[field] || 0) + rules.reduce((s, r) => s + (fixes[r.issue]?.[field] || 0), 0);
@@ -91,11 +92,14 @@ export function planRecount(saved, fresh, before, may, whole = () => false) {
       // Every hour of a day is rounded to a cent before the day is summed, once in the old count and once in this one.
       const good = sure && then('api_usd') + 0.01 * (now?.hours || 24) + 0.001 >= (row.api_usd || 0)
         && counts.every(f => sure === 'compared' ? Math.round(then(f)) >= (row[f] || 0) : Math.round(then(f)) === (row[f] || 0));
+      if (good && looked.at(-1) === key) looked.pop();
       if (good) replaced[table].set(key, { before: row, after: now || null, rules, why: reasons(rules, took, row, now) });
       else if (rules.length) { if (sure || [...counts, 'api_usd'].some(f => (now?.[f] || 0) > (row[f] || 0) + 0.01)) kept[table].push(key); older[table].push({ day: row.day, provider: row.provider, model: row.model, rules }); }
+      // It holds today's tokens from now on, so a later match would prove nothing.
+      else if (sure || counts.some(f => (now?.[f] || 0) > (row[f] || 0))) kept[table].push(key);
     }
   }
-  return { replaced, older, kept };
+  return { replaced, older, kept, looked };
 }
 export const olderDays = (rows, field) => new Set(rows.filter(r => r.rules.some(x => x.affects.includes(field))).map(r => r.day));
 
@@ -125,7 +129,7 @@ export function recordRecount(done, plan, now) {
     days = [...days.filter(r => !same(r)), { at, day: before.day, provider: before.provider, usd_before: was ? was.usd_before : before.api_usd || 0, usd_after: usd,
       output_before: was ? was.output_before : before.output_tokens || 0, output_after: Math.round(after?.output_tokens || 0), why: [...new Set([...(was?.why || []), ...why])] }];
   }
-  return { rows, kept, days };
+  return { rows, kept, looked: [...new Set([...done.looked, ...(plan.looked || [])])], days };
 }
 
 const SUMS = ['usd_before', 'usd_after', 'output_before', 'output_after'];
@@ -159,7 +163,7 @@ export function ensureRulesColumn(db) { for (const t of Object.keys(TABLES)) if 
 // Replace each recounted row whole. A row whose usage all belongs to another tool goes: the copy holds it.
 // `done` and the new history rows are saved with them: history.json follows after the commit, or on the next run if this one stops.
 export function applyRecount(db, plan, done, history) {
-  if (!['day_provider', 'day_model'].some(t => plan.replaced[t].size || plan.kept[t].length)) return;
+  if (!['day_provider', 'day_model'].some(t => plan.replaced[t].size || plan.kept[t].length) && !plan.looked.length) return;
   for (const [table, rows] of Object.entries(plan.replaced)) for (const { before, after } of rows.values()) {
     const where = KEYS[table].map(k => k + ' = ?').join(' AND '), key = KEYS[table].map(k => before[k]);
     if (!after) { db.prepare(`DELETE FROM ${table} WHERE ${where}`).run(...key); continue; }

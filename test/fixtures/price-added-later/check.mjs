@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { isolatedEnvironment } from '../../support/environment.mjs';
 import { machineNotes } from '../../../src/draw.mjs';
-import { hasPrice } from '../../../src/saved-days.mjs';
+import { hasPrice, laterPriced, planRecount, recordRecount, readSavedDays } from '../../../src/saved-days.mjs';
 
 const root = path.resolve(import.meta.dirname, '../../..'), support = path.join(root, 'test/support');
 const iso = isolatedEnvironment(), { python, tmp, cleanup } = iso, store = path.join(tmp, 'store');
@@ -51,10 +51,10 @@ print(json.dumps([[price(b, PR) for b in cases], [known(p, m) for p, m in ids]])
   // The usual run: the day inside its window is counted again, the older ones stay "at least" and the report says what to do.
   let D = scan();
   assert.deepEqual(day('2026-11-03'), [1.2, 0], 'inside the window: counted again'); assert.deepEqual([day('2026-10-20'), day('2026-10-21')], [[0.3, 1], [0, 1]], 'outside the window: untouched, at least');
-  assert.equal(notes(D).length, 1); assert.match(notes(D)[0], /^Codex, 2 days between 2026-10-20 and 2026-10-21: at least, gpt-6\.3-astra had no price then and has one now\. If the logs are still there, count again: worthit --days 27$/);
+  assert.equal(notes(D).length, 1); assert.match(notes(D)[0], /^Codex, 2 days between 2026-10-20 and 2026-10-21 \(UTC\): at least, gpt-6\.3-astra had no price then and has one now\. If the logs are still there, count again: worthit --days 27$/);
   // A model nobody has a price for is named on the dashboard, with its tokens.
   assert.ok(machineNotes(D).includes('no price known for gpt-9-made-up (10K out): not in the dollars'), machineNotes(D).join('\n'));
-  const shown = cli(...quiet).replace(/\x1b\[[0-9;]*m/g, '').replace(/\s*│[^│\n]*│?\s*/g, x => x); assert.match(shown, /no price known for gpt-9-made-up/); assert.match(shown, /count again/);
+  const shown = cli(...quiet).replace(/\x1b\[[0-9;]*m/g, ''); assert.match(shown, /no price known for gpt-9-made-up/); assert.match(shown, /count again/);
 
   // One of the two old logs is gone. The advice, followed: what is there is counted again, the rest stays "at least", and the advice ends.
   fs.rmSync(file('2026-10-21', 'a')); fs.rmSync(path.join(store, 'run-keep'), { recursive: true });
@@ -62,5 +62,25 @@ print(json.dumps([[price(b, PR) for b in cases], [known(p, m) for p, m in ids]])
   assert.deepEqual(day('2026-10-20'), [1.5, 0], 'the log is there: counted again'); assert.deepEqual(day('2026-10-21'), [0, 1], 'the log is gone: still at least');
   assert.deepEqual(notes(D), []); assert.equal(D.months.find(m => m.month === '2026-10').has_unpriced, 1);
   assert.deepEqual(notes(scan()), [], 'the advice does not come back');
+  // The day at the very edge of the window is not read whole: it is named too, and the look back it names is enough.
+  codex('2026-10-24', 'a', 'gpt-6.3-astra'); scan('--days', '40'); db(d => d.exec("UPDATE day_model SET api_usd = 0, has_unpriced = 1 WHERE day = '2026-10-24'; UPDATE day_provider SET api_usd = 0, has_unpriced = 1 WHERE day = '2026-10-24'"));
+  const edge = notes(scan()); assert.equal(edge.length, 1); assert.match(edge[0], /on 2026-10-24 \(UTC\)/);
+  assert.deepEqual(notes(scan('--days', edge[0].match(/--days (\d+)$/)[1])), []); assert.deepEqual(day('2026-10-24'), [1.2, 0]);
+  // After `worthit days restore` nothing is recounted, so nothing is advised; allowed again, it is counted again.
+  cli('days', 'restore'); assert.deepEqual(notes(scan()), []); cli('days', 'recount'); scan('--days', '40'); assert.deepEqual(day('2026-10-24'), [1.2, 0], 'no advice ever blocks a recount');
+
+  // The rules themselves, row by row.
+  const old = { day: '2026-10-20', model: 'gpt-6.3-astra', provider: 'codex', output_tokens: 10, api_usd: 0, has_unpriced: 1, rules_version: 2 }, key = '2026-10-20|gpt-6.3-astra|codex';
+  const plan = (row, now, sure, done = {}) => { const saved = { day_provider: [], day_model: [row], recount: 'on', done: { rows: { day_provider: [], day_model: [] }, kept: { day_provider: [], day_model: [] }, looked: [], days: [], ...done } };
+    const p = planRecount(saved, { day_provider: new Map(), day_model: new Map(now ? [[key, { ...row, api_usd: 1, has_unpriced: 0, ...now }]] : []) }, { day_provider: new Map(), day_model: new Map([[key, row.rules_version ? {} : { 208: { api_usd: 0, output_tokens: 5, requests: 0 } }]]) }, () => sure, () => true);
+    return { good: p.replaced.day_model.size, kept: p.kept.day_model, looked: recordRecount(saved.done, p, 0).looked, saved }; };
+  assert.deepEqual((({ good, kept, looked }) => [good, kept, looked])(plan(old, {}, 'alone')), [1, [], []], 'counted again');
+  assert.deepEqual((({ good, kept, looked }) => [good, kept, looked])(plan({ ...old, rules_version: null, api_usd: 1 }, { output_tokens: 5 }, 'compared')), [1, [], []], 'a counting fix took tokens out: counted again, and nothing is held against it');
+  assert.deepEqual((({ good, kept, looked }) => [good, kept, looked])(plan({ ...old, output_tokens: 0 }, null, false)), [0, [], [key]], 'input only, log gone: the advice ends');
+  assert.deepEqual((({ good, kept, looked }) => [good, kept, looked])(plan(old, {}, false)), [0, [], [key]], 'not provable: the advice ends, a later recount stays possible');
+  assert.deepEqual(plan(old, { output_tokens: 30 }, 'alone').kept, [key], 'a row that only grew is no proof on the next run');
+  const asked = looked => laterPriced({ ...plan(old, {}, false).saved, done: { looked } }, () => Date.parse('2026-10-20T00:00:00Z'), () => true, Date.parse('2026-11-14T12:00:00Z')).length;
+  assert.deepEqual([asked([]), asked([key])], [1, 0]);
+  assert.deepEqual(readSavedDays(store).done.looked.filter(k => k.startsWith('2026-10-24')), []);
   console.log('price-added-later: PASS');
 } finally { cleanup(); }
