@@ -170,7 +170,7 @@ def main(run_dir, keep_dir, hosts_file=None, started_at=None, days=None, live_na
         merged, units = merge(saved, fresh, prices, meter_prices, recounted)
         if name in live and saved.get('since') and fresh.get('since'):
             lost |= {(u['day'], u['provider']) for u in units}
-            recount['lost'] |= lost
+            recount['lost'] |= {('this machine' if name == 'local.json' else name[:-5], d, p) for d, p in lost}
             if lost: merged['lost_units'] = [dict(day=d, provider=p) for d, p in sorted(lost)]
         if carry: merged['compared_from'] = compared
         if units or merged.get('lost_units') or carry:
@@ -232,7 +232,7 @@ def main(run_dir, keep_dir, hosts_file=None, started_at=None, days=None, live_na
         summaries.append({k: entry[k] for k in ('machine', 'retired_at', 'last_scan_at')} |
                          {'days_kept': len({u['day'] for u in units})})
     print(json.dumps({'retained': retained, 'retired': summaries, 'conflicts': conflicts,
-                      'recount': dict(recount, lost=[dict(day=d, provider=p) for d, p in sorted(recount['lost'])])}))
+                      'recount': dict(recount, lost=[dict(machine=m, day=d, provider=p) for m, d, p in sorted(recount['lost'])])}))
 
 
 if __name__ == '__main__':

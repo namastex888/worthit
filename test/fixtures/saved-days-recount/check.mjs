@@ -54,6 +54,14 @@ function world() {
 const TRUE_USD = 0.1 * 0.2 + 0.09 * 2.5 + 0.01 * 10;      // 10K ordinary input, 90K cache write, 10K output
 
 const cases = {
+  'a week that lost logs is a floor, also when newer usage is worth more (#329)'(w) {
+    w.codex('2026-11-04'); w.codex('2026-11-10');
+    const before = w.scan(); assert.notEqual(before.totals.api_value_change_pct, null, 'two whole weeks are compared');
+    fs.rmSync(w.codexFile('2026-11-10')); w.codex('2026-11-10', 'b', '14'); w.codex('2026-11-10', 'c', '15');
+    for (const run of ['the run that sees it', 'the next run']) { const D = w.scan();
+      assert.deepEqual(D.machines_retained, [], run); assert.equal(D.totals.api_value_change_pct, null, run); assert.equal(D.totals.output_tokens_change_pct, null, run);
+      assert.ok(D.warnings.some(x => /^this machine: some logs of 2026-11-10 codex are gone/.test(x)), run); }
+  },
   'whole days are recounted, others only marked, and restore goes back'(w) {
     for (const day of ['2026-11-04', '2026-11-05', '2026-11-10']) w.codex(day);
     w.codex('2026-11-05', 'b', '15'); w.claude('2026-11-10', 'claude-sonnet-5-5'); w.claude('2026-11-10', 'alex-large');

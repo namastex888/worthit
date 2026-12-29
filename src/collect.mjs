@@ -1,7 +1,7 @@
 // worthit collectors: scan local logs (bundled Python core), price and read the weekly meters, git activity
 // (GitHub search + the usagemeter store), then shape everything into the one DATA object the dashboard draws.
 // AUDIT records collector activity; exclusions are named in the README and audit header.
-import { comparisonReasons, diagnostics, errorDetail } from './evidence.mjs';
+import { comparisonReasons, diagnostics, errorDetail, LOGS_GONE } from './evidence.mjs';
 import { openStore, storeSchemaVersion } from './store.mjs';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process'; import { createRequire } from 'node:module';
@@ -696,12 +696,14 @@ export function buildData(report, g, cfg, scanInfo) {
     audit('note', `${machine} scan error (${count}): ${errorDetail(detail)}`);
   }
   const retired = scanInfo.retirement || [], retained = scanInfo.retained || [];
+  // Days a machine lost logs of, whichever scan won: what is gone is missing from the week, so the week is a floor (#329).
+  const gone = scanInfo.recount?.lost || [];
+  const incomplete = end => gone.some(u => retainedUnitOverlapsWeek(u, end)) || retained.some(x => x.units.some(u => retainedUnitOverlapsWeek(u, end)));
   const sourceRoots = scanInfo.source_roots || [];
   const rootsPresent = sourceRoots.length > 0;
   const answered = !rootsPresent && !scanInfo.local_saved_only && !missing.length && !leftOut.length && (hs.length > 0 || !activeHosts(HOME, sshHosts().map(h => h.alias)).length);
   // Evaluate each rolling week separately: a current measured week cannot certify an older floor.
-  const measuredAt = end => answered && !retirementBlocks(retired, end).length &&
-    !retained.some(x => x.units.some(u => retainedUnitOverlapsWeek(u, end)));
+  const measuredAt = end => answered && !retirementBlocks(retired, end).length && !incomplete(end);
   const affects = provider => scanErrors.some(row => {
     const known = row.errors.reduce((n, e) => n + e.count, 0);
     return known < row.error_count || row.errors.some(e => !e.provider || e.provider === provider);
@@ -712,8 +714,7 @@ export function buildData(report, g, cfg, scanInfo) {
   const pricedNow = pricedAt(now), pricedBefore = pricedAt(w1);
   // Ledger weeks carry no machine check. Only known retirement/lost-log blockers
   // justify historical proof; today's answers never certify a ledger week.
-  const ledgerProofAt = end => retirementBlocks(retired, end).length ||
-    retained.some(x => x.units.some(u => retainedUnitOverlapsWeek(u, end))) ? { proof: 'floor' } : {};
+  const ledgerProofAt = end => retirementBlocks(retired, end).length || incomplete(end) ? { proof: 'floor' } : {};
   let ledger = []; try { ledger = fs.readFileSync(path.join(HOME, 'weeks', 'ledger.jsonl'), 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)); } catch { /* first run */ }
   // A daily observation certifies only its own stored value, never a ledger pool.
   // Read before this run replaces today's row; do not substitute a nearby day.
@@ -795,6 +796,12 @@ export function buildData(report, g, cfg, scanInfo) {
     unpricedModels[model] = (unpricedModels[model] || 0) + row.output;
   }
   const warnings = [...metadataWarnings];
+  // A day whose older scan was kept is named in machines_retained; the others are named here.
+  const namedGone = gone.filter(u => !retained.some(x => x.machine === u.machine && x.units.some(k => k.day === u.day && k.provider === u.provider)));
+  for (const [end, means] of [[now, 'this week is at least'], [w1, 'last week is not compared']]) {
+    const units = namedGone.filter(u => retainedUnitOverlapsWeek(u, end) && (end === now || !retainedUnitOverlapsWeek(u, now)));
+    for (const [machine, of] of Object.entries(Object.groupBy(units, u => u.machine))) warnings.push(`${machine}: some logs of ${of.map(u => `${u.day} ${u.provider}`).join(', ')} ${LOGS_GONE} (${means})`);
+  }
   for (const e of scanErrors) warnings.push(`${e.machine}: ${e.error_count} scan error(s): ${errorDetail(e)}`);
   for (const c of cacheErrors) warnings.push(`${c.machine}: scan cache disabled (${c.error})`);
   if (Object.keys(unpricedModels).length) {

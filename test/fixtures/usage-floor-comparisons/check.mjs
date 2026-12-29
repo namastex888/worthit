@@ -6,13 +6,15 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { isolatedEnvironment } from '../../support/environment.mjs';
 import { blocks, strip, usageCostWithheld } from '../../../src/draw.mjs';
+import { prepareWeekly } from '../../../src/weekly.mjs';
 import { cardSpec, cardHtml, deliveryText } from '../../../src/card.mjs';
 
 const folder = path.dirname(fileURLToPath(import.meta.url)), root = path.resolve(folder, '../../..');
 const isolated = isolatedEnvironment(), failures = [];
 const check = (name, fn) => { try { fn(); } catch (error) { failures.push(`${name}: ${error.message}`); } };
 const modes = ['complete', 'retained-outside', 'retained-prior', 'partial-pr',
-  'missing', 'saved-answer', 'left-out', 'retained-current', 'retained-boundary', 'no-plan-missing', 'missing-partial-pr',
+  'missing', 'saved-answer', 'left-out', 'retained-current', 'retained-boundary',
+  'lost-outside', 'lost-prior', 'lost-current', 'lost-boundary', 'no-plan-missing', 'missing-partial-pr',
   'no-delivery', 'zero-feature-missing', 'few-features-missing', 'zero-prs', 'zero-usage'];
 try {
   for (const mode of modes) {
@@ -46,8 +48,8 @@ try {
       });
       continue;
     }
-    const floor = !['complete', 'retained-outside', 'retained-prior', 'partial-pr'].includes(mode);
-    const priorFloor = mode === 'retained-prior' || mode === 'retained-boundary';
+    const floor = !['complete', 'retained-outside', 'retained-prior', 'lost-outside', 'lost-prior', 'partial-pr'].includes(mode);
+    const priorFloor = ['retained-prior', 'retained-boundary', 'lost-prior', 'lost-boundary'].includes(mode);
     const covered = !mode.includes('partial-pr');
     const changes = [data.totals.output_tokens_change_pct, data.totals.api_value_change_pct,
       data.git.usd_per_pr_change_pct, data.delivery.usd_per_feature_change_pct];
@@ -73,6 +75,13 @@ try {
       if (mode.includes('missing') || mode === 'saved-answer') assert.equal(data.machines_missing.length, 1);
       if (mode === 'left-out') assert.deepEqual(data.machines_left_out, ['box-c']);
       if (mode.startsWith('retained-')) assert.equal(data.machines_retained.length, 1);
+      if (mode.startsWith('lost-')) {
+        assert.deepEqual(data.machines_retained, [], 'no older scan was kept, so none is claimed');
+        const said = data.warnings.filter(w => /^box-b: some logs of .*claude are gone/.test(w));
+        assert.equal(said.length, mode === 'lost-outside' ? 0 : 1, 'the machine and the day are named');
+        const { reasons, safe_to_post } = prepareWeekly(structuredClone(data), null);
+        assert.equal(reasons.some(r => /are gone/.test(r)), floor); if (floor) assert.equal(safe_to_post, false);
+      }
     });
     // These positive non-half percentages also follow symmetric rounding; every
     // machine-floor assertion still requires null, before any presentation rule.
