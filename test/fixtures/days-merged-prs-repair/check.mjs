@@ -41,7 +41,8 @@ function world({ days = DAYS, spec = {}, meta = {}, tz } = {}) {
   meter.close(); db.close(); fs.writeFileSync(path.join(store, 'history.json'), JSON.stringify({ days: history }));
   const cli = (args, status = 0) => { const r = spawnSync(process.execPath, [path.join(root, 'bin/worthit.mjs'), ...args], { cwd: tmp, env, encoding: 'utf8', timeout: 60000, maxBuffer: 16 << 20 });
     assert.equal(r.status, status, `${args.join(' ')}\n${r.stderr || r.stdout}`); return { out: status ? null : JSON.parse(r.stdout), err: r.stderr }; };
-  return { store, setSpec, cli, cleanup: iso.cleanup, scan: () => cli(['--json', '--no-files', '--hosts', 'none', '--git', 'yes', '--ai', 'no']).out,
+  const sql = q => { const d = new DatabaseSync(file); try { d.exec(q); } finally { d.close(); } };
+  return { store, setSpec, sql, cli, cleanup: iso.cleanup, scan: () => cli(['--json', '--no-files', '--hosts', 'none', '--git', 'yes', '--ai', 'no']).out,
     // the same number in SQLite, in worthit days and in history.json
     saved() { const d = new DatabaseSync(file, { readOnly: true }), rows = d.prepare('SELECT day, prs, commits FROM day').all(); d.close();
       const get = pairs => Object.fromEntries(Object.keys(days).map(k => [k, pairs[k]])), table = get(Object.fromEntries(rows.map(r => [r.day, r.prs])));
@@ -77,6 +78,26 @@ const cases = {
       const D = w.scan(); assert.equal(D.git.coverage.prs, false); assert.deepEqual(w.saved(), SAVED); assert.equal(fs.existsSync(path.join(w.store, 'days-before-recount.json')), false);
       assert.deepEqual(w.marked(), ['2026-08-01', '2026-10-10', '2026-10-12', '2026-10-20', '2026-10-25', '2026-10-26', '2026-11-10'], 'every day near a merge request, and no other');
       w.setSpec({}); w.scan(); assert.deepEqual(w.saved(), RIGHT, 'the next complete run corrects them');
+    } finally { w.cleanup(); } },
+  'a run that stops halfway keeps both stores and the way back'() {
+    const w = world(); try {
+      w.sql("CREATE TRIGGER stop BEFORE INSERT ON meta WHEN NEW.k = 'recounted' BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+      assert.match(w.cli(['--json', '--no-files', '--hosts', 'none', '--git', 'yes', '--ai', 'no'], 1).err, /disk full/);
+      const h = JSON.parse(fs.readFileSync(path.join(w.store, 'history.json'))).days; assert.deepEqual(Object.fromEntries(Object.keys(DAYS).map(d => [d, h[d].prs])), SAVED, 'history.json waits for the database');
+      w.sql('DROP TRIGGER stop'); w.scan(); assert.deepEqual(w.saved(), RIGHT); w.cli(['days', 'restore']); assert.deepEqual(w.saved(), SAVED); w.scan(); assert.deepEqual(w.saved(), SAVED);
+    } finally { w.cleanup(); } },
+  'a recent day only the database holds is put back in both stores'() {
+    const w = world(); try {
+      const f = path.join(w.store, 'history.json'), h = JSON.parse(fs.readFileSync(f)); delete h.days['2026-11-10']; fs.writeFileSync(f, JSON.stringify(h));
+      w.scan(); assert.deepEqual(w.saved(), RIGHT); w.cli(['days', 'restore']); assert.deepEqual(w.saved(), SAVED); w.scan(); assert.deepEqual(w.saved(), SAVED);
+    } finally { w.cleanup(); } },
+  'a copy the released version wrote gains the merged PR counts'() {
+    const w = world(); try {
+      w.sql(`INSERT INTO meta VALUES ('recounted', '{"rows":{"day_provider":["2026-10-16|claude"],"day_model":[]},"kept":{"day_provider":[],"day_model":[]},"days":[]}')`);
+      const f = path.join(w.store, 'days-before-recount.json'), day_provider = [{ day: '2026-10-16', provider: 'claude', api_usd: 5, output_tokens: 1, requests: 1, has_unpriced: null, rules_version: null }];
+      fs.writeFileSync(f, JSON.stringify({ day_provider, day_model: [], history: { '2026-10-16': { out: 1, usd: 5, prs: 3, commits: 7 } } }));
+      w.scan(); assert.deepEqual(w.saved(), RIGHT); assert.deepEqual(JSON.parse(fs.readFileSync(f)).day_provider, day_provider, 'what the copy held stays');
+      w.cli(['days', 'restore']); assert.deepEqual(w.saved(), SAVED); assert.equal(w.cli(['days', '--since', '2026-10-16', '--until', '2026-10-16']).out[0].api_usd, 5);
     } finally { w.cleanup(); } },
   'a day before a GitHub account was first asked stays'() {
     const w = world({ meta: { 'gh_kind_from_ms:coder-old': Date.parse('2026-10-15T00:00Z') } }); try { w.scan(); assert.deepEqual(w.saved(), { ...RIGHT, '2026-10-10': 4 }); } finally { w.cleanup(); } },

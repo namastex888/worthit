@@ -109,9 +109,7 @@ export function copySavedDays(home, saved, history, plan) {
   const copy = (first ? null : readCopy(home)) || { about: 'Saved days as they were before worthit recounted them. `worthit days restore` puts them back.', day_provider: saved.day_provider, day_model: saved.day_model, day: saved.day, history: structuredClone(history.days) };
   copy.day ||= saved.day;      // a copy from before merged PRs were recounted
   for (const [table, row] of changed) copy[table] = [...copy[table].filter(r => rowKey(table, r) !== rowKey(table, row)), row];
-  for (const [table, row] of changed) { const now = history.days[row.day]; if (!now) continue;
-    if (table === 'day_provider' && !saved.done.rows.day_provider.some(k => k.startsWith(row.day + '|'))) copy.history[row.day] = { ...now, prs: copy.history[row.day]?.prs ?? now.prs };
-    if (table === 'day') copy.history[row.day] = { ...(copy.history[row.day] || now), prs: now.prs }; }
+  for (const [table, row] of changed) if (table === 'day_provider' && history.days[row.day] && !saved.done.rows.day_provider.some(k => k.startsWith(row.day + '|'))) copy.history[row.day] = { ...history.days[row.day] };
   writeFileAtomic(copyFile(home), JSON.stringify(copy));
   return true;
 }
@@ -202,7 +200,8 @@ export function restoreDays(home) {
     db.exec('COMMIT');
     const historyFile = path.join(home, 'history.json'), history = JSON.parse(fs.readFileSync(historyFile, 'utf8')), days = new Set(done.rows.day_provider.map(k => k.split('|')[0]));
     for (const day of days) { const old = copy.history[day]; if (!old) continue; const now = history.days[day] ||= { out: 0, usd: 0, prs: old.prs, commits: old.commits }; now.out = Math.max(now.out || 0, old.out || 0); now.usd = Math.max(now.usd || 0, old.usd || 0); }
-    for (const day of done.rows.day) { const old = copy.history[day], now = history.days[day]; if (old && now) now.prs = Math.max(now.prs || 0, old.prs || 0); }
+    // the copied day row holds the higher of the two saved counts, so it speaks for history.json too
+    for (const { day, prs } of copy.day || []) if (done.rows.day.includes(day) && history.days[day]) history.days[day].prs = Math.max(history.days[day].prs || 0, prs || 0);
     writeFileAtomic(historyFile, JSON.stringify(history));
     putMeta(db, 'recounted', JSON.stringify({ ...NOTHING(), kept: done.kept }));      // last: a restore that stopped before this can be run again
     return { restored_days: new Set([...days, ...done.rows.day, ...done.rows.day_model.map(k => k.split('|')[0])]).size, recount: 'off', note: 'Every recounted day has its older count back; usage added since then stays. Later runs recount nothing. To let them recount again: worthit days recount' };
