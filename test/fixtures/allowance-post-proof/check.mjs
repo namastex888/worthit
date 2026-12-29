@@ -135,7 +135,9 @@ try {
     assert.equal(out.topic, topic); assert.equal(out.written_by, 'built-in');
     assert.equal(out.image, null); assert.equal(out.characters, out.text.length);
     assert.equal(new URL(out.url).searchParams.get('text'), out.text);
-    assert.equal(out.warnings.some(w => /a floor/.test(w)), plans.some(p => p.proof !== 'measured'));
+    // the receipt shows the best plan only, so it warns about that one only (#113)
+    const shown = topic === 'value' ? plans.slice().sort((a, b) => b.times_plan_price - a.times_plan_price).slice(0, 1) : plans;
+    assert.equal(out.warnings.some(w => /a floor/.test(w)), shown.some(p => p.proof !== 'measured'));
     assert.doesNotMatch(out.text, /\bmeasured\b/i, 'share attribution must describe pricing, not claim measurement');
     assert.match(out.text, /pric(?:ed|es|ing).*local logs/i);
     if (topic === 'value') {

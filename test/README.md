@@ -33,6 +33,9 @@ including a zero cost and floor plan proof. The case pins the existing JSON shap
 and PR #77's partial-count wording and comparison guard. The allowance card spec
 is unchanged; this case does not launch Chrome or call a model or network service.
 
+`plain-surfaces` holds the small things a person reads: the hour grid in the `.md`, week labels,
+counts of one, bar scales, plan warnings that fit the card, and `--demo` refused where it has no sample.
+
 `antigravity-project-folder` writes two synthetic Antigravity conversations and a
 `conversation_summaries.db` whose `workspace_uris` gives one of them a percent-encoded
 `file://` folder inside a synthetic checkout. That conversation's usage must resolve to the

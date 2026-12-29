@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // worthit — what your AI coding subscription is really worth. One command, everything local.
 //   npx worthit                 three questions, live scan, dashboard, then a question bar (ctrl+c exits)
-//   npx worthit --json          no UI: prints the week's data as JSON (for agents and scripts)
+//   npx worthit --json          no UI: prints the week's data as JSON (for agents and scripts); writes only ./<date>-worthit-audit.log here
 //   worthit hosts roots help   private registration only; declared-root machines use saved data only
 //   worthit hosts · worthit hosts retire <machine> [--since YYYY-MM-DD] · worthit hosts unretire <machine>
 //   worthit projects              saved project/model usage and project PR costs; no scan or network
@@ -34,7 +34,7 @@ import { projectsResult, projectsText } from '../src/projects.mjs';
 import { floorLabel } from '../src/evidence.mjs';
 import { savedDayNotes } from '../src/saved-days.mjs';
 import { dataForAgent, redactProjects } from '../src/project-privacy.mjs';
-import { deliveryText, cardSpec, customSpec, renderCardImage, barCells, validPng } from '../src/card.mjs';
+import { deliveryText, cardSpec, customSpec, renderCardImage, barCells, barScale, validPng } from '../src/card.mjs';
 import { copyImageToClipboard } from '../src/clipboard.mjs';
 import { screenshotArgs } from '../src/screenshot.mjs';
 import { allowanceText, openWeekly, weeklyBaseline, prepareWeekly, saveWeekly } from '../src/weekly.mjs';
@@ -59,6 +59,8 @@ if (!flag('--demo')) {
 }
 if (flag('--version') || flag('-v')) { console.log(VERSION); await finish(); }
 if (argv[0] && !argv[0].startsWith('-') && !['get', 'days', 'sql', 'schema', 'install-skill', 'share', 'weekly', 'hosts', 'projects'].includes(argv[0])) { console.error(`worthit: unknown command "${argv[0]}". Try: worthit --help`); process.exit(2); }
+// The sample has no machines to manage and nothing to install: say so before the store or the network is touched (#124).
+if (flag('--demo') && ['hosts', 'install-skill'].includes(argv[0])) { console.error(`worthit: --demo is not supported for ${argv[0]}: it would work on this computer, not on the sample.`); process.exit(2); }
 if (argv[0] === 'hosts') {
   const roots = argv[1] === 'roots';
   try { const result = roots ? rootsCommand(HOME, sshHosts(), argv.slice(2)) : hostsCommand(HOME, sshHosts(), argv.slice(1));
@@ -186,14 +188,14 @@ const SYSTEM = catalog.prompt({ system: 'You compose the "Your week" terminal da
     'Use exactly this order: Verdict, Tiles, Row(LevelCard, PlanRanking), Receipts, Delivery, Row(Heatmap, LimitTrend), WasteTable, Months, ModelMix, Events, Summary.',
     'Verdict: which plan gave the most this week and by how much. If "plans" is empty, make it about the week\'s output instead. ' + PLAN_RULE,
     'Summary: three short sentences, direct and a little playful. Say whether the last 7 days were more or less productive than the 7 before, what carried them, and the one thing to do next (use allowance that is about to reset, protect the streak, reach the next level). If the data has no "git" key, do not mention PRs or cost per PR.'] });
-const ASK_SYSTEM = catalog.prompt({ system: 'You answer questions about a developer\'s AI subscription usage for worthit. You always answer visually, by placing blocks.',
+const askSystem = () => catalog.prompt({ system: 'You answer questions about a developer\'s AI subscription usage for worthit. You always answer visually, by placing blocks.',
   customRules: [...COMMON,
     'Reading the data: usd_per_full_week is what one full weekly limit of a plan was worth at API list prices. proof "measured" is read from the meter; "floor" means at least that much (say "at least", and do not compare a floor week to week). usd_per_full_week_all_machines, when present, is an upper figure that also counts machines with no meter log. machines_missing lists machines that gave no answer in this run (saved_scan_at set = their last saved scan stands in) and machines_left_out lists saved machines with usage that were not included: when either is not empty, say so in one short sentence, because the week may be undercounted. machines_retained names machines whose older local-day/provider scans were kept and days_kept counts their distinct days; say so when present. A waste row named like "ChatGPT Pro 200 (×4)" is several accounts on one plan, summed. model_mix.open and .closed split output tokens by open-weight and closed models; unknown (model not recorded) is neither, so open + closed + unknown = 100%.',
     'Delivery lives in `delivery`: each merged PR is typed by its title prefix (feat = a feature, fix = a fix). delivery.kinds ranks this week by kind with last week beside it; delivery.usd_per_feature is the week\'s API-priced usage divided by features merged; delivery.days, .weeks and .months give features, fixes, cost and cost per feature over time. Null costs can mean partial usage or insufficient features; daily/monthly costs are conservatively withheld if either source week is incomplete, without certifying historical period coverage. A PR titled feat: is not always one whole feature, so compare the person with their own earlier weeks, not with other people. Show it with Delivery.',
     'Weekly allowance history lives in plans[].weeks: seven-day blocks counted back from today, each with its end date and dollars per full weekly limit, up to 12 weeks; a missing week means no meter reading existed then (the data is not lost). Show it with AllowanceHistory. The store table plan_value only has one row per day worthit was run, so never conclude from it that history is missing. Daily usage (tokens, API value) goes back much further: use `days`.',
     'Ledger weeks in plans[].weeks must not be used to work out a change; use change_vs_last_week_pct.',
     'This is one continuous conversation. EARLIER IN THIS SESSION, when present, lists the previous questions and what you answered: use it for follow-ups ("and last month?", "make it shorter", "share that") and never say you have no memory of them.',
-    'If the person wants to share, post, tweet or brag about something, or asks whether or how they can: reply with ONLY one line of the form `SHARE: <topic>` and nothing else. topic is one of allowance (weekly limits and whether they moved), open (open vs closed models), models, value (the best plan), ranking (all plans), waste (unused allowance), or the person\'s own words when none of those fits. If they did not say what to share, use allowance. worthit then makes the card image and the post text right here and offers to open X; you never say that sharing is not possible.',
+    'If the person wants to share, post, tweet or brag about something, or asks whether or how they can: reply with ONLY one line of the form `SHARE: <topic>` and nothing else. topic is one of ' + Object.entries(SHARE_TOPICS).map(([k, t]) => `${k} (${t.hint})`).join(', ') + ', or the person\'s own words when none of those fits. If they did not say what to share, use allowance. worthit then makes the card image and the post text right here and offers to open X; you never say that sharing is not possible.',
     'Start with a Verdict that answers the question directly. Then one or two blocks that prove it: prefer a ready block that already shows it (PlanRanking, Receipts, Delivery, WasteTable, LimitTrend, AllowanceHistory, Heatmap, Tiles, LevelCard, Months, ModelMix, Events); otherwise a Chart or Facts with values copied from the data. A Note is optional.',
     'DATA covers the last 7 days in detail. For other dates or finer history (per day, per week, per month, per model, per tool) you may look it up in the local store first: reply with ONLY one to three lines of the form `QUERY: worthit <command>` and nothing else. You then receive the results and draw the answer, putting looked-up values into a Chart or Facts block.',
     'Lookup commands: `get <section>` (a section of DATA) · `days [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--group day|week|month] [--by total|tool|model] [--tool claude|codex|google|alex|omp|dsh] [--model <part of the id>]` · `sql "SELECT ..."` over day_provider(day, provider, api_usd, output_tokens, requests), day_model(day, model, provider, output_tokens, api_usd), day(day, prs, commits), plan_value(day, provider, plan, usd_per_full_week, times_plan_price, proof).',
@@ -216,11 +218,11 @@ const View = ({ spec, k }) => { const r = ready(spec); return r ? h(Box, { flexD
   process.stdout.isTTY && process.stdout.columns < W ? h(Text, { color: 'yellow' }, `  Below ${W} columns: dashboard lines wrap.`) : null,
   h(Guard, { key: k }, h(InkRenderer, { spec: r, state: {} }))) : null; };
 // the same spec as plain lines, for the image and the .md
-function specLines(spec) {
+function specLines(spec, plain = false) {
   const r = ready(spec); if (!r) return [];
   const one = id => { const e = r.elements[id]; if (e.type === 'Stack') return e.children.flatMap(one);
     if (e.type === 'Row') { const cols = e.children.map(one), hh = Math.max(0, ...cols.map(c => c.length)); return Array.from({ length: hh }, (_, i) => cols.map(c => pad(c[i] || '', Math.max(...c.map(len)))).join(' ')); }
-    return safe(e.type, e.props); };
+    return safe(e.type, plain ? { ...e.props, plain } : e.props); };
   return one(r.root);
 }
 function builtin() {                 // the dashboard without any model: data tables only, no written conclusions
@@ -309,7 +311,7 @@ function writeFiles(spec) {
     '## Events this week', '', '| Date | Provider | Type | What happened | Source |', '|---|---|---|---|---|', ...(DATA.events || []).map(e => `| ${e.date} | ${e.provider} | ${e.type} | ${e.title} | ${e.source} |`), '',
     '## Subscription waste', '', '| Account | Limit | Used | Unused | Why |', '|---|---|---|---|---|', ...DATA.waste.map(x => `| ${x.account} | ${usd(x.limit_usd)} | ${x.used_pct}% | ${usd(x.unused_usd)} | ${x.why} |`), ...wasteUnread(DATA).map(x => `| ${x.name} | | not measured | | ${UNREAD} |`), '', ...(txt('Summary') ? ['## Summary', '', txt('Summary'), ''] : []),
     '## How it is measured', '', 'Requests with a supported rate are priced at the provider\'s API list rate (input, cached input, cache writes, output with thinking). A plan\'s number is the priced usage inside one stretch of its weekly meter, scaled to 100% of the week. "Floor" means the value is at least the priced usage shown. Machine, source or price coverage can be incomplete. Unused allowance counts as waste only when the week closed without hitting the cap.', '',
-    '```', ...dash.map(strip), '```', ''].join('\n');
+    '```', ...specLines(spec, true).map(strip), '```', ''].join('\n');
   const f1 = `${STAMP}-worthit.md`; fs.writeFileSync(f1, md); audit('write', './' + f1); out.push(f1);
   const chrome = process.env.WORTHIT_TEST_CHROME || ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Chromium.app/Contents/MacOS/Chromium', '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'].find(c => fs.existsSync(c));
   if (chrome) { const all = [...head, ...dash], scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'worthit-dashboard-')), hp = path.join(scratch, 'dashboard.html'), png = path.join(scratch, 'dashboard.png'), f2 = `${STAMP}-worthit.png`;
@@ -321,13 +323,13 @@ function writeFiles(spec) {
       const res = spawnSync(chrome, [...screenshotArgs(path.join(scratch, 'profile')), '--force-device-scale-factor=2', `--window-size=${Math.round(W * 9.05 + 64)},${Math.round(all.length * 18.6 + 60)}`, '--screenshot=' + png, 'file://' + hp], { stdio: 'ignore', timeout: 60000 });
       if (res.error) why = res.error.code === 'ENOENT' ? 'Chrome not found (ENOENT)' : `Chrome could not start (${res.error.code || res.error.message})`;
       else if (res.signal) why = `Chrome terminated by ${res.signal}`;
-      else if (res.status !== 0) why = `Chrome exited ${res.status}`;
-      else if (!fs.existsSync(png)) why = 'no PNG was written';
       else {
-        const stat = fs.lstatSync(png);
-        if (!stat.isFile() || stat.mtimeMs < started || stat.size > 32 * 1024 * 1024 || !validPng(fs.readFileSync(png)))
-          why = 'render did not produce a fresh valid PNG';
-        else { fs.copyFileSync(png, f2); written = true; }
+        const outcome = `Chrome exited ${res.status}`;
+        const stat = fs.existsSync(png) ? fs.lstatSync(png) : null;
+        if (!stat) why = `${outcome}: no PNG was written`;
+        else if (!stat.isFile() || stat.mtimeMs < started || stat.size > 32 * 1024 * 1024 || !validPng(fs.readFileSync(png)))
+          why = `${outcome}: render did not produce a fresh valid PNG`;
+        else { fs.copyFileSync(png, f2); written = true; if (res.status !== 0) audit('note', `${outcome} after writing a valid PNG; image accepted`); }
       }
     } finally { fs.rmSync(scratch, { recursive: true, force: true }); }
     if (written) { audit('write', './' + f2); out.push(f2); }
@@ -436,13 +438,13 @@ function Main({ cfg }) {
   const openX = () => { const u = xUrl; setXUrl(null); if (!TEST_INPUT) spawnSync(process.platform === 'darwin' ? 'open' : 'xdg-open', [u], { stdio: 'ignore' }); audit('run', 'opened X with the post text filled in (asked for with enter)');
     setPast(p => [...p, { kind: 'panel', id: 'x' + p.length, q: 'open X', who: 'worthit', lines: [' ' + fg(C.cx, '✓') + m(' opened X with the text filled in. Paste the image (cmd+V), then press Post.')], done: { n: 1, secs: '0.0' } }]); };
   const talk = useRef([]);
-  const ask = q => { q = redactProjects(q, DATA); setXUrl(null); setCur({ ...blank(), q }); const t0 = Date.now(), turn = { q, a: null };
+  const ask = q => { q = redactProjects(q, DATA); setXUrl(null); setCur({ ...blank(), q, ...(agent && !DEMO ? { who: agent.model } : {}) }); const t0 = Date.now(), turn = { q, a: null };
     const earlier = [...(dash && dash.spec ? ['[the week summary you wrote] ' + answerText(dash.spec)] : []), ...talk.current.slice(-12).map(x => `Person: ${x.q}\nYou: ${x.a}`)];
     const base = 'DATA:\n' + forModel() + (earlier.length ? '\n\nEARLIER IN THIS SESSION (oldest first):\n' + earlier.join('\n') : '') + '\n\nQuestion: ' + q;
-    const closeAsk = done => { setCur(x => { if (x && !turn.a) { turn.a = x.said || (done.err ? '(failed: ' + done.err + ')' : answerText(x.spec)); talk.current.push(turn); } setPast(p => [...p, { kind: 'panel', ...x, done: { ...done, secs: ((Date.now() - t0) / 1000).toFixed(1) }, id: 'a' + p.length }]); return null; }); if (!TTY || ASK) setTimeout(exit, 200); };
+    const closeAsk = done => { if (ASK && done.err) process.exitCode = 1; setCur(x => { if (x && !turn.a) { turn.a = x.said || (done.err ? '(failed: ' + done.err + ')' : answerText(x.spec)); talk.current.push(turn); } setPast(p => [...p, { kind: 'panel', ...x, done: { ...done, secs: ((Date.now() - t0) / 1000).toFixed(1) }, id: 'a' + p.length }]); return null; }); if (!TTY || ASK) setTimeout(exit, 200); };
     if (DEMO) { setCur(x => ({ ...x, spec: demoAnswer(), n: 2 })); setTimeout(() => closeAsk({ n: 2 }), 700); return; }
     // the agent may first ask for lookups in the local store (worthit get / days / sql / schema): they are run here, read-only, and logged
-    const round = (user, lookups) => feed({ system: ASK_SYSTEM, user, agent }, (spec, n) => setCur(x => ({ ...x, spec, n })), st(setCur), done => {
+    const round = (user, lookups) => feed({ system: askSystem(), user, agent }, (spec, n) => setCur(x => ({ ...x, spec, n })), st(setCur), done => {
       const sh = !done.n && !done.err ? /^\s*`?SHARE:\s*(.+?)`?\s*$/m.exec(String(done.raw || '')) : null;
       if (sh) { const topic = sh[1].trim().replace(/^["']|["']$/g, ''); st(setCur)('making the card', 'worthit share ' + topic); audit('run', `worthit share ${topic}   (asked for in the question bar)`);
         return makeShare(DATA, topic, { agent, clipOk: TTY && !TEST_INPUT, say: t => st(setCur)('writing the post', t) }).then(r => { if (TTY) setXUrl(r.url); setCur(x => x && ({ ...x, lines: sharePanel(r, TTY && !ASK), said: `made a share card (${r.key}) and this post: ${r.text}` })); closeAsk({ n: 1 }); }, e => closeAsk({ err: e.message })); }
@@ -585,7 +587,7 @@ const SHARE_TOPICS = {
 // the card as a few terminal lines: the same headline, caption and rows the image shows; a long note goes on under itself, inside 80 columns unless the label or a word is too long
 const cardLines = c => [' ' + d(c.eyebrow.toUpperCase()), '', ' ' + bold(fg(c.color, c.hero)) + '  ' + w(c.cap) + (c.sub ? d('  ·  ') + fg(c.subColor, c.sub) : ''), '',
   ...c.rows.flatMap(r => {
-    const n = barCells(r.pct), head = ' ' + pad(fg(r.color, r.label), 26) + (r.pct == null ? ' '.repeat(c.rows.some(x => x.pct != null) ? 21 : 0) : fg(r.color, '█'.repeat(n)) + fg(C.track, '█'.repeat(20 - n)) + ' ') + lpad(bold(w(r.value)), 10) + '  ', [note = '', ...more] = wrap(r.note, Math.max(20, 80 - len(head)));
+    const n = barCells(r.pct / barScale(c.rows)), head = ' ' + pad(fg(r.color, r.label), 26) + (r.pct == null ? ' '.repeat(c.rows.some(x => x.pct != null) ? 21 : 0) : fg(r.color, '█'.repeat(n)) + fg(C.track, '█'.repeat(20 - n)) + ' ') + lpad(bold(w(r.value)), 10) + '  ', [note = '', ...more] = wrap(r.note, Math.max(20, 80 - len(head)));
     return [head + d(note), ...more.map(x => ' '.repeat(len(head)) + d(x)), ...(r.retirement_note ? [' ' + d(r.retirement_note)] : [])];
   })];
 const numbersIn = s => (strip(String(s)).match(/\d[\d,]*(?:\.\d+)?/g) || []).map(x => String(+x.replace(/,/g, '')));
@@ -596,7 +598,7 @@ async function makeShare(D, ask, { agent = null, clipOk = false, files = true, s
   ask = redactProjects(ask, D);
   const warnings = [], keys = Object.keys(SHARE_TOPICS);
   const ageH = Math.round((Date.now() - Date.parse(D.generated_at)) / 36e5); if (ageH >= 24) warnings.push(`the numbers are from a run ${ageH} hours ago: run worthit again for this week's figures`);
-  const floors = D.plans.filter(p => p.proof !== 'measured').map(p => p.plan); if (floors.length) warnings.push(`${floors.join(' and ')}: a floor ("at least this much"), not a full measurement; the card says so`);
+  const floorsAt = warnings.length;
   if (D.git && !D.git.coverage?.prs) warnings.push('merged PRs and features: at least (git source coverage is incomplete); costs use a partial count');
   if (usageCostWithheld(D)) warnings.push('usage is a floor: costs withheld for partial usage; not compared');
   const lc = ask.toLowerCase(); let key = keys.find(k => k === lc || SHARE_TOPICS[k].alias.includes(lc)), spec, text, by = 'built-in';
@@ -616,6 +618,10 @@ async function makeShare(D, ask, { agent = null, clipOk = false, files = true, s
       else { const known = knownNumbers(D), bad = numbersIn([j.text, j.headline, j.caption, ...facts.map(f => f.value)].join(' ')).filter(x => !known.has(x));
         if (bad.length) fallback(`the agent's post used numbers that are not in your data (${bad.slice(0, 3).join(', ')})`); else { key = 'custom'; spec = customSpec(D, ask, { ...j, facts }); text = j.text.trim().slice(0, 280); by = agent.label; } } }
   }
+  // Only the plans this card shows: open, models, delivery and an agent's own card show none, the receipt shows the best one.
+  const shown = key === 'value' ? D.plans.slice().sort((a, b) => b.times_plan_price - a.times_plan_price).slice(0, 1) : ['allowance', 'ranking', 'waste'].includes(key) ? D.plans : [];
+  const floors = shown.filter(p => p.proof !== 'measured').map(p => p.plan); if (floors.length) warnings.splice(floorsAt, 0, `${floors.join(' and ')}: a floor ("at least this much"), not a full measurement; the card says so`);
+  if (key === 'custom' && D.plans.some(p => p.proof !== 'measured')) warnings.splice(floorsAt, 0, 'some plan values in this run are floors ("at least this much"), not full measurements');
   const card = cardLines(spec);
   const url = 'https://x.com/intent/post?text=' + encodeURIComponent(text); let image = null, clip = false, imageError = null, imageNote = null;
   if (files) { say('drawing the card image');

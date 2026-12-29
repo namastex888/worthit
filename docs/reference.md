@@ -38,6 +38,10 @@ Repair the file or restore it from a backup. A missing file starts a new history
 
 PR, feature and commit counts marked **at least** have incomplete Git source coverage for that count, separately from plan measurement. Sources include logged-in code-host accounts, the local usagemeter store and local `git log`; a failed source or a missing recent checkout can leave a count incomplete. Costs labelled **partial PR count** or **partial feature count** use that partial denominator and drop the comparison; the costs themselves are not lower bounds.
 
+When a machine gave no answer, was left out, or kept older days inside this week, the cost per merged PR and the cost
+per feature are withheld (`null` in JSON, `n/a` on screen) and not compared, because a cost built from partial usage
+would look cheaper than it is.
+
 ## Sharing without enough data
 
 With no allowance plans in the saved run, `allowance`, `value`, `ranking` and fallbacks to `allowance` print `worthit share: no allowance data for this week` to stderr and exit 1 with no JSON. With no model data in it, `open` and `models` do the same with `worthit share: no model data for this week`. Topics with usable plan-independent data still work, including delivery with at least five features whose cost is withheld: `n/a, partial usage; not compared`.
@@ -209,7 +213,8 @@ For a deleted folder, the scanner tries the sanitized Codex URL, then the machin
 remembered map. If neither resolves it, the nearest enclosing repository must still register the
 exact logged folder in `worktrees/*/gitdir`, and its corresponding `worktrees/*/HEAD` branch must
 match the logged branch. A missing branch, detached HEAD, or mismatch leaves the reason
-`folder_gone`. Only live resolution updates `folder_project (path TEXT PRIMARY KEY,
+`folder_gone`. So does a worktree removed with `git worktree remove`, or deleted and then pruned, before any
+scan saw it: git deletes the registration, and nothing else proves the repository. Only live resolution updates `folder_project (path TEXT PRIMARY KEY,
 project TEXT, resolved_at TEXT, ver INTEGER)` in that machine's `scan-cache.db`; it never
 leaves the machine. The collector keeps merged PR evidence separately in `worthit.db`'s
 `pr_evidence` table. `WORTHIT_NO_CACHE` disables both caches. An unwritable scan cache

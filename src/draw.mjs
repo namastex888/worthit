@@ -130,8 +130,8 @@ export const blocks = {
         ...(D.plans.some(q => q.usd_per_full_week_all_machines) ? [p.usd_per_full_week_all_machines ? d('up to  ') + m(usd(p.usd_per_full_week_all_machines)) + d(' with unmetered') : '', p.usd_per_full_week_all_machines ? d('        machines (+' + usd(p.usd_per_full_week_all_machines - p.usd_per_full_week) + ')') : ''] : [])] }; }));
   },
 
-  Heatmap(D) {
-    const cell = v => fg(v < .5 ? mix('#17171c', C.cl, v * 2) : mix(C.cl, C.pink, (v - .5) * 2), '██');
+  Heatmap(D, { plain } = {}) {      // plain: for the .md, which has no colour, the characters carry the value
+    const cell = v => plain ? '·░▒▓█'[Math.ceil(v * 4)].repeat(2) : fg(v < .5 ? mix('#17171c', C.cl, v * 2) : mix(C.cl, C.pink, (v - .5) * 2), '██');
     const mx = Math.max(...D.heat.rows.flat()) || 1;
     const l = [d('     ' + [0, 3, 6, 9, 12, 15, 18, 21].map(h => pad(String(h).padStart(2, '0'), 6)).join(''))];
     D.heat.days.forEach((n, i) => l.push(m(n) + '  ' + D.heat.rows[i].map(v => cell(v / mx)).join('')));
@@ -230,8 +230,10 @@ export const blocks = {
     // two character rows per series = 16 levels; an empty week keeps a faint baseline so the grid stays readable
     const bars = (vals, max, color, cw, gap = 1) => { const top = [], bot = []; let tall = false; for (const v of vals) { const e = Math.round(Math.min(1, v / max) * 16), lo = Math.min(8, e), hi = Math.max(0, e - 8), bw = cw - gap; if (hi) tall = true;
         top.push((hi ? fg(color, part[hi].repeat(bw)) : ' '.repeat(bw)) + ' '.repeat(gap)); bot.push((lo ? fg(color, part[lo].repeat(bw)) : fg(C.track, '▁'.repeat(bw))) + ' '.repeat(gap)); } return [tall ? top.join('') : null, bot.join('')]; };
-    const dates = (cw, lead) => { const lab = Array(n * cw).fill(' '), put = (t, at) => { const a = Math.max(0, Math.min(n * cw - t.length, at)); for (let i = 0; i < t.length; i++) lab[a + i] = t[i]; };
-      const idx = n <= 2 ? [...Array(n).keys()] : n <= 5 || n * cw < 30 ? [0, n - 1] : [0, Math.floor((n - 1) / 2), n - 1]; for (const i of idx) put(X.weeks[i], i === n - 1 ? n * cw : i * cw); return ' '.repeat(lead) + d(lab.join('')); };
+    const dates = (cw, lead) => { const idx = n <= 2 ? [...Array(n).keys()] : n <= 5 || n * cw < 30 ? [0, n - 1] : [0, Math.floor((n - 1) / 2), n - 1];
+      const wide = Math.max(n * cw, idx.reduce((s, i) => s + X.weeks[i].length + 2, -2));      // few weeks: the labels need more room than the bars
+      const lab = Array(wide).fill(' '), put = (t, at) => { const a = Math.max(0, Math.min(wide - t.length, at)); for (let i = 0; i < t.length; i++) lab[a + i] = t[i]; };
+      for (const i of idx) put(X.weeks[i], i === n - 1 ? wide : i * cw); return ' '.repeat(lead) + d(lab.join('')); };
     // a ranking: one horizontal bar per model for this week's share, most used first; the small bars beside it are the weeks before
     const wl = 62, wr = W - wl - 1, nameW = 17, barW = 18, now = s => s.share_pct[n - 1] || 0;
     const ranked = [...X.series].sort((a, b) => (!!a.models - !!b.models) || (now(b) - now(a)) || ((b.output_tokens || 0) - (a.output_tokens || 0)));

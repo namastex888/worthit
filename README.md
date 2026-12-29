@@ -43,7 +43,8 @@ You do not have to read tables. Type a question in the bar at the bottom ("which
 
 **Measured** means the plan's own meter was read and every machine answered. **At least** means some use may be
 missing: a machine did not answer, a price is not known, or logs are gone. An "at least" number is never compared
-week to week. **Older count** marks days saved before a counting fix. [How to read each mark](https://github.com/namastex888/worthit/blob/dev/docs/reference.md#reading-the-numbers).
+week to week. **Older count** marks days saved before a counting fix. When a machine is missing, the cost per merged PR
+and per feature is left out (`n/a` on screen, `null` in JSON): built from partial usage, it would look too cheap. [How to read each mark](https://github.com/namastex888/worthit/blob/dev/docs/reference.md#reading-the-numbers).
 
 ## Share a stat
 

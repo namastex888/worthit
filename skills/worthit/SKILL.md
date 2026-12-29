@@ -344,7 +344,9 @@ current folder. It uses the shared scan audit format and writes no Markdown or
 PNG and runs no Chrome. `audit_log` is null with `--no-files` or `--demo`.
 `--no-files` still updates the store; demo reads and writes no store or files.
 On exit 1 after activity, the command attempts to retain the audit and names its
-path on stderr, without printing success JSON. This output metadata does not
+path on stderr, without printing success JSON. One cause is a folder where the audit log
+cannot be written (`could not write audit log`): the store is already updated, so run it
+in another folder or with `--no-files`. This output metadata does not
 change saved `last.json` or the output shapes of `get`, `days` and `sql`.
 Useful flags:
 
@@ -352,6 +354,9 @@ Useful flags:
 - `--hosts all|none|a,b` other machines over ssh (default: the remembered selection)
 - `--days N` window to scan (default 21; `--days 90` backfills history once)
 - Unchanged log files are served from a cache, so repeat runs are fast.
+
+The audit log lands in the folder you run from. Run it from a scratch folder, or pass `--no-files`
+when you do not need the evidence, so that no log ends up in the person's repository.
 
 The human dashboard (`worthit` with no flags) also writes `<date>-worthit.md`, `.png` and `-audit.log` to the current folder. Do not run it for an agent task: use `--json`.
 
@@ -495,7 +500,8 @@ Markdown or share cards. AI lookups expose only usage data, not project/PR ident
   Rows plus no_repository reconcile with totals within dollar rounding. Includes PR-only
   projects. `name` is the last path component, qualified with owner on collision.
   `models` holds `{model, tool, api_value_usd, output_tokens, requests, share_pct}`.
-  `share_pct` is rounded 100 * raw model USD / raw project USD, null when project USD=0;
+  `share_pct` is rounded 100 * raw model USD / raw project USD, null when project USD=0 or when none
+  of the model's usage has a known price (say it is not in the split, never 0%);
   it is a value share, with no PR credit per model. `usd_per_merged_pr` divides rounded
   project USD by PR count without rounding the ratio; null with zero PRs.
 - `rows[].work_elsewhere`: `{located_requests, elsewhere_requests, share_pct, source, warning}` or null.
@@ -539,6 +545,8 @@ For a deleted folder, try the sanitized Codex URL, then the versioned remembered
 If neither resolves it, the nearest enclosing repository must still register the exact logged
 folder in `worktrees/*/gitdir`, and its corresponding `worktrees/*/HEAD` branch must match the
 logged branch. A missing branch, detached HEAD, or mismatch leaves the reason `folder_gone`.
+So does a worktree removed with `git worktree remove`, or deleted and then pruned, before any scan
+saw it: git deletes the registration, and nothing else proves the repository.
 `folder_project (path TEXT PRIMARY KEY, project TEXT, resolved_at TEXT, ver INTEGER)`
 lives only in that machine's scan-cache.db, never worthit.db or SSH payload. Only live resolution
 inserts/replaces; mismatched ver ignored. WORTHIT_NO_CACHE/unwritable cache works without it.

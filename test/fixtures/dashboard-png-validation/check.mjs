@@ -21,7 +21,7 @@ Object.assign(env, {
 
 try {
   // Failing/stale modes must leave pre-existing stale PNG untouched and never claim write in audit or stdout.
-  for (const mode of ['exit2', 'none', 'invalid', 'truncated', 'old', 'signal']) {
+  for (const mode of ['none', 'invalid', 'truncated', 'old', 'signal']) {
     const outDir = path.join(tmp, 'out-' + mode);
     fs.mkdirSync(outDir);
     const stalePath = path.join(outDir, '2026-11-14-worthit.png');
@@ -41,8 +41,11 @@ try {
     assert.match(audit, /dashboard PNG not written:/, `${mode}: audit log discloses why PNG was not written`);
   }
 
-  // Healthy exit0 mode replaces stale file with fresh valid PNG and logs write.
-  const okDir = path.join(tmp, 'out-exit0');
+  // Healthy exit0 mode replaces stale file with fresh valid PNG and logs write. So does exit2: the PNG is valid, only Chrome's
+  // end was not (#243).
+  let writtenBytes;
+  for (const okMode of ['exit0', 'exit2']) {
+  const okDir = path.join(tmp, 'out-' + okMode);
   fs.mkdirSync(okDir);
   const okPng = path.join(okDir, '2026-11-14-worthit.png');
   fs.writeFileSync(okPng, 'STALE_NOT_A_PNG');
@@ -50,14 +53,15 @@ try {
 
   const okRes = spawnSync(process.execPath, [path.join(root, 'bin/worthit.mjs'), '--hosts', 'none', '--git', 'no', '--ai', 'no'], {
     cwd: okDir, input: '',
-    env: { ...env, COLUMNS: '120', LINES: '40', WORTHIT_HOME: path.join(tmp, 'store-exit0'), FIXTURE_CHROME_MODE: 'exit0' },
+    env: { ...env, COLUMNS: '120', LINES: '40', WORTHIT_HOME: path.join(tmp, 'store-' + okMode), FIXTURE_CHROME_MODE: okMode },
     encoding: 'utf8', maxBuffer: 16 << 20, timeout: 30000,
   });
   assert.equal(okRes.status, 0, okRes.stderr);
   assert.match(okRes.stdout, /2026-11-14-worthit\.png/);
   const okAudit = fs.readFileSync(path.join(okDir, '2026-11-14-worthit-audit.log'), 'utf8');
   assert.match(okAudit, /write\s+\.\/2026-11-14-worthit\.png/);
-  const writtenBytes = fs.readFileSync(okPng);
+  writtenBytes = fs.readFileSync(okPng);
+  }
 
   // Validate exported validPng helper directly.
   const { validPng } = await import('../../../src/card.mjs');

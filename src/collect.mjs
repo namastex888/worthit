@@ -278,9 +278,12 @@ async function meterBin(on) {
 // Every gh child gets plain output: gh colours header names and account names even on a pipe when CLICOLOR_FORCE is
 // set, and GH_FORCE_TTY makes it act as if on a terminal (#185). A copy of this process's environment; ours is not changed.
 const ghEnv = () => { const env = { ...process.env, NO_COLOR: '1', CLICOLOR: '0', CLICOLOR_FORCE: '0' }; delete env.GH_FORCE_TTY; return env; };
+// Every glab child runs with its own update check off: that check asks gitlab.com, which no list of ours names (#96).
+const glabEnv = () => ({ ...process.env, GLAB_CHECK_UPDATE: 'false', GLAB_SHOW_WHATS_NEW: 'false' });
+const childEnv = { gh: ghEnv, glab: glabEnv };
 const runOut = (cmd, args, ms) => new Promise(resolve => {
   let out = '', stderr = '', timedOut = false;
-  const p = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], ...(cmd === 'gh' ? { env: ghEnv() } : {}) });
+  const p = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], ...(childEnv[cmd] ? { env: childEnv[cmd]() } : {}) });
   const timer = setTimeout(() => { timedOut = true; p.kill(); }, ms);
   p.stdout.on('data', chunk => { out += chunk; });
   // Keep only enough of the private diagnostic to classify the failure.
@@ -526,8 +529,7 @@ export async function git(cfg, on) {
   }
   let glHosts = [];
   if (optional('glab')) {
-    const st = spawnSync('glab', ['auth', 'status'], { encoding: 'utf8', timeout: 20000,
-      env: { ...process.env, GLAB_CHECK_UPDATE: 'false', GLAB_SHOW_WHATS_NEW: 'false' } });
+    const st = spawnSync('glab', ['auth', 'status'], { encoding: 'utf8', timeout: 20000, env: glabEnv() });
     const blocks = []; let malformed = false, noInstances = false;
     const unreadable = line => { malformed = true; audit('note', `glab discovery could not read line: ${line.trim()}`); };
     // glab prints unindented host keys and indents their messages by two spaces.
