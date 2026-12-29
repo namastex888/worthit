@@ -14,7 +14,7 @@ import { collectDeliveryEvidence } from './delivery-forges.mjs';
 import { roundPercent } from './percent.mjs';
 import { readHosts, writeHosts, activeHosts, retirementBlocks, retirementStatement } from './hosts.mjs';
 import { copyFileAtomic, writeFileAtomic, cleanSavedTemps } from './atomic.mjs';
-import { RULES_VERSION, readSavedDays, planRecount, olderDays, copySavedDays, recordRecount, savedDaysReport, savedDayNotes, ensureRulesColumn, applyRecount, historyFollowed } from './saved-days.mjs';
+import { RULES_VERSION, readSavedDays, planRecount, planPrRecount, olderDays, copySavedDays, recordRecount, savedDaysReport, savedDayNotes, ensureRulesColumn, applyRecount, historyFollowed } from './saved-days.mjs';
 import { unreadCoverage, saveRootCoverage, sourceRootPolicy, rootHash } from './source-roots.mjs';
 
 export const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
@@ -331,7 +331,7 @@ export const kindOf = title => { const m = /^\s*\[?([a-z]+)\]?\s*(\([^)]*\))?\s*
 export async function git(cfg, on) {
   const rootPolicy = cfg.rootPolicy || sourceRootPolicy(HOME, cfg.hosts || []);
   const savedOnlyLocal = rootPolicy.withheld.has('local');
-  const since = Date.now() - 14 * DAY, prs = new Map(), commits = new Map(), src = { github: 0, meter: 0, gitea: 0, gitlab: 0 }; let repos = 0, meter = null;
+  const since = Date.now() - 14 * DAY, histFrom = Date.now() - PR_HISTORY_MS, meterRows = [], commits = new Map(), src = { github: 0, meter: 0, gitea: 0, gitlab: 0 }; let repos = 0, meter = null;
   const answers = [], answer = (source, metrics, reason = null) => {
     answers.push({ source, answered: reason === null, metrics, ...(reason ? { reason } : {}) });
     audit('note', `git source ${source}: ${reason ? 'FAILED' : 'answered'} (${metrics.join(', ')})${reason ? ' ' + reason : ''}`);
@@ -361,7 +361,7 @@ export async function git(cfg, on) {
       const d = new DatabaseSync(db, { readOnly: true });
       const seen = new Set(), candidates = new Set();
       try {
-        for (const r of d.prepare('select repo, pr, merged_ms from pr where merged_ms >= ?').all(since)) { const k = (r.repo + '#' + r.pr).toLowerCase(); if (!prs.has(k)) { prs.set(k, r.merged_ms); src.meter++; } }
+        for (const r of d.prepare('select repo, pr, merged_ms from pr where merged_ms >= ?').all(histFrom)) meterRows.push([(r.repo + '#' + r.pr).toLowerCase(), r.merged_ms]);
         for (const r of d.prepare('select repo, cwd from cwd_repo where repo is not null order by checked_ms desc').all()) {
           candidates.add(r.repo); if (seen.has(r.repo) || !r.cwd || !fs.existsSync(r.cwd)) continue;
           seen.add(r.repo); dirs.push(r.cwd);
@@ -398,7 +398,7 @@ export async function git(cfg, on) {
   answer('usagemeter', ['prs', 'commits'], meterFailure);
   answer('git log', ['commits'], storeFailure ?? logFailure);
   // Merged pull requests, with what each one was, live in ~/.worthit/worthit.db (table pr_kind): each run only asks the forges for what is new.
-  const histFrom = Date.now() - PR_HISTORY_MS, fresh = []; let db = null;
+  const fresh = []; let db = null;
   fs.mkdirSync(HOME, { recursive: true });
   db = openStore(path.join(HOME, 'worthit.db'));
   if (storeSchemaVersion(db) <= 1)
@@ -568,7 +568,8 @@ export async function git(cfg, on) {
   for (const host of glHosts) await forge('GitLab', 'glab', 'gitlab:' + host, (page, from) => ['api', '--hostname', host, `merge_requests?scope=created_by_me&state=merged&updated_after=${from}&per_page=100&page=${page}`],
     x => x.merged_at ? [(host + '/' + ((x.references && x.references.full) || x.web_url)).toLowerCase(), Date.parse(x.merged_at), kindOf(x.title)] : null, 100);
   // every forge row of the last 12 weeks (stored + this run); the last 14 days of them join the usagemeter rows
-  let rows = fresh; if (db) { try { rows = db.prepare('SELECT key, merged_ms, kind FROM pr_kind WHERE merged_ms >= ?').all(histFrom).map(r => [r.key, r.merged_ms, r.kind || 'other']); } catch { /* keep this run's rows */ } try { db.close(); } catch { /* closed */ } }
+  let provenFrom = histFrom;      // from here on every GitHub account's merged pull requests were asked for
+  let rows = fresh; if (db) { for (const { v } of db.prepare("SELECT v FROM meta WHERE k LIKE 'gh_kind_from_ms:%'").all()) provenFrom = Math.max(provenFrom, Number(v)); try { rows = db.prepare('SELECT key, merged_ms, kind FROM pr_kind WHERE merged_ms >= ?').all(histFrom).map(r => [r.key, r.merged_ms, r.kind || 'other']); } catch { /* keep this run's rows */ } try { db.close(); } catch { /* closed */ } }
   // Delivery 1's Gitea keys omitted the host. An overlap cannot prove which host
   // the old row belonged to. Keep it stored, omit the potentially repeated count,
   // and expose a PR floor instead of inventing an alias (even with one new host).
@@ -578,7 +579,6 @@ export async function git(cfg, on) {
     audit('note', `ambiguous legacy Gitea identities: ${legacyOverlap.size} overlapping hostless rows kept in pr_kind, excluded from this run's physical counts; no host inferred`);
     answer('gitea legacy identities', ['prs'], 'ambiguous_identity');
     rows = rows.filter(([k]) => !legacyOverlap.has(k));
-    for (const k of legacyOverlap) if (prs.delete(k)) src.meter--;
   }
   // GitLab numbers merge requests !N; the usagemeter store keeps a bare number, read above as repo#N (#176).
   // Only that meter row is rekeyed, and only on GitLab evidence for its own repository: a forge !N row for the same
@@ -591,17 +591,25 @@ export async function git(cfg, on) {
   const prRepos = new Set(rows.filter(([k]) => /#\d+$/.test(k)).map(([k]) => repoOf(k)));
   const otherHosts = new Set(['github.com', ...teaHosts, ...[...prRepos].map(hostOf)]), glabHosts = new Set(glHosts.map(h => h.toLowerCase()));
   const isMergeRequest = repo => !prRepos.has(repo) && (mrRepos.has(repo) || qualified(repo) && glabHosts.has(hostOf(repo)) && !otherHosts.has(hostOf(repo)));
-  const forgeKeys = new Set(rows.filter(([, t]) => t >= since).map(([k]) => k));
+  const tail = k => k.slice(k.lastIndexOf('/')), kinds = new Map(rows.map(([k, t, kind]) => [k, [t, kind]]));
+  // Every merged pull request since `from`, once. `twice` is when the meter rows were merged that a build before #176 counted
+  // beside their own forge row: what it would have shown is prs plus twice.
+  const mergedSince = from => {
+  const prs = new Map(), src = { github: 0, meter: 0, gitea: 0, gitlab: 0 }, twice = [];
+  for (const [k, t] of meterRows) if (t >= from && !legacyOverlap.has(k) && !prs.has(k)) { prs.set(k, t); src.meter++; }
+  const forgeKeys = new Set(rows.filter(([, t]) => t >= from).map(([k]) => k));
   for (const [k, t] of [...prs]) { if (!/#\d+$/.test(k) || !isMergeRequest(repoOf(k))) continue;
     const key = k.replace(/#(\d+)$/, '!$1'); prs.delete(k);
-    if (forgeKeys.has(key)) src.meter--;      // a forge row holds this merge request: its row is the one counted
+    if (forgeKeys.has(key)) { src.meter--; twice.push(t); }      // a forge row holds this merge request: its row is the one counted
     else prs.set(key, t); }
   // A merge request matches only its own host, full path and number: the owner-rename join is for #N pull requests.
-  const tail = k => k.slice(k.lastIndexOf('/')), fromMeter = new Map(), kinds = new Map(); for (const [k, t] of prs) if (!k.includes('!')) fromMeter.set(tail(k), [k, t]);
-  for (const [k, t, kind] of rows) { kinds.set(k, [t, kind]); if (t < since) continue;
-    const m = fromMeter.get(tail(k));      // same repo name, same number, merged within the hour: one pull request the usagemeter store holds under an older owner name
-    if (m && m[0] !== k && prs.has(m[0]) && Math.abs(m[1] - t) < 3600e3) { prs.delete(m[0]); src.meter--; }
+  const fromMeter = new Map(); for (const [k, t] of prs) if (!k.includes('!')) fromMeter.set(tail(k), [...(fromMeter.get(tail(k)) || []), [k, t]]);
+  for (const [k, t] of rows) { if (t < from) continue;
+    const m = (fromMeter.get(tail(k)) || []).find(([mk, mt]) => mk !== k && prs.has(mk) && Math.abs(mt - t) < 3600e3);      // same repo name, same number, merged within the hour: one pull request the usagemeter store holds under an older owner name
+    if (m) { prs.delete(m[0]); src.meter--; }
     if (!prs.has(k)) src[k.startsWith('github.com/') ? 'github' : k.includes('#') ? 'gitea' : 'gitlab']++; prs.set(k, t); }
+  return { prs, src, twice }; };
+  const { prs, src: counted } = mergedSince(since), all = mergedSince(histFrom); Object.assign(src, counted);
   for (const [k, t] of prs) if (!kinds.has(k)) kinds.set(k, [t, 'other']);      // a pull request only the usagemeter store knows has no title here
   on({ pct: 1, detail: 'done' });
   const coverage = { sources: answers, prs: answers.filter(x => x.metrics.includes('prs')).every(x => x.answered), commits: !recentNoCheckout && answers.filter(x => x.metrics.includes('commits')).every(x => x.answered) };
@@ -609,7 +617,7 @@ export async function git(cfg, on) {
   const windowEnd = Date.now();
   let delivery_evidence_counts = null;
   const delivery_evidence = await collectDeliveryEvidence(project_prs, { storeFile: path.join(HOME, 'worthit.db'), run: runOut, audit, enabled: cfg.git !== false, start: windowEnd - 7 * DAY, end: windowEnd, onCounts: c => { delivery_evidence_counts = c; } });
-  return { coverage, project_prs, delivery_evidence, delivery_evidence_counts, windowEnd, prs: [...prs.values()], kinds: [...kinds.values()], commits: [...commits.values()], repos, src, meter: meter && { version: meter.version, downloaded: meter.downloaded } };
+  return { coverage, project_prs, delivery_evidence, delivery_evidence_counts, windowEnd, prs: [...prs.values()], pr_days: { from: provenFrom, merged: [...all.prs.values()], twice: all.twice }, kinds: [...kinds.values()], commits: [...commits.values()], repos, src, meter: meter && { version: meter.version, downloaded: meter.downloaded } };
 }
 
 // ---------------------------------------------------------------- shape the data the dashboard draws
@@ -856,7 +864,17 @@ export function buildData(report, g, cfg, scanInfo) {
   const mayRecount = (table, day, provider) => { if (!everyLog) return false;
     const sure = (table === 'day_provider' ? [day] : [...new Set([dayKey(Date.parse(day + 'T00:00:00Z')), dayKey(Date.parse(day + 'T23:59:59Z'))])]).map(k => localDay(k, provider));
     return sure.includes(false) ? false : sure.includes('alone') ? 'alone' : 'compared'; };
-  const recountPlan = planRecount(savedRows, freshDays, beforeFix, mayRecount), recounted = recordRecount(savedRows.done, recountPlan, now);
+  const recountPlan = planRecount(savedRows, freshDays, beforeFix, mayRecount);
+  // Merged PRs come from no log: a saved day from before #176 is counted again from the stored rows (RFC 0009, #195).
+  const byDayKey = times => { const by = {}; for (const t of times || []) by[dayKey(t)] = (by[dayKey(t)] || 0) + 1; return by; }, merged = byDayKey(g?.pr_days?.merged), twice = byDayKey(g?.pr_days?.twice);
+  // a day only history.json holds, or holds higher, is a saved day too
+  for (const [day, h] of Object.entries(hist.days)) { const row = savedRows.day.find(r => r.day === day); if (row) row.prs = Math.max(row.prs || 0, h.prs || 0); else if (h.prs) savedRows.day.push({ day, prs: h.prs, commits: h.commits || 0, rules_version: null }); }
+  const savedPrs = new Set(savedRows.day.filter(r => r.prs).map(r => r.day));
+  const prPlan = planPrRecount(savedRows, day => gitCovered(day, 'prs') ? { now: agg[day]?.prs || 0, then: Infinity } : g?.coverage?.prs && +new Date(day + 'T00:00:00') >= g.pr_days.from ? { now: merged[day] || 0, then: (merged[day] || 0) + (twice[day] || 0) } : null);
+  recountPlan.replaced.day = prPlan.replaced; recountPlan.older.day = prPlan.older; recountPlan.same = prPlan.same;
+  // after `worthit days restore` an older count stays as it was put back
+  const prsCovered = k => gitCovered(k, 'prs') && !prPlan.older.some(r => r.day === k);
+  const recounted = recordRecount(savedRows.done, recountPlan, now);
   if (copySavedDays(HOME, savedRows, hist, recountPlan)) audit('write', tilde(path.join(HOME, 'days-before-recount.json')) + '  (saved days as they were before the recount; worthit days restore puts them back)');
   D.saved_days = savedDaysReport(recountPlan, recounted, savedRows.recount);
   const recountedHistory = {}; for (const day of new Set([...recountPlan.replaced.day_provider.values()].map(x => x.before.day))) {
@@ -865,9 +883,10 @@ export function buildData(report, g, cfg, scanInfo) {
     for (const { before: b, after } of recountPlan.replaced.day_provider.values()) if (b.day === day) { if (after) final.set(b.provider, after); else final.delete(b.provider); }
     recountedHistory[day] = { out: Math.round([...final.values()].reduce((s, r) => s + (r.output_tokens || 0), 0)), usd: Math.round([...final.values()].reduce((s, r) => s + (r.api_usd || 0), 0)) };
   }
+  for (const { before, after } of prPlan.replaced.values()) (recountedHistory[before.day] ||= {}).prs = after.prs;
   const olderUsd = olderDays(recountPlan.older.day_provider, 'usd');
-  for (const [k, o] of Object.entries(agg)) hist.days[k] = { out: Math.max(Math.round(o.out), oldValue(k, 'out')), usd: Math.max(Math.round(o.usd), oldValue(k, 'usd')), prs: Math.max(o.prs, gitCovered(k, 'prs') ? 0 : oldValue(k, 'prs')), commits: Math.max(o.commits, gitCovered(k, 'commits') ? 0 : oldValue(k, 'commits')) };
-  fs.mkdirSync(HOME, { recursive: true }); writeFileAtomic(historyFile, JSON.stringify(hist)); for (const [day, h] of Object.entries(recountedHistory)) Object.assign(hist.days[day], h);      // on disk only once the database holds the recount
+  for (const [k, o] of Object.entries(agg)) hist.days[k] = { out: Math.max(Math.round(o.out), oldValue(k, 'out')), usd: Math.max(Math.round(o.usd), oldValue(k, 'usd')), prs: Math.max(o.prs, prsCovered(k) ? 0 : oldValue(k, 'prs')), commits: Math.max(o.commits, gitCovered(k, 'commits') ? 0 : oldValue(k, 'commits')) };
+  fs.mkdirSync(HOME, { recursive: true }); writeFileAtomic(historyFile, JSON.stringify(hist)); for (const [day, h] of Object.entries(recountedHistory)) if (hist.days[day]) Object.assign(hist.days[day], h);      // on disk only once the database holds the recount
   audit('write', tilde(historyFile) + `  (${Object.keys(hist.days).length} daily rows)`);
   // delivery: what the merged pull requests were (title prefix), ranked, and how features and their cost moved day by day, week by week, month by month
   if (g && g.kinds && g.kinds.length) {
@@ -929,15 +948,18 @@ export function buildData(report, g, cfg, scanInfo) {
     applyRecount(db, recountPlan, recounted, recountedHistory);
     // Stored usage keeps per-field maxima outside a recount; Git has independent coverage. A new row gets this run's rules version, a saved one keeps its own.
     const upP = db.prepare(`INSERT INTO day_provider (day, provider, api_usd, output_tokens, requests, has_unpriced, rules_version) VALUES (?, ?, ?, ?, ?, ?, ${RULES_VERSION}) ON CONFLICT (day, provider) DO UPDATE SET has_unpriced = MAX(has_unpriced, excluded.has_unpriced), api_usd = MAX(api_usd, excluded.api_usd), output_tokens = MAX(output_tokens, excluded.output_tokens), requests = MAX(requests, excluded.requests)`);
-    const upD = db.prepare('INSERT INTO day (day, prs, commits) VALUES (?, ?, ?) ON CONFLICT (day) DO UPDATE SET prs = CASE WHEN ? THEN excluded.prs ELSE MAX(prs, excluded.prs) END, commits = CASE WHEN ? THEN excluded.commits ELSE MAX(commits, excluded.commits) END');
+    const putDay = db.prepare(`INSERT INTO day (day, prs, commits, rules_version) VALUES (?, ?, ?, ?) ON CONFLICT (day) DO UPDATE SET prs = CASE WHEN ? THEN excluded.prs ELSE MAX(prs, excluded.prs) END, commits = CASE WHEN ? THEN excluded.commits ELSE MAX(commits, excluded.commits) END,
+      rules_version = CASE WHEN ? THEN ${RULES_VERSION} ELSE rules_version END`), upD = (day, prs, commits, prsWhole, commitsWhole, rules) => putDay.run(day, prs, commits, rules, prsWhole, commitsWhole, prsWhole);
+    // a count that is new, or was counted again, is by today's rules
+    const prRules = k => prsCovered(k) || !savedPrs.has(k) || prPlan.replaced.has(k) || prPlan.same.includes(k) ? RULES_VERSION : null;
     const upV = db.prepare('INSERT OR REPLACE INTO plan_value (day, provider, plan, usd_per_full_week, times_plan_price, stretches, proof, source_roots, has_unpriced) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
     for (const [k, o] of Object.entries(dp)) { const [day, provider] = k.split('|'); upP.run(day, provider, +o.usd.toFixed(2), Math.round(o.out), o.req, o.flag); }
-    for (const [k, o] of Object.entries(hist.days)) upD.run(k, o.prs || 0, o.commits || 0, +gitCovered(k, 'prs'), +gitCovered(k, 'commits'));
+    for (const [k, o] of Object.entries(hist.days)) upD(k, o.prs || 0, o.commits || 0, +prsCovered(k), +gitCovered(k, 'commits'), prRules(k));
     if (g?.coverage?.prs) {
       // A legacy SQLite-only day can have a saved count even when this recount found no PRs for it.
       const savedDays = db.prepare('SELECT day, commits FROM day WHERE day BETWEEN ? AND ? AND prs <> 0').all(dayKey(w0), dayKey(now));
       for (const { day, commits } of savedDays) {
-        if (!Object.hasOwn(hist.days, day) && gitCovered(day, 'prs')) upD.run(day, 0, commits, 1, 0);
+        if (!Object.hasOwn(hist.days, day) && prsCovered(day)) upD(day, 0, commits, 1, 0, RULES_VERSION);
       }
     }
     for (const p of plans) upV.run(dayKey(now), p.key, p.plan, p.usd_per_full_week, p.times_plan_price, p.stretches || 1, p.proof, JSON.stringify(sourceRoots), +p.has_unpriced);
@@ -952,7 +974,7 @@ export function buildData(report, g, cfg, scanInfo) {
     const prd = {}; for (const r of db.prepare('SELECT substr(day, 1, 7) AS month, SUM(prs) AS prs, SUM(commits) AS commits FROM day GROUP BY 1').all()) prd[r.month] = r;
     months = db.prepare('SELECT * FROM month ORDER BY month DESC, api_usd DESC').all().filter(r => PLAN[r.provider]).map(r => { const perMonth = report.prices.plan_usd_per_week[r.provider] * 52 / 12, l = lim[r.month + '|' + r.provider];
       return { month: r.month, key: r.provider, plan: PLAN[r.provider].plan, color: PLAN[r.provider].color, days_tracked: r.days, has_unpriced: r.has_unpriced, older_count_days: new Set(recountPlan.older.day_provider.filter(x => x.provider === r.provider && x.day.startsWith(r.month)).map(x => x.day)).size, api_usd_used: r.api_usd, output_tokens: r.output_tokens, plan_usd_per_month: Math.round(perMonth), used_times_plan_price: +(r.api_usd / perMonth).toFixed(1),
-        weekly_limit_usd: l ? l.v : null, weekly_limit_readings: l ? l.n : 0, merged_prs: (prd[r.month] || {}).prs || 0, commits: (prd[r.month] || {}).commits || 0 }; });
+        weekly_limit_usd: l ? l.v : null, weekly_limit_readings: l ? l.n : 0, merged_prs: (prd[r.month] || {}).prs || 0, older_pr_count_days: prPlan.older.filter(x => x.day.startsWith(r.month)).length, commits: (prd[r.month] || {}).commits || 0 }; });
 
     // model mix: per day and model in the store, shown as rolling 7-day blocks ending today (UTC days)
     const NW = 8, tdy = Date.parse(new Date(now).toISOString().slice(0, 10) + 'T00:00:00Z'), blk = {}, seenDays = {};

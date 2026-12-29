@@ -19,6 +19,7 @@ const required = [
   'day-model-complete-day',
   'days-model-gap',
   'days-merged-prs-match',
+  'days-merged-prs-repair',
   'weekly-checkpoint',
   'scan-cache-home',
   'ledger-week-proof',

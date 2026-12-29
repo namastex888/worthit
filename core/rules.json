@@ -1,10 +1,12 @@
 {
- "_about": "RFC 0009. One entry per fix that changed how a saved day is counted. A saved row with an older rules_version that an entry matches shows an older count until it is recounted. Add an entry with the next version when a fix lowers or moves a stored number. Match: providers, and per table an optional 'with' (another tool has a row on that day) or 'model' (a pattern).",
- "version": 2,
+ "_about": "RFC 0009. One entry per fix that changed how a saved day is counted. A saved row with an older rules_version that an entry matches shows an older count until it is recounted. Add an entry with the next version when a fix lowers or moves a stored number. Match: providers, and per table an optional 'with' (another tool has a row on that day) or 'model' (a pattern). 'day' is the table of merged PRs: a row matches when a GitLab merge request was merged within a day of it.",
+ "version": 3,
  "rules": [
   { "version": 1, "issue": 208, "providers": ["codex"], "affects": ["usd"], "units": true, "day_provider": {}, "day_model": {},
     "why": "cache writes were counted twice in the dollars" },
   { "version": 2, "issue": 266, "providers": ["claude", "codex"], "affects": ["usd", "output"], "day_provider": { "with": "alex" }, "day_model": { "model": "^alex(-|$)" },
-    "why": "requests answered by alex were counted here and under alex" }
+    "why": "requests answered by alex were counted here and under alex" },
+  { "version": 3, "issue": 195, "providers": [], "affects": ["prs"], "day": {},
+    "why": "GitLab merge requests that the usage meter also knew were counted twice" }
  ]
 }

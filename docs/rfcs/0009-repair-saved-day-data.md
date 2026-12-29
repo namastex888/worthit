@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | In delivery: #208 and #266 built as section 5 says; #195, #184 and #214 open |
+| Status | In delivery: #208 and #266 built as section 5 says, #195 as section 6 says; #184 and #214 open |
 | Created | 2026-12-09 |
 | Issue | #184, #195, #208, #214 |
 | Depends on | #24 (the saved unit rule), #44 (a history day is replaced only after a whole-day scan by every machine), RFC 0002 (the proof rule), RFC 0007 (two proof values, the day pricing flags) |
@@ -259,3 +259,20 @@ same run can recount. Where this section and sections 1-4 differ, this section d
   recounted Claude Code or Codex row again (a day with alex usage; before the cache-write fix, any Codex day),
   and that row keeps its new stamp.
   Use the updated CLI on every machine that writes to the store.
+
+## 6. As built: #195
+
+Where this section and sections 1-4 differ, this section describes the code.
+
+- **Question 2** is answered by the meter's source: it deletes a pull request row 400 days after it was last
+  recorded, and `pr_kind` reaches back 12 weeks. No meter row a recount needs is gone.
+- **Which days are older.** The fault counted a GitLab merge request twice when the meter also knew it, and nothing
+  else. So only a day within a day of a stored merge request is marked. A store without GitLab gets no mark.
+- **The test.** Like section 5's: the merged PRs known today, counted the old way (each meter row beside its own
+  forge row), must reach the saved number. If they do not, the saved number holds something this run no longer sees,
+  and it stays with its mark. The conditions of section 3 hold as well. A day inside git's 14 days follows the
+  complete scan, as before.
+- **Fields.** `day.rules_version`; `saved_days.merged_prs`; `older_pr_count_days` in `days` rows and `months[]`.
+  Dollars of such a day are not affected, so `older_count_days` stays as it is.
+- **The copy and the way back** are those of section 5. After `worthit days restore` a run leaves these days alone,
+  also inside the 14 days, until `worthit days recount`.
