@@ -126,7 +126,8 @@ worthit has no server and no account. What can leave the machine:
 - **A shared stat**: `worthit share` in a terminal opens X with the text filled in. You post it, or not. A topic in
   your own words also asks your AI agent (`--ai no` turns that off).
 
-Every scan writes an audit log with its network activity. `share`, `hosts` and `install-skill` write none.
+Every scan writes an audit log with its network activity. `share`, `hosts retire` / `unretire` and `install-skill` write
+one of their own, `./<date>-worthit-<command>-audit.log`. `--no-files` writes none.
 
 [Every request, address and limit](https://github.com/namastex888/worthit/blob/dev/docs/reference.md#network-requests-and-local-reads).
 

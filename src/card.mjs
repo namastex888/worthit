@@ -41,7 +41,7 @@ const validCardPng = bytes => validPng(bytes, 1600, 900);
 
 // A private headless profile never touches the person's browser session. Render
 // to scratch first: a stale destination image must not count as a successful run.
-export async function renderCardImage(spec, destination) {
+export async function renderCardImage(spec, destination, { onRun = () => {} } = {}) {
   // Test-only executable seam; normal discovery remains fixed (never PATH).
   const chrome = process.env.WORTHIT_TEST_CHROME || ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Chromium.app/Contents/MacOS/Chromium', '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'].find(c => fs.existsSync(c));
   const failure = error => ({ image: null, error, note: null });
@@ -55,6 +55,7 @@ export async function renderCardImage(spec, destination) {
     const result = await new Promise(resolve => {
       const child = spawn(chrome, [...screenshotArgs(path.join(scratch, 'profile')), '--force-device-scale-factor=1',
         '--window-size=1600,900', '--screenshot=' + png, 'file://' + html], { stdio: 'ignore' });
+      child.on('spawn', onRun);      // only a Chrome that really started is reported
       let settled = false, timedOut = false;
       const settle = (code, signal, error = null) => {
         if (settled) return;

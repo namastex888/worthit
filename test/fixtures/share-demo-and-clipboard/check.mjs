@@ -160,6 +160,9 @@ process.exit(0);
 import { copyImageToClipboard } from ${JSON.stringify(path.join(root, 'src/clipboard.mjs'))};
 assert.equal(copyImageToClipboard(${JSON.stringify(testPng)}, { platform: 'darwin', hasCmd: () => false }), true);
 assert.equal(copyImageToClipboard(${JSON.stringify(testPng)}, { platform: 'linux', hasCmd: c => c === 'wl-copy' }), true);
+const ran = [], onRun = c => ran.push(c);      // each program is named for the audit log, and none when none is there (#95)
+for (const o of [{ platform: 'darwin' }, { platform: 'linux', hasCmd: c => c === 'wl-copy' }, { platform: 'linux', hasCmd: () => false }]) copyImageToClipboard(${JSON.stringify(testPng)}, { ...o, onRun });
+assert.deepEqual(ran, ['osascript', 'wl-copy']);
 `;
   const rHelper = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
     cwd: trickyCwd, env: { ...env, PATH: `${trapBin}:${bin}` }, encoding: 'utf8', timeout: 15000,

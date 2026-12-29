@@ -4,6 +4,7 @@ __pycache__/
 *-worthit.md
 *-worthit.png
 *-worthit-audit.log
+*-worthit-*-audit.log
 .DS_Store
 .herdr/
 .claude/

@@ -33,7 +33,20 @@ export const AUDIT = [];
 export const audit = (kind, text) => { AUDIT.push(new Date().toISOString() + '  ' + kind.padEnd(5) + ' ' + text); };
 export function writeAudit(file, version) {
   audit('write', tilde(file));
-  fs.writeFileSync(file, [`worthit ${version} audit log · ${new Date().toISOString()}`, "Recorded session-log and repository metadata (.git, commondir, config) reads and cache hits, collector commands, network activity, agent calls, sent data and output writes. It does not list executable lookup (which), hardware probes, the zstd decompressor used for .zst logs, the account ids read from Claude and Codex login files (.claude.json, auth.json; hashed), the model names read from Gemini/Antigravity settings (.gemini/antigravity-cli/settings.json, .gemini/antigravity/settings.json, .gemini/settings.json), claude-limits.jsonl in the meter state directories, ~/.ssh/config, all reads and writes inside worthit's own store folder (WORTHIT_HOME, default ~/.worthit: its database and its sidecar files, caches, saved scans, settings and temporary files), or temporary files and working directories worthit creates under the system temporary folder, including rendering scratch and AI-agent working directories. Some store writes are listed, not all. Kinds: read, cache, run, net, agent, sent, write, note.", '', ...AUDIT, ''].join('\n'));
+  fs.writeFileSync(file, auditText(version));
+}
+// A log that gains lines after its first write: rewritten whole, so a run that is stopped half-way still leaves what it did.
+// `add` keeps what earlier runs left in the file and puts this run below it.
+const EARLIER = new Map();
+export function keepAudit(file, version, { add = false } = {}) {
+  if (!EARLIER.has(file)) {
+    let before = ''; if (add) try { before = fs.readFileSync(file, 'utf8') + '\n'; } catch (e) { if (e.code !== 'ENOENT') throw e; }
+    if (add) audit('write', tilde(file)); EARLIER.set(file, before);
+  }
+  fs.writeFileSync(file, EARLIER.get(file) + auditText(version));
+}
+function auditText(version) {
+  return [`worthit ${version} audit log · ${new Date().toISOString()}`, "Recorded session-log and repository metadata (.git, commondir, config) reads and cache hits, collector commands, network activity, agent calls, sent data and output writes. It does not list executable lookup (which), hardware probes, the zstd decompressor used for .zst logs, the account ids read from Claude and Codex login files (.claude.json, auth.json; hashed), the model names read from Gemini/Antigravity settings (.gemini/antigravity-cli/settings.json, .gemini/antigravity/settings.json, .gemini/settings.json), claude-limits.jsonl in the meter state directories, ~/.ssh/config, all reads and writes inside worthit's own store folder (WORTHIT_HOME, default ~/.worthit: its database and its sidecar files, caches, saved scans, settings and temporary files), or temporary files and working directories worthit creates under the system temporary folder, including rendering scratch and AI-agent working directories. Some store writes are listed, not all. Kinds: read, cache, run, net, agent, sent, write, note.", '', ...AUDIT, ''].join('\n');
 }
 export const has = c => spawnSync('which', [c], { stdio: 'ignore' }).status === 0;
 const H = 3600e3, DAY = 24 * H;
@@ -251,7 +264,7 @@ export async function scan(cfg, on) {
 export async function analyse(runDir) {
   const py = ['python3', 'python'].find(has);
   audit('run', `${py} core/weekly.py ${tilde(runDir)}   (prices requests at API list rates, reads the weekly meters)`);
-  const r = spawnSync(py, [path.join(ROOT, 'core', 'weekly.py'), runDir], { env: { ...process.env, WORTHIT_OUT: HOME }, encoding: 'utf8', maxBuffer: 64 << 20 });
+  const r = spawnSync(py, [path.join(ROOT, 'core', 'weekly.py'), runDir], { env: { ...process.env, WORTHIT_OUT: HOME, PYTHONDONTWRITEBYTECODE: '1' }, encoding: 'utf8', maxBuffer: 64 << 20 });
   if (r.status !== 0) throw new Error('pricing failed: ' + String(r.stderr).trim().split('\n').pop());
   const wk = path.join(HOME, 'weeks'), dir = fs.readdirSync(wk).filter(x => /^\d{4}-/.test(x)).sort().pop();
   const f = path.join(wk, dir, 'report.json'); audit('write', tilde(f));
