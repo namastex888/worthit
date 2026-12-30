@@ -54,6 +54,14 @@ function world() {
 const TRUE_USD = 0.1 * 0.2 + 0.09 * 2.5 + 0.01 * 10;      // 10K ordinary input, 90K cache write, 10K output
 
 const cases = {
+  'a week that lost logs is a floor, also when newer usage is worth more (#329)'(w) {
+    w.codex('2026-11-04'); w.codex('2026-11-10');
+    const before = w.scan(); assert.notEqual(before.totals.api_value_change_pct, null, 'two whole weeks are compared');
+    fs.rmSync(w.codexFile('2026-11-10')); w.codex('2026-11-10', 'b', '14'); w.codex('2026-11-10', 'c', '15');
+    for (const run of ['the run that sees it', 'the next run']) { const D = w.scan();
+      assert.deepEqual(D.machines_retained, [], run); assert.equal(D.totals.api_value_change_pct, null, run); assert.equal(D.totals.output_tokens_change_pct, null, run);
+      assert.ok(D.warnings.some(x => /^this machine: earlier usage of 2026-11-10 codex is not in the logs any more \(this week is at least\)$/.test(x)), run); }
+  },
   'whole days are recounted, others only marked, and restore goes back'(w) {
     for (const day of ['2026-11-04', '2026-11-05', '2026-11-10']) w.codex(day);
     w.codex('2026-11-05', 'b', '15'); w.claude('2026-11-10', 'claude-sonnet-5-5'); w.claude('2026-11-10', 'alex-large');
@@ -196,6 +204,14 @@ const cases = {
     w.codex('2026-11-04'); w.scan(); w.db(d => d.exec("UPDATE day_provider SET rules_version = NULL, api_usd = api_usd / 2, output_tokens = 5000")); json(path.join(w.store, 'history.json'), { days: { '2026-11-04': { out: 5000, usd: 0, prs: 0, commits: 0 } } }); w.db(d => d.exec("UPDATE day_model SET rules_version = NULL")); w.oldKeep();
     const D = w.scan(); near(w.row('2026-11-04', 'codex').api_usd, TRUE_USD, 'the day is whole'); assert.equal(w.row('2026-11-04', 'codex').rules_version, RULES_VERSION);
     assert.deepEqual([D.saved_days.older, D.saved_days.recounted], [[], []]);
+  },
+  'logs that come back end the loss, logs that stay away do not'(w) {
+    const units = () => read(path.join(w.store, 'run-keep/local.json')).lost_units, gone = D => /is not in the logs any more/.test(D.warnings.join('\n'));
+    w.codex('2026-11-10', 'a'); w.codex('2026-11-10', 'b'); assert.equal(gone(w.scan()), false);
+    const f = w.codexFile('2026-11-10', 'b'), text = fs.readFileSync(f); fs.rmSync(f); w.scan(); assert.deepEqual(units(), [{ day: '2026-11-10', provider: 'codex', whole: true }], 'the saved scan stands in, whole');
+    w.scan(); assert.equal(units().length, 1, 'still away'); fs.writeFileSync(f, text); assert.equal(gone(w.scan()), false); assert.equal(units(), undefined, 'back, all of it');
+    // Lost again, and this time new usage came in between: no scan holds both, so the loss stays although the log is back.
+    fs.rmSync(f); w.codex('2026-11-10', 'c', '13', undefined, 5000, 5000); w.scan(); assert.equal(units()[0].whole, undefined); fs.writeFileSync(f, text); w.scan(); assert.equal(units().length, 1, 'not provable');
   },
   'a store with nothing wrong is left alone'(w) {
     w.codex('2026-11-04'); w.claude('2026-11-05', 'claude-sonnet-5-5'); w.scan(); const D = w.scan();

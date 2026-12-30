@@ -31,3 +31,6 @@ export function comparisonReasons(current, previous, roots, historicalFloor = fa
 export const floorLabel = p => p.has_unpriced
   ? 'at least · ' + (p.usd_per_full_week ? 'some model prices missing' : 'no priced usage (missing prices)')
   : 'at least';
+// Words of the warning for a day that lost logs while its fresh scan won (#329). weekly and the dashboard repeat it.
+export const LOGS_GONE = 'is not in the logs any more';
+export const lostLogNotes = D => (D.warnings || []).filter(w => w.includes(`${LOGS_GONE} (`));

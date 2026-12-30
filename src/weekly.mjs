@@ -1,4 +1,4 @@
-import { comparisonReasons, diagnostics, errorDetail, floorLabel } from './evidence.mjs';
+import { comparisonReasons, diagnostics, errorDetail, floorLabel, lostLogNotes } from './evidence.mjs';
 // RFC 0003: checkpoint comparisons carry their own machine-coverage proof.
 import './quiet.mjs';
 import fs from 'node:fs';
@@ -70,6 +70,7 @@ export function prepareWeekly(data, comparedWith) {
   for (const row of data.machines_retained) for (const unit of row.units) {
     if (retainedUnitOverlapsWeek(unit, end)) reasons.push(`${row.machine}: retained ${unit.day} ${unit.provider} (lost logs inside this week)`);
   }
+  reasons.push(...lostLogNotes(data).filter(note => note.endsWith('(this week is at least)')));
   const unpricedModels = data.unpriced_models_output_tokens || {};
   if (currentUnpricedPlans.length) {
     const detail = Object.keys(unpricedModels).length

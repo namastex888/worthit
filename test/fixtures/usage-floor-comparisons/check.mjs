@@ -5,14 +5,24 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { isolatedEnvironment } from '../../support/environment.mjs';
-import { blocks, strip, usageCostWithheld } from '../../../src/draw.mjs';
+import { blocks, machineNotes, strip, usageCostWithheld } from '../../../src/draw.mjs';
+import { prepareWeekly } from '../../../src/weekly.mjs';
+import { dataForAgent } from '../../../src/project-privacy.mjs';
+import { lostLogNotes } from '../../../src/evidence.mjs';
+import { wasteUnread } from '../../../src/draw.mjs';
+import crypto from 'node:crypto';
+import vm from 'node:vm';
 import { cardSpec, cardHtml, deliveryText } from '../../../src/card.mjs';
 
 const folder = path.dirname(fileURLToPath(import.meta.url)), root = path.resolve(folder, '../../..');
 const isolated = isolatedEnvironment(), failures = [];
 const check = (name, fn) => { try { fn(); } catch (error) { failures.push(`${name}: ${error.message}`); } };
+// A saved AI report is shown again only while the data says the same. A week that lost logs says something else.
+const source = fs.readFileSync(path.join(root, 'bin/worthit.mjs'), 'utf8'), keyCode = source.slice(source.indexOf('const reportKey ='), source.indexOf('const readReport ='));
+const same = (a, b) => vm.runInNewContext(`${keyCode}; const key = D => { DATA = D; return reportKey({ id: 'claude', model: 'm' }); }; sameReport(key(a), key(b))`, { a, b, DATA: null, SYSTEM: '', crypto, wasteUnread, lostLogNotes });
 const modes = ['complete', 'retained-outside', 'retained-prior', 'partial-pr',
-  'missing', 'saved-answer', 'left-out', 'retained-current', 'retained-boundary', 'no-plan-missing', 'missing-partial-pr',
+  'missing', 'saved-answer', 'left-out', 'retained-current', 'retained-boundary',
+  'lost-outside', 'lost-prior', 'lost-current', 'lost-boundary', 'no-plan-missing', 'missing-partial-pr',
   'no-delivery', 'zero-feature-missing', 'few-features-missing', 'zero-prs', 'zero-usage'];
 try {
   for (const mode of modes) {
@@ -46,8 +56,8 @@ try {
       });
       continue;
     }
-    const floor = !['complete', 'retained-outside', 'retained-prior', 'partial-pr'].includes(mode);
-    const priorFloor = mode === 'retained-prior' || mode === 'retained-boundary';
+    const floor = !['complete', 'retained-outside', 'retained-prior', 'lost-outside', 'lost-prior', 'partial-pr'].includes(mode);
+    const priorFloor = ['retained-prior', 'retained-boundary', 'lost-prior', 'lost-boundary'].includes(mode);
     const covered = !mode.includes('partial-pr');
     const changes = [data.totals.output_tokens_change_pct, data.totals.api_value_change_pct,
       data.git.usd_per_pr_change_pct, data.delivery.usd_per_feature_change_pct];
@@ -72,7 +82,19 @@ try {
       else assert.equal(data.plans[0].proof, floor ? 'floor' : 'measured');
       if (mode.includes('missing') || mode === 'saved-answer') assert.equal(data.machines_missing.length, 1);
       if (mode === 'left-out') assert.deepEqual(data.machines_left_out, ['box-c']);
-      if (mode.startsWith('retained-')) assert.equal(data.machines_retained.length, 1);
+      if (mode.startsWith('retained-')) { assert.equal(data.machines_retained.length, 1); assert.ok(!data.warnings.some(w => /not in the logs any more/.test(w)), 'a kept day is named once'); }
+      if (mode.startsWith('lost-')) {
+        assert.deepEqual(data.machines_retained, [], 'no older scan was kept, so none is claimed');
+        const said = data.warnings.filter(w => /^box-b: earlier usage of .*claude is not in the logs any more/.test(w));
+        assert.equal(said.length, mode === 'lost-outside' ? 0 : 1, 'the machine and the day are named');
+        const { reasons, safe_to_post } = prepareWeekly(structuredClone(data), null);
+        assert.ok(said.every(w => w.endsWith(floor ? '(this week is at least)' : '(last week is not compared)')), 'what it means for the reader');
+        assert.deepEqual(machineNotes(data).filter(n => n.startsWith('box-b: earlier usage')), said, 'the dashboard repeats it');
+        const before = { ...structuredClone(data), warnings: [] }; assert.equal(same(before, structuredClone(before)), true, 'unchanged data keeps the saved report');
+        assert.equal(same(before, data), !said.length, 'a report written before the logs were gone is not shown again');
+        assert.deepEqual(JSON.parse(dataForAgent(data)).logs_gone, said.length ? said.map(n => n.replace(/^[^:]+: /, '')) : undefined, 'the agent is told why, and no machine name');
+        assert.deepEqual(reasons.filter(r => r.startsWith('box-b')), floor ? said : []); assert.equal(safe_to_post, !floor);
+      }
     });
     // These positive non-half percentages also follow symmetric rounding; every
     // machine-floor assertion still requires null, before any presentation rule.

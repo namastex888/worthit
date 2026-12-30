@@ -1,5 +1,5 @@
 import { savedDayNotes } from './saved-days.mjs';
-import { floorLabel, errorDetail } from './evidence.mjs';
+import { floorLabel, errorDetail, lostLogNotes } from './evidence.mjs';
 import { retirementBlocks, firstMeasuredAt } from './hosts.mjs';
 // worthit blocks: each function takes the week's data (and a few agent-written props) and returns ANSI lines.
 // The agent never draws: it names a block, the harness draws it the same way every time.
@@ -65,6 +65,7 @@ export const machineNotes = D => { const out = [], few = a => a[0].slice(0, 16) 
     const days = same ? String(counts[0]) : `${Math.min(...counts)}–${Math.max(...counts)}`;
     out.push(`${few(kept.map(x => x.machine))}: kept ${days} older day${same && counts[0] === 1 ? '' : 's'}${kept.length > 1 ? ' each' : ''}`);
   }
+  out.push(...lostLogNotes(D));
   for (const r of D.machines_retired || []) out.push(`${r.machine}: retired, kept ${r.days_kept} saved days`);
   for (const r of D.retirement_conflicts || []) out.push(`${r.machine} is retired but answers as ${r.same_as}`);
   for (const r of retirementBlocks(D.machines_retired || [], Date.parse(D.generated_at)))
