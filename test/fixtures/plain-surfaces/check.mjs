@@ -76,6 +76,9 @@ try {
       assert.equal(r.status, 0, r.stderr); return JSON.parse(r.stdout).warnings.filter(w => w.includes('was not read')).length; };
     const sample = demoData(), week = machines => ({ projects: { ...sample.projects, coverage: { ...sample.projects.coverage, machines } } });
     for (const topic of ['open', 'models']) { assert.equal(said(topic, week(false)), 1, topic); assert.equal(said(topic, week(true)), 0, topic); }
+    // A run saved before projects existed names the gap in its lists only.
+    for (const more of [{ machines_missing: [{ machine: 'build-box', saved_scan_at: null }] }, { machines_left_out: ['build-box'] }, { scan_errors: [{ machine: 'build-box', error_count: 1, errors: [] }] }]) assert.equal(said('open', { projects: undefined, ...more }), 1);
+    assert.equal(said('models', { projects: undefined }), 0);
     // Older days kept outside this week leave it measured; a plan card has its own word on every plan it shows.
     assert.equal(said('open', { ...week(true), machines_retained: [{ machine: 'build-box', days_kept: 1, units: [{ day: '2026-11-02', provider: 'claude' }] }] }), 0);
     for (const topic of ['value', 'allowance']) assert.equal(said(topic, week(false)), 0, topic);
