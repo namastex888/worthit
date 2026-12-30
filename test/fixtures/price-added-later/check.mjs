@@ -6,6 +6,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { isolatedEnvironment } from '../../support/environment.mjs';
+import { installChromeStub } from '../../support/chrome-stub.mjs';
 import { machineNotes } from '../../../src/draw.mjs';
 import { hasPrice, laterPriced, planRecount, recordRecount, readSavedDays } from '../../../src/saved-days.mjs';
 
@@ -82,5 +83,10 @@ print(json.dumps([[price(b, PR) for b in cases], [known(p, m) for p, m in ids]])
   const asked = looked => laterPriced({ ...plan(old, {}, false).saved, done: { looked } }, () => Date.parse('2026-10-20T00:00:00Z'), () => true, Date.parse('2026-11-14T12:00:00Z')).length;
   assert.deepEqual([asked([]), asked([key])], [1, 0]);
   assert.deepEqual(readSavedDays(store).done.looked.filter(k => k.startsWith('2026-10-24')), []);
+  // Two long names: the top of the picture wraps them instead of cutting them off at its edge.
+  codex('2026-11-12', 'x', 'gpt-9-made-up-long-context-preview'); codex('2026-11-12', 'y', 'another-made-up-model-with-a-long-name');
+  Object.assign(env, { WORTHIT_TEST_CHROME: installChromeStub(iso.bin), FIXTURE_CHROME_TRACE: path.join(tmp, 'chrome.jsonl'), FIXTURE_CHROME_MODE: 'exit0' }); cli(...quiet.filter(x => x !== '--no-files'));
+  const top = JSON.parse(fs.readFileSync(env.FIXTURE_CHROME_TRACE, 'utf8').trim().split('\n').at(-1)).source.replace(/<[^>]+>/g, '').split('TOKENS OUT')[0];
+  assert.match(top, /another-made-up-model-with-a-long-name/); assert.ok(top.split('\n').filter(l => l.length > 98 && !l.includes('really worth')).join('\n') === '', top.split('\n').map(l => l.length + ' ' + l).join('\n'));
   console.log('price-added-later: PASS');
 } finally { cleanup(); }

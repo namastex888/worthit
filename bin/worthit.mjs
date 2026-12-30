@@ -296,7 +296,7 @@ const LOGO = (() => { const F = { W: ['█   █', '█   █', '█ █ █', '
   return [0, 1, 2, 3, 4].map(r => ' ' + grad([...'WORTHIT'].map(ch => [...F[ch][r]].map(x => x + x).join('')).join('  '), C.cl, C.pink, C.go)); })();
 function writeFiles(spec) {
   if (NO_FILES) return [];
-  const out = [], dash = specLines(spec), head = [...LOGO, ' ' + m('what your AI coding subscription is really worth') + d(`  ·  7 days to ${DATA.week.to}  ·  ${DATA.machines} machine${DATA.machines > 1 ? 's' : ''}  ·  v${VERSION}`), ...machineNotes(DATA).map(t => ' ' + fg(C.gold, '! ') + m(t)), ''];
+  const out = [], dash = specLines(spec), head = [...LOGO, ' ' + m('what your AI coding subscription is really worth') + d(`  ·  7 days to ${DATA.week.to}  ·  ${DATA.machines} machine${DATA.machines > 1 ? 's' : ''}  ·  v${VERSION}`), ...machineNotes(DATA).flatMap(t => wrap(t, W - 3).map((l, i) => ' ' + (i ? '  ' : fg(C.gold, '! ')) + m(l))), ''];
   const el = spec.elements || {}, txt = t => (Object.values(el).find(e => e.type === t) || { props: {} }).props.text || '';
   const md = [`# worthit · ${STAMP}`, '', ...(txt('Verdict') ? [`> ${txt('Verdict')}`, ''] : []), '## Which plan gave more', '', '| Plan | $ per full weekly limit | × plan price | Proof | How it was read |', '|---|---|---|---|---|',
     ...DATA.plans.map(p => `| ${p.plan} | ${usd(p.usd_per_full_week)} | ${p.times_plan_price}× | ${p.proof === 'floor' ? floorLabel(p) : p.proof}${p.proof === 'measured' && p.retirement_note ? '; ' + p.retirement_note : ''} | ${p.meter}; ${usd(p.priced_usd)} priced ÷ ${p.fraction_of_week} weekly limits; ${p.models} |`), ...(DATA.plans.length ? [] : ['| (no finished weekly limit in the scanned days) | | | | |']), '',
