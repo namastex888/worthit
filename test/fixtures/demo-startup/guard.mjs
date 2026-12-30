@@ -25,7 +25,7 @@ function target(file) {
 }
 function observe(operation, file, write = false) {
   const policy = process.env.FIXTURE_ACCESS_POLICY;
-  const location = target(file) || (write && policy === 'read-only' ? { scope: 'output', file: path.basename(String(file)) } : null);
+  const location = target(file) || (write && typeof file !== 'number' && ['read-only', 'deny'].includes(policy) ? { scope: 'output', file: path.basename(String(file)) } : null);
   if (!location) return;
   record({ kind: 'fs', operation, ...location, ...(write ? { write: true } : {}) });
   if (policy !== 'observe' && (policy !== 'read-only' || write)) denied();

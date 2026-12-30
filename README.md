@@ -120,13 +120,15 @@ worthit has no server and no account. What can leave the machine:
 - **The usage meter** (`--git no` too): if Automagik's open-source `usagemeter` is missing, it is downloaded from
   GitHub releases and its SHA256 is checked. It runs locally and publishes nothing.
 - **The summary and your questions** (`--ai no` turns this off): the prompt and the week's numbers go to the AI agent
-  you picked, through your own Claude, Codex, omp or dsh login. Repository, branch and commit names are left out.
+  you picked, through your own Claude, Codex, omp or dsh login. The names of repositories,
+  branches and commits it knows from your data are taken out; anything else you type is sent as you typed it.
 - **Your other machines** (`--hosts none` turns this off): the scanner is sent over SSH and the usage comes back.
 - **The skill**, if you say yes to installing it: `npx skills add` downloads it.
 - **A shared stat**: `worthit share` in a terminal opens X with the text filled in. You post it, or not. A topic in
   your own words also asks your AI agent (`--ai no` turns that off).
 
-Every scan writes an audit log with its network activity. `share`, `hosts` and `install-skill` write none.
+Every scan writes an audit log with its network activity up to the moment its files are saved: a question you type
+after that is not in it. `share`, `hosts` and `install-skill` write none.
 
 [Every request, address and limit](https://github.com/namastex888/worthit/blob/dev/docs/reference.md#network-requests-and-local-reads).
 

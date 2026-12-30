@@ -5,6 +5,7 @@ import { C, usd, usageCostWithheld, unrecorded, wasteUnread } from './draw.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { inflateSync } from 'node:zlib';
 import { spawn } from 'node:child_process';
 import { screenshotArgs } from './screenshot.mjs';
 
@@ -36,6 +37,11 @@ export function validPng(bytes, expectedWidth = null, expectedHeight = null) {
     offset = end;
   }
   return false;
+}
+// A Chrome that failed can leave a well-formed file around a broken picture: its picture data has to unpack too.
+export function decodes(bytes) {
+  const data = []; for (let at = 8; at + 12 <= bytes.length; at += 12 + bytes.readUInt32BE(at)) if (bytes.toString('ascii', at + 4, at + 8) === 'IDAT') data.push(bytes.subarray(at + 8, at + 8 + bytes.readUInt32BE(at)));
+  try { return inflateSync(Buffer.concat(data)).length > 0; } catch { return false; }
 }
 const validCardPng = bytes => validPng(bytes, 1600, 900);
 
