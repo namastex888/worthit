@@ -38,10 +38,12 @@ export function validPng(bytes, expectedWidth = null, expectedHeight = null) {
   }
   return false;
 }
-// A Chrome that failed can leave a well-formed file around a broken picture: its picture data has to unpack too.
+// A Chrome that failed can leave a well-formed file around a broken picture: its data has to unpack to every row the header names.
 export function decodes(bytes) {
-  const data = []; for (let at = 8; at + 12 <= bytes.length; at += 12 + bytes.readUInt32BE(at)) if (bytes.toString('ascii', at + 4, at + 8) === 'IDAT') data.push(bytes.subarray(at + 8, at + 8 + bytes.readUInt32BE(at)));
-  try { return inflateSync(Buffer.concat(data)).length > 0; } catch { return false; }
+  const width = bytes.readUInt32BE(16), height = bytes.readUInt32BE(20), depth = bytes[24], channels = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }[bytes[25]], data = [];
+  for (let at = 8; at + 12 <= bytes.length; at += 12 + bytes.readUInt32BE(at)) if (bytes.toString('ascii', at + 4, at + 8) === 'IDAT') data.push(bytes.subarray(at + 8, at + 8 + bytes.readUInt32BE(at)));
+  const size = height * (1 + Math.ceil(width * channels * depth / 8));      // Chrome writes no interlaced pictures
+  try { return bytes[28] === 0 && inflateSync(Buffer.concat(data), { maxOutputLength: size + 1 }).length === size; } catch { return false; }
 }
 const validCardPng = bytes => validPng(bytes, 1600, 900);
 

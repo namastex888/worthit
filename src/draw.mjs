@@ -46,8 +46,8 @@ const delta = (pct, goodWhenUp = true) => { if (pct == null) return d('no earlie
 // buildData sets cost = allMachines && merged_prs ? usage / merged_prs : null.
 // With observed PRs, null therefore means usage was withheld as a floor, not no PR data.
 export const usageCostWithheld = D => D.git?.merged_prs > 0 && D.git.usd_per_merged_pr === null;
-// Part of this week's usage is not in the numbers, whether or not a plan or a merged pull request shows it.
-export const usageIncomplete = D => [D.machines_missing, D.machines_left_out, D.machines_retained, D.scan_errors, retirementBlocks(D.machines_retired || [], Date.parse(D.generated_at))].some(x => x?.length);
+// buildData's own word on this week: false when a machine, a folder or a log was not read, also when no list names it.
+export const usageIncomplete = D => D.projects?.coverage?.machines === false;
 // Plans, or tools used this week without a plan value, that have no waste row: nothing proved their used share (#154).
 export const UNREAD = 'no reading proves the share';
 export const wasteUnread = D => [['claude', 'claude', 'Claude'], ['google', 'antigravity', 'Google'], ['codex', 'codex', 'ChatGPT']]
