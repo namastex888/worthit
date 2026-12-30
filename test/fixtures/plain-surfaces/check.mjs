@@ -73,10 +73,12 @@ try {
     const store = path.join(tmp, 'partial'); fs.mkdirSync(store);
     const said = (topic, more) => { fs.writeFileSync(path.join(store, 'last.json'), JSON.stringify({ ...demoData(), git: null, generated_at: '2026-11-14T00:00:00Z', ...more }));
       const r = spawnSync(process.execPath, [path.join(root, 'bin/worthit.mjs'), 'share', topic, '--no-files', '--ai', 'no'], { cwd: tmp, env: { ...env, WORTHIT_HOME: store }, input: '', encoding: 'utf8', timeout: 30000 });
-      assert.equal(r.status, 0, r.stderr); return JSON.parse(r.stdout).warnings.filter(w => w.includes('missing from this run')).length; };
-    const gone = { machines_missing: [{ machine: 'build-box', saved_scan_at: null }] };
-    for (const topic of ['open', 'models']) { assert.equal(said(topic, gone), 1, topic); assert.equal(said(topic, { scan_errors: [{ machine: 'build-box', error_count: 1, errors: [] }] }), 1, topic); assert.equal(said(topic, {}), 0, topic); }
-    assert.equal(said('allowance', gone), 0, 'its plan warning says it');
+      assert.equal(r.status, 0, r.stderr); return JSON.parse(r.stdout).warnings.filter(w => w.includes('was not read')).length; };
+    const sample = demoData(), week = machines => ({ projects: { ...sample.projects, coverage: { ...sample.projects.coverage, machines } } });
+    for (const topic of ['open', 'models']) { assert.equal(said(topic, week(false)), 1, topic); assert.equal(said(topic, week(true)), 0, topic); }
+    // Older days kept outside this week leave it measured; a plan card has its own word on every plan it shows.
+    assert.equal(said('open', { ...week(true), machines_retained: [{ machine: 'build-box', days_kept: 1, units: [{ day: '2026-11-02', provider: 'claude' }] }] }), 0);
+    for (const topic of ['value', 'allowance']) assert.equal(said(topic, week(false)), 0, topic);
   });
   check('#124 --demo never installs the skill or opens the machine list', () => {
     const marker = path.join(tmp, 'npx-ran'), store = path.join(tmp, 'untouched');

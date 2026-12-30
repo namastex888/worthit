@@ -21,7 +21,7 @@ Object.assign(env, {
 
 try {
   // Failing/stale modes must leave pre-existing stale PNG untouched and never claim write in audit or stdout.
-  for (const mode of ['none', 'invalid', 'truncated', 'broken-exit2', 'old', 'signal']) {
+  for (const mode of ['none', 'invalid', 'truncated', 'broken-exit2', 'short-exit2', 'old', 'signal']) {
     const outDir = path.join(tmp, 'out-' + mode);
     fs.mkdirSync(outDir);
     const stalePath = path.join(outDir, '2026-11-14-worthit.png');

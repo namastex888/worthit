@@ -659,8 +659,8 @@ async function makeShare(D, ask, { agent = null, clipOk = false, files = true, s
   const shown = key === 'value' ? D.plans.slice().sort((a, b) => b.times_plan_price - a.times_plan_price).slice(0, 1) : ['allowance', 'ranking', 'waste'].includes(key) ? D.plans : [];
   const floors = shown.filter(p => p.proof !== 'measured').map(p => p.plan); if (floors.length) warnings.splice(floorsAt, 0, `${floors.join(' and ')}: a floor ("at least this much"), not a full measurement; the card says so`);
   if (key === 'custom' && D.plans.some(p => p.proof !== 'measured')) warnings.splice(floorsAt, 0, 'some plan values in this run are floors ("at least this much"), not full measurements');
-  // A card without a plan still shows usage: say when some is missing and no line above has said it.
-  else if (!floors.length && !usageCostWithheld(D) && usageIncomplete(D)) warnings.splice(floorsAt, 0, 'a machine or a log is missing from this run: its usage is not, or not fully, in these numbers');
+  // A card without a plan still shows usage: say that it is a floor when no line above has said it.
+  else if (!shown.length && !usageCostWithheld(D) && usageIncomplete(D)) warnings.splice(floorsAt, 0, 'usage is at least this much: a machine, a folder or a log was not read');
   const card = cardLines(spec);
   const url = 'https://x.com/intent/post?text=' + encodeURIComponent(text); let image = null, clip = false, imageError = null, imageNote = null;
   if (files) { say('drawing the card image');
