@@ -25,7 +25,7 @@ import { createRenderer } from '@json-render/ink';
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
 import { blocks, C, W, bar, fg, bold, d, m, w, pad, lpad, len, strip, grad, fmtTok, usd, machineNotes, usageCostWithheld, usageIncomplete, wasteUnread, wrap, UNREAD } from '../src/draw.mjs';
-import { scan, analyse, git, buildData, readHistory, audit, writeAudit, addAudit, has, tilde, ROOT, HOME, sshHosts, savedHosts, saveHosts } from '../src/collect.mjs';
+import { AUDIT, scan, analyse, git, buildData, readHistory, audit, writeAudit, addAudit, has, tilde, ROOT, HOME, sshHosts, savedHosts, saveHosts } from '../src/collect.mjs';
 import { settings, saveSettings } from '../src/settings.mjs';
 import { activeHosts, readHosts, hostsCommand } from '../src/hosts.mjs';
 import { rootsCommand, sourceRootPolicy } from '../src/source-roots.mjs';
@@ -321,6 +321,13 @@ const LOGO = (() => { const F = { W: ['█   █', '█   █', '█ █ █', '
 // The dashboard's log is written before the question bar opens: what a question does is added to it here.
 let dashAudit = null;
 const keepDash = () => { if (!dashAudit) return { file: null, error: null }; try { addAudit(dashAudit, VERSION); return { file: dashAudit, error: null }; } catch (e) { return { file: null, error: `could not write audit log ${dashAudit}: ${e.message}` }; } };
+// One file failed. A folder that takes no file at all has never had a log, and a question is answered there as before. In any
+// other folder the log is tried once more, and when it still fails no question is sent (keepDash says why).
+function logAfterFailure() {
+  if (dashAudit) return;
+  try { fs.accessSync('.', fs.constants.W_OK); } catch { return; }
+  dashAudit = `./${STAMP}-worthit-audit.log`; keepDash();
+}
 function writeFiles(spec) {
   if (NO_FILES) return [];
   const out = [], dash = specLines(spec), head = [...LOGO, ' ' + m('what your AI coding subscription is really worth') + d(`  ·  7 days to ${DATA.week.to}  ·  ${DATA.machines} machine${DATA.machines > 1 ? 's' : ''}  ·  v${VERSION}`), ...machineNotes(DATA).map(t => ' ' + fg(C.gold, '! ') + m(t)), ''];
@@ -460,19 +467,19 @@ function Main({ cfg }) {
   const S = (i, patch) => setSteps(s => s.map((x, k) => k === i ? { ...x, ...patch } : x));
   const st = set => (status, trace) => set(x => x && ({ ...x, status, trace: trace ?? x.trace }));
   const [xUrl, setXUrl] = useState(null);
-  const openX = () => { const u = xUrl; setXUrl(null); if (!TEST_INPUT) spawnSync(process.platform === 'darwin' ? 'open' : 'xdg-open', [u], { stdio: 'ignore' }); audit('run', 'opened X with the post text filled in (asked for with enter)'); keepDash();
-    setPast(p => [...p, { kind: 'panel', id: 'x' + p.length, q: 'open X', who: 'worthit', lines: [' ' + fg(C.cx, '✓') + m(' opened X with the text filled in. Paste the image (cmd+V), then press Post.')], done: { n: 1, secs: '0.0' } }]); };
+  const openX = () => { const post = xUrl, { opened, error } = openInX(post, keepDash); setXUrl(null);
+    setPast(p => [...p, { kind: 'panel', id: 'x' + p.length, q: 'open X', who: 'worthit', lines: [' ' + (opened ? fg(C.cx, '✓') + m(` opened X with the text filled in. ${postStep(post)}`) : fg(C.gold, '!') + m(' X did not open. The link: ' + post.url)), ...(error ? [' ' + fg(C.gold, '!') + m(' ' + error)] : [])], done: { n: 1, secs: '0.0' } }]); };
   const talk = useRef([]);
   const ask = q => { q = redactProjects(q, DATA); setXUrl(null); setCur({ ...blank(), q, ...(agent && !DEMO ? { who: agent.model } : {}) }); const t0 = Date.now(), turn = { q, a: null };
     const earlier = [...(dash && dash.spec ? ['[the week summary you wrote] ' + answerText(dash.spec)] : []), ...talk.current.slice(-12).map(x => `Person: ${x.q}\nYou: ${x.a}`)];
     const base = 'DATA:\n' + forModel() + (earlier.length ? '\n\nEARLIER IN THIS SESSION (oldest first):\n' + earlier.join('\n') : '') + '\n\nQuestion: ' + q;
-    const closeAsk = done => { keepDash(); if (ASK && done.err) process.exitCode = 1; setCur(x => { if (x && !turn.a) { turn.a = x.said || (done.err ? '(failed: ' + done.err + ')' : answerText(x.spec)); talk.current.push(turn); } setPast(p => [...p, { kind: 'panel', ...x, done: { ...done, secs: ((Date.now() - t0) / 1000).toFixed(1) }, id: 'a' + p.length }]); return null; }); if (!TTY || ASK) setTimeout(exit, 200); };
+    const closeAsk = done => { keepDash(); if (ASK && done.err) process.exitCode = 1; setCur(x => { if (x && !turn.a) { turn.a = x.said || (done.err ? '(failed: ' + done.err + ')' : answerText(x.spec)); if (!done.refused) talk.current.push(turn); } setPast(p => [...p, { kind: 'panel', ...x, done: { ...done, secs: ((Date.now() - t0) / 1000).toFixed(1) }, id: 'a' + p.length }]); return null; }); if (!TTY || ASK) setTimeout(exit, 200); };
     if (DEMO) { setCur(x => ({ ...x, spec: demoAnswer(), n: 2 })); setTimeout(() => closeAsk({ n: 2 }), 700); return; }
     // the agent may first ask for lookups in the local store (worthit get / days / sql / schema): they are run here, read-only, and logged
     const round = (user, lookups) => feed({ system: askSystem(), user, agent, keep: keepDash }, (spec, n) => setCur(x => ({ ...x, spec, n })), st(setCur), done => {
       const sh = !done.n && !done.err ? /^\s*`?SHARE:\s*(.+?)`?\s*$/m.exec(String(done.raw || '')) : null;
       if (sh) { const topic = sh[1].trim().replace(/^["']|["']$/g, ''); st(setCur)('making the card', 'worthit share ' + topic); audit('run', `worthit share ${topic}   (asked for in the question bar)`);
-        return makeShare(DATA, topic, { agent, clipOk: TTY && !TEST_INPUT, files: !NO_FILES, keep: keepDash, say: t => st(setCur)('writing the post', t) }).then(r => { if (TTY) setXUrl(r.url); setCur(x => x && ({ ...x, lines: sharePanel(r, TTY && !ASK), said: `made a share card (${r.key}) and this post: ${r.text}` })); closeAsk({ n: 1 }); }, e => closeAsk({ err: e.message })); }
+        return makeShare(DATA, topic, { agent, clipOk: TTY && !TEST_INPUT, files: !NO_FILES, keep: keepDash, say: t => st(setCur)('writing the post', t) }).then(r => { if (TTY) setXUrl(r); setCur(x => x && ({ ...x, lines: sharePanel(r, TTY && !ASK), said: `made a share card (${r.key}) and this post: ${r.text}` })); closeAsk({ n: 1 }); }, e => closeAsk({ err: e.message })); }
       const cmds = !done.n && !done.err && lookups < 2 ? [...String(done.raw || '').matchAll(/^\s*`?QUERY:\s*worthit\s+(.+?)`?\s*$/gm)].map(x => x[1].trim()).slice(0, 3) : [];
       if (!cmds.length) return closeAsk(done);
       const res = cmds.map(c => { const av = [...c.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map(x => x[1] ?? x[2] ?? x[3]); st(setCur)('looking up', 'worthit ' + c); audit('run', `worthit ${c}   (lookup in the local store, asked for by ${agent.cli})`);
@@ -511,7 +518,7 @@ function Main({ cfg }) {
       fin(1, t1, DATA.plans.length ? DATA.plans.map(p => fg(C.cx, '✓') + ' ' + pad(fg(p.color, p.plan), 17) + m(pad(p.meter, 34)) + d('→ ') + bold(w(usd(p.usd_per_full_week))) + d(' per full week' + (p.proof === 'floor' ? ' · ' + floorLabel(p) : ''))) : [m('No weekly limit ran to its cap inside the scanned days: plans are ranked once one does.')]);
       if (cfg.git) { fin(2, gT, [fg(C.cx, '✓') + ' ' + w((DATA.git.coverage?.prs ? '' : 'at least ') + DATA.git.merged_prs) + m(' merged PRs · ') + w((DATA.git.coverage?.commits ? '' : 'at least ') + DATA.git.commits.toLocaleString('en-US')) + m(' commits · ') + w(DATA.git.repos) + m(' repos') + d('  in the last 7 days'), d(`  sources, 14 days: GitHub ${g.src.github} PRs · usagemeter ${g.src.meter} PRs` + (g.src.gitea ? ` · Gitea ${g.src.gitea}` : '') + (g.src.gitlab ? ` · GitLab ${g.src.gitlab}` : '') + (g.meter ? ` (usagemeter ${g.meter.version}${g.meter.downloaded ? ', downloaded' : ''})` : ''))]); S(2, { secs: gSecs }); }
       setSteps(s => { setPast(p => [{ kind: 'steps', id: 'steps', steps: s }, ...p]); return s; });
-      const finish = (x, done) => { endPet(); if (!DEMO) saveSettings(HOME, { last: { hosts: HOSTS, git: !!cfg.git, ai: !!cfg.ai, agent: cfg.agent ? cfg.agent.id : null } }); let files = []; try { files = writeFiles(x.spec); } catch (e) { audit('note', 'files not written: ' + e.message); } setSaved(files); setPast(p => [...p, { kind: 'panel', ...x, done, id: 'dash' }]); return { ...x, done, moved: true }; };
+      const finish = (x, done) => { endPet(); if (!DEMO) saveSettings(HOME, { last: { hosts: HOSTS, git: !!cfg.git, ai: !!cfg.ai, agent: cfg.agent ? cfg.agent.id : null } }); let files = []; try { files = writeFiles(x.spec); } catch (e) { audit('note', 'files not written: ' + e.message); logAfterFailure(); } setSaved(files); setPast(p => [...p, { kind: 'panel', ...x, done, id: 'dash' }]); return { ...x, done, moved: true }; };
       // Tables first: the tables need no model, so they are shown at once; the agent's Verdict and Summary are added below when they arrive.
       // The files keep the agent's full layout (headline on top).
       const textOnly = spec => { const r = ready(spec); if (!r) return false; const E = r.elements, ids = Object.keys(E).filter(k => E[k].type === 'Verdict').concat(Object.keys(E).filter(k => E[k].type === 'Summary')); if (!ids.length) return false;
@@ -669,6 +676,14 @@ const shareText = r => [...r.warnings.map(x => fg(C.gold, ' ! ') + m(x)), '', ' 
   ' ' + d('image  ') + (r.image ? m(r.image) + (r.clip ? fg(C.cx, '  ✓ copied: paste it into the post') : d('  (attach it to the post)')) : d(`not written (${r.imageError || 'files disabled'})`))];
 const sharePanel = (r, tty) => [...r.card, ...shareText(r), ...(tty ? [] : [' ' + d('link   ') + m(r.url)]), '',
   ' ' + d('other cards: ask to share ') + m(Object.keys(SHARE_TOPICS).filter(k => k !== r.key).join(' · ')) + d(', or say what you want to brag about')];
+// Opening X hands it the post, so the log has the line before the browser starts, and says when it did not start.
+function openInX(r, keep) {
+  audit('run', 'opens X with the post text filled in (asked for by the person)'); let { error } = keep();
+  const p = TEST_INPUT ? { status: 0 } : spawnSync(process.platform === 'darwin' ? 'open' : 'xdg-open', [r.url], { stdio: 'ignore' }), opened = p.status === 0;
+  if (!opened) { audit('note', 'X did not open: ' + (p.error ? p.error.code || p.error.message : p.signal || 'exit ' + p.status)); error = keep().error || error; }
+  return { opened, error };
+}
+const postStep = r => r.clip ? 'Paste the image (cmd+V), then press Post.' : r.image ? 'Attach the image, then press Post.' : 'Press Post.';
 async function share() {
   let D; try { D = DEMO ? demoData() : JSON.parse(fs.readFileSync(path.join(HOME, 'last.json'), 'utf8')); } catch { console.error('worthit share: no finished run yet. Run `npx worthit` first, then share.'); process.exit(1); }
   DATA = D; const tty = !!process.stdout.isTTY && !!process.stdin.isTTY && !JSON_MODE, keys = Object.keys(SHARE_TOPICS);
@@ -683,7 +698,7 @@ async function share() {
   if (!tty) { console.log(JSON.stringify({ topic: r.key, written_by: r.by, text: r.text, characters: r.text.length, image: r.image, url: r.url, data_generated_at: D.generated_at, warnings: r.warnings }, null, 1)); return; }
   console.log('\n' + r.card.join('\n')); console.log(shareText(r).join('\n')); console.log(' ' + d('link   ') + m(r.url) + '\n');
   const go = flag('--open') ? 'y' : await rl(' Open X with this text now? [Y/n] ');
-  if (!/^n/i.test(go)) { spawnSync(process.platform === 'darwin' ? 'open' : 'xdg-open', [r.url], { stdio: 'ignore' }); audit('run', 'opened X with the post text filled in'); commandAudit('share'); console.log(d(' opened. ' + (r.clip ? 'Paste the image (cmd+V), then post.' : 'Attach the image, then post.'))); }
+  if (!/^n/i.test(go)) { const { opened, error } = openInX(r, () => commandAudit('share')); if (error) sayAudit('share', { error }); console.log(d(opened ? ' opened. ' + postStep(r) : ' X did not open: use the link above.')); }
 }
 if (WEEKLY) {
   let db;
@@ -721,7 +736,7 @@ if (WEEKLY) {
   finally { db?.close(); }
 } else if (SHARE) {
   try { await share(); }
-  catch (e) { console.error('worthit share: ' + e.message); process.exit(1); }
+  catch (e) { if (AUDIT.length) sayAudit('share', commandAudit('share')); console.error('worthit share: ' + e.message); process.exit(1); }
   await finish();
 }
 else {

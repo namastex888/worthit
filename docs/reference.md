@@ -391,6 +391,8 @@ run the same day is added below the first, and the path is named on stderr. `sha
 call with the data it sent (a line over 4,000 characters is cut and says its length), the card and the files; the call is in the
 log before the agent starts, and when it cannot be written no agent is asked and the `allowance`
 post is used. A question asked after the dashboard is added to the dashboard's log by the same rule.
+Only in a folder that takes no file at all, where the dashboard has no log either, is a question answered without one. A link
+or a device in a command log's place is not written to.
 `share --demo` asks no agent. `--no-files` writes none of them. The store is `~/.worthit/` (or `WORTHIT_HOME`):
 
 | Path | Kept data |

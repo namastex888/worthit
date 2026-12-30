@@ -47,7 +47,11 @@ export function addAudit(file, version) {
   const other = !had || before !== had.size;
   const text = !had ? (before ? '\n' : '') + auditText(version)
     : (other ? `\nworthit ${version} audit log · the run of ${AUDIT[0].slice(0, 24)} goes on\n` : '') + AUDIT.slice(had.lines).join('\n') + '\n';
-  try { fs.appendFileSync(file, text); } catch (e) { if (!had) AUDIT.splice(n, 1); throw e; }
+  try {
+    // A link or a device in the log's place would change another file or keep nothing: neither is a log. No blocking on a pipe either.
+    const { O_APPEND, O_CREAT, O_WRONLY, O_NOFOLLOW = 0, O_NONBLOCK = 0 } = fs.constants, fd = fs.openSync(file, O_APPEND | O_CREAT | O_WRONLY | O_NOFOLLOW | O_NONBLOCK, 0o666);
+    try { if (!fs.fstatSync(fd).isFile()) throw new Error('not a regular file'); fs.appendFileSync(fd, text); } finally { fs.closeSync(fd); }
+  } catch (e) { if (!had) AUDIT.splice(n, 1); throw e; }
   WRITTEN.set(file, { lines: AUDIT.length, size: sizeOf(file) });
 }
 function auditText(version) {

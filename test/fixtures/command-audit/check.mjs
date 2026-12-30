@@ -95,10 +95,49 @@ try {
   assert.match(log, /  sent\s+Question: which plan gave more$/m); assert.equal(count(log, /  agent claude finished: /g), 2);
 
   // The log cannot be added to any more when the question comes: the question is not sent, and the run says so.
-  const full = `import fs from 'node:fs';const add=fs.appendFileSync;fs.appendFileSync=(f,...a)=>{if(/audit\\.log$/.test(f))throw new Error('ENOSPC');return add(f,...a)};`;
+  const full = `import fs from 'node:fs';const open=fs.openSync;fs.openSync=(f,...a)=>{if(/audit\\.log$/.test(f)&&typeof a[0]==='number'&&(a[0]&fs.constants.O_APPEND))throw new Error('ENOSPC');return open(f,...a)};`;
   const stuck = folder('stuck'), asks = called().length;
   const no = run(stuck, ['--hosts', 'none', '--git', 'no', '--ai', 'claude', '--fresh', '--ask', 'which plan gave more'], { status: 1, NODE_OPTIONS: `${env.NODE_OPTIONS} --import=data:text/javascript,${encodeURIComponent(full)}` });
   assert.equal(called().length, asks + 1, 'the report only'); assert.match(no.stdout.replace(/\s+/g, ' '), /could not write audit log/);
+
+  // A link in the log's place is no log: the file it points to stays as it is, and nobody is asked.
+  const linked = folder('linked'), target = path.join(tmp, 'saved.json'); fs.writeFileSync(target, '{"mine":1}');
+  fs.writeFileSync(path.join(store, 'last.json'), JSON.stringify(last));      // the dashboards above saved a run of their own
+  let before = called().length;
+  for (const to of [target, '/dev/null']) { const log = path.join(linked, `${DAY}-worthit-share-audit.log`); fs.rmSync(log, { force: true }); fs.symlinkSync(to, log);
+    assert.match(JSON.parse(run(linked, ['share', TOPIC, '--ai', 'claude']).stdout).warnings.join('\n'), /could not write audit log .*no AI agent was asked/, to); }
+  assert.equal(fs.readFileSync(target, 'utf8'), '{"mine":1}'); assert.equal(called().length, before, 'no agent was asked');
+
+  // The dashboard's log alone, or another of its files, cannot be written: no question without a log, and with one it is logged.
+  const ASKED = ['--hosts', 'none', '--git', 'no', '--ai', 'claude', '--fresh', '--ask', 'which plan gave more'];
+  const noLog = folder('no-log'); fs.mkdirSync(path.join(noLog, `${DAY}-worthit-audit.log`)); before = called().length;
+  assert.match(run(noLog, ASKED, { status: 1 }).stdout.replace(/\s+/g, ' '), /could not write audit log/); assert.equal(called().length, before + 1, 'the report only');
+  const noMd = folder('no-md'); fs.mkdirSync(path.join(noMd, `${DAY}-worthit.md`)); run(noMd, ASKED);
+  assert.match(read(noMd, ''), /  sent\s+Question: which plan gave more$/m); assert.equal(called().length, before + 3);
+
+  // No plan to fall back to: the command fails as before, and still names its log or says that there is none.
+  fs.writeFileSync(path.join(store, 'last.json'), JSON.stringify({ ...last, plans: [] }));
+  for (const [name, says] of [['no-plan', /audit log: .*share-audit\.log/], ['no-plan-no-log', /could not write audit log/]]) { const dir = folder(name); if (name === 'no-plan-no-log') fs.mkdirSync(path.join(dir, `${DAY}-worthit-share-audit.log`));
+    const r = run(dir, ['share', TOPIC, '--ai', 'claude'], { status: 1 }); assert.match(r.stderr, says); assert.match(r.stderr, /no allowance data/); assert.equal(r.stdout, ''); }
+  assert.match(read(path.join(tmp, 'no-plan'), 'share-'), /  agent claude finished: /);
+  fs.writeFileSync(path.join(store, 'last.json'), JSON.stringify(last));
+
+  // In a terminal: X is in the log before the browser starts, and a browser that does not start is no success.
+  const driver = path.join(root, 'test/fixtures/demo-exit/drive-pty.py'), opened = path.join(tmp, 'log-while-opening');
+  const terminal = (cwd, steps, args, more) => { const r = spawnSync(isolated.python, ['-I', driver, JSON.stringify(steps), process.execPath, path.join(root, 'bin/worthit.mjs'), ...args], { cwd, env: { ...env, TERM: 'xterm-256color', ...more }, encoding: 'utf8', timeout: 40000 }); assert.equal(r.status, 0, r.stdout + r.stderr); return r.stdout.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, ''); };
+  for (const code of [0, 1]) { const dir = folder('x' + code), log = path.join(dir, `${DAY}-worthit-share-audit.log`);
+    for (const name of ['open', 'xdg-open']) program(name, `fs.copyFileSync(${JSON.stringify(log)}, ${JSON.stringify(opened)}); process.exit(${code});`);
+    const out = terminal(dir, [], ['share', 'waste', '--open', '--ai', 'no']);
+    assert.match(fs.readFileSync(opened, 'utf8'), /  run\s+opens X with the post text filled in/); assert.match(out, code ? /X did not open: use the link above/ : / opened\. /);
+    assert.equal(/  note\s+X did not open: exit 1$/m.test(fs.readFileSync(log, 'utf8')), !!code); }
+
+  // A question that was refused is not sent along with the next one.
+  program('claude', `const sent = fs.readFileSync(0, 'utf8'); fs.appendFileSync(${JSON.stringify(path.join(tmp, 'everything-sent'))}, sent);
+console.log(JSON.stringify({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: [{ op: 'add', path: '/root', value: 'v' }, { op: 'add', path: '/elements/v', value: { type: 'Verdict', props: { text: 'the stand-in answers' }, children: [] } }].map(p => JSON.stringify(p) + '\\n').join('') } } }));`);
+  const flaky = `import fs from 'node:fs';const open=fs.openSync;let n=0;fs.openSync=(f,...a)=>{if(/audit\\.log$/.test(f)&&typeof a[0]==='number'&&(a[0]&fs.constants.O_APPEND)&&++n<=2)throw new Error('ENOSPC');return open(f,...a)};`;
+  const twice = folder('twice'), BAR = 'Would you like to know anything else', KEYS = [[BAR, 0.3, 'first-private'], ['first-private', 0.2, '\r'], ['could not write audit log', 0.8, 'second-only'], ['second-only', 0.2, '\r'], ['drawing', 1.5, '\x03']];
+  terminal(twice, KEYS, ['--hosts', 'none', '--git', 'no', '--ai', 'claude', '--fresh'], { NODE_OPTIONS: `${env.NODE_OPTIONS} --import=data:text/javascript,${encodeURIComponent(flaky)}` });
+  const everything = fs.readFileSync(path.join(tmp, 'everything-sent'), 'utf8'); assert.match(everything, /Question: second-only/); assert.doesNotMatch(everything, /first-private/, 'the refused question never left');
 
   assert.deepEqual(fs.readdirSync(tmp).filter(x => x.startsWith('worthit-')), [], 'no working folder of an agent is left behind');
   console.log('command-audit: PASS');
