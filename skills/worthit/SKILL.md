@@ -320,11 +320,11 @@ snapshot removes the record and reselects the machine. Invalid `retired_at` or c
 The partial oldest day and older history retain per-field MAX; git rows
 have their separate coverage window. Frozen snapshots stay byte-stable as windows move.
 
-Measured needs all active answers, none left out, no retained unit in the week, and the
-week start >= every `retired_at`. A pre-retirement week stays floor. Machine notes name
+Measured needs all active answers, none left out, no retained unit and no day whose logs are
+gone in the week, and the week start >= every `retired_at`. A pre-retirement week stays floor. Machine notes name
 the machine and the first possible measured week end (retired_at + seven days).
 `plans[].weeks[].proof`: week 0 gets its actual proof; a ledger week gets `floor`
-when retirement or a retained unit blocks it; otherwise the key is absent.
+when retirement, a retained unit or logs that are gone block it; otherwise the key is absent.
 Ledger weeks carry no machine check: keep their values, but never label them measured
 or use them for a change. `plans[].change_vs_last_week_pct` compares this run's measured
 value with the measured `plan_value` observation recorded exactly seven days earlier:
@@ -332,7 +332,7 @@ the row exactly seven local calendar days earlier (also across DST), with the sa
 stored USD. That exact stored USD is the denominator, even if the ledger pool differs.
 Otherwise the change is null: no nearby-date or floor fallback. Same-day runs replace
 that daily observation; it does not record an exact run time or rolling period.
-Known retirement/retained floors at either endpoint still suppress the change.
+Known retirement, retained or lost-log floors at either endpoint still suppress the change.
 Weekly baseline proof is likewise
 checked against current retirements without rewriting saved checkpoints or searching
 past a floor. `worthit hosts unretire <machine>` restores the full frozen scan, removes
@@ -396,10 +396,10 @@ JSON fields (also documented by `worthit schema`):
 - `moved: [{plan, from, to, pct}]` includes only eligible rounded absolute changes strictly >5%.
   `pct` is the same whole-number percent; +6% and -6% both count as moved, ±5% do not.
 - `safe_to_post` is true iff missing and left-out lists are empty and no retained local-day
-  unit overlaps this week. A floor alone, including a pre-retirement week, or retained
+  unit and no day whose logs are gone overlaps this week. A floor alone, including a pre-retirement week, or retained
   units only in earlier weeks are safe.
 - `reasons` is an array of explanations naming unsafe machines; retained reasons also
-  name each day and provider.
+  name each day and provider, and so does a day whose logs are gone.
 
 Exit **0**: safe, or `--allow-partial` supplied. Exit **3**: unsafe, JSON still printed.
 The override keeps `safe_to_post: false` and its reasons. Exit **1**: no result due to

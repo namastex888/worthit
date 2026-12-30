@@ -92,7 +92,7 @@ try {
         assert.deepEqual(machineNotes(data).filter(n => n.startsWith('box-b: earlier usage')), said, 'the dashboard repeats it');
         const before = { ...structuredClone(data), warnings: [] }; assert.equal(same(before, structuredClone(before)), true, 'unchanged data keeps the saved report');
         assert.equal(same(before, data), !said.length, 'a report written before the logs were gone is not shown again');
-        assert.deepEqual(JSON.parse(dataForAgent(data)).logs_gone, said.length ? said : undefined, 'the agent is told why');
+        assert.deepEqual(JSON.parse(dataForAgent(data)).logs_gone, said.length ? said.map(n => n.replace(/^[^:]+: /, '')) : undefined, 'the agent is told why, and no machine name');
         assert.deepEqual(reasons.filter(r => r.startsWith('box-b')), floor ? said : []); assert.equal(safe_to_post, !floor);
       }
     });

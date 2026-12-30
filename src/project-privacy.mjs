@@ -38,6 +38,6 @@ export function redactProjectValues(value, data, key = '', parentKey = '') {
 export function dataForAgent(data) {
   const { projects, project_activity, heat, audit_log, warnings, scan_errors, ...rest } = data;
   if (scan_errors) rest.scan_errors = scan_errors.map(row => diagnostics(row));
-  const lost = lostLogNotes(data); if (lost.length) rest.logs_gone = lost;      // the only words on why a week is a floor or not compared
+  const lost = lostLogNotes(data); if (lost.length) rest.logs_gone = lost.map(n => n.slice(n.indexOf('earlier usage of ')));      // the only words on why a week is a floor or not compared, without the machine's name (RFC 0007)
   return JSON.stringify(redactProjectValues({ ...rest, ...(heat ? { busiest: heat.note } : {}) }, data));
 }

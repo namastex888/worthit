@@ -14,10 +14,11 @@ def day(ts):
     return dt.datetime.fromisoformat(ts[:19] + '+00:00').astimezone().date().isoformat()
 
 
-def lost_units(saved, fresh):
+def lost_units(saved, fresh, carried=True):
     """The local days and tools of one machine whose saved requests are not all in the fresh scan any more.
     Compared per session and hour, so new usage never hides a lost log. An earlier loss stays known:
-    the scan that replaced the fuller one carries it."""
+    the scan that replaced the fuller one carries it. Only a loss marked `whole` can end: that saved scan still holds
+    every request ever seen of the day, so a fresh scan that has them all again lost nothing."""
     normalize_alex_bridges(saved)
     normalize_alex_bridges(fresh)
     def requests(scan):
@@ -28,7 +29,7 @@ def lost_units(saved, fresh):
         return n
     have, cut = requests(fresh), dt.datetime.fromisoformat(fresh['since'][:19] + '+00:00')
     lost = {(day(hour), provider) for (provider, session, hour), n in requests(saved).items() if have[(provider, session, hour)] < n}
-    lost |= {(u['day'], u['provider']) for u in saved.get('lost_units', []) if isinstance(u, dict) and 'day' in u and 'provider' in u}
+    lost |= {(u['day'], u['provider']) for u in saved.get('lost_units', []) if carried and isinstance(u, dict) and 'day' in u and 'provider' in u and not u.get('whole')}
     # Only a day the fresh scan covers whole can have lost a log; an older one left its window.
     return {u for u in lost if dt.datetime.fromisoformat(u[0]).astimezone() >= cut}
 
@@ -171,7 +172,10 @@ def main(run_dir, keep_dir, hosts_file=None, started_at=None, days=None, live_na
         if name in live and saved.get('since') and fresh.get('since'):
             lost |= {(u['day'], u['provider']) for u in units}
             recount['lost'] |= {('this machine' if name == 'local.json' else name[:-5], d, p) for d, p in lost}
-            if lost: merged['lost_units'] = [dict(day=d, provider=p) for d, p in sorted(lost)]
+            # A kept saved unit is whole when nothing of the day was lost for good before and the fresh scan adds nothing to it.
+            gone = {(u['day'], u['provider']) for u in saved.get('lost_units', []) if isinstance(u, dict) and 'day' in u and 'provider' in u and not u.get('whole')}
+            whole = {(u['day'], u['provider']) for u in units} - gone - lost_units(fresh, dict(saved, since=fresh['since']), carried=False)
+            if lost: merged['lost_units'] = [dict(day=d, provider=p, **({'whole': True} if (d, p) in whole else {})) for d, p in sorted(lost)]
         if carry: merged['compared_from'] = compared
         if units or merged.get('lost_units') or carry:
             with open(current, 'w') as f:
