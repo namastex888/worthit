@@ -7,11 +7,19 @@ import { spawnSync } from 'node:child_process';
 import { isolatedEnvironment } from '../../support/environment.mjs';
 import { blocks, machineNotes, strip, usageCostWithheld } from '../../../src/draw.mjs';
 import { prepareWeekly } from '../../../src/weekly.mjs';
+import { dataForAgent } from '../../../src/project-privacy.mjs';
+import { lostLogNotes } from '../../../src/evidence.mjs';
+import { wasteUnread } from '../../../src/draw.mjs';
+import crypto from 'node:crypto';
+import vm from 'node:vm';
 import { cardSpec, cardHtml, deliveryText } from '../../../src/card.mjs';
 
 const folder = path.dirname(fileURLToPath(import.meta.url)), root = path.resolve(folder, '../../..');
 const isolated = isolatedEnvironment(), failures = [];
 const check = (name, fn) => { try { fn(); } catch (error) { failures.push(`${name}: ${error.message}`); } };
+// A saved AI report is shown again only while the data says the same. A week that lost logs says something else.
+const source = fs.readFileSync(path.join(root, 'bin/worthit.mjs'), 'utf8'), keyCode = source.slice(source.indexOf('const reportKey ='), source.indexOf('const readReport ='));
+const same = (a, b) => vm.runInNewContext(`${keyCode}; const key = D => { DATA = D; return reportKey({ id: 'claude', model: 'm' }); }; sameReport(key(a), key(b))`, { a, b, DATA: null, SYSTEM: '', crypto, wasteUnread, lostLogNotes });
 const modes = ['complete', 'retained-outside', 'retained-prior', 'partial-pr',
   'missing', 'saved-answer', 'left-out', 'retained-current', 'retained-boundary',
   'lost-outside', 'lost-prior', 'lost-current', 'lost-boundary', 'no-plan-missing', 'missing-partial-pr',
@@ -82,6 +90,9 @@ try {
         const { reasons, safe_to_post } = prepareWeekly(structuredClone(data), null);
         assert.ok(said.every(w => w.endsWith(floor ? '(this week is at least)' : '(last week is not compared)')), 'what it means for the reader');
         assert.deepEqual(machineNotes(data).filter(n => n.startsWith('box-b: earlier usage')), said, 'the dashboard repeats it');
+        const before = { ...structuredClone(data), warnings: [] }; assert.equal(same(before, structuredClone(before)), true, 'unchanged data keeps the saved report');
+        assert.equal(same(before, data), !said.length, 'a report written before the logs were gone is not shown again');
+        assert.deepEqual(JSON.parse(dataForAgent(data)).logs_gone, said.length ? said : undefined, 'the agent is told why');
         assert.deepEqual(reasons.filter(r => r.startsWith('box-b')), floor ? said : []); assert.equal(safe_to_post, !floor);
       }
     });
