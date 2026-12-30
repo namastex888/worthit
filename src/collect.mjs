@@ -41,18 +41,23 @@ export function writeAudit(file, version) {
 // Adds what this run did since its last write below whatever the file holds. Nothing already there is ever rewritten:
 // not an earlier run's part, not the part of a run in another terminal, not when the disk is full.
 export function addAudit(file, version) {
-  const had = WRITTEN.get(file), before = sizeOf(file), n = AUDIT.length;
+  const had = WRITTEN.get(file), n = AUDIT.length;
   if (had && had.lines === n) return;
   if (!had) audit('write', tilde(file));
-  const cut = had && before < had.size, other = !had || before !== had.size;      // cut: someone shortened or replaced it since: this run's lines go in again, all of them
-  const text = !had || cut ? (before ? '\n' : '') + auditText(version)
-    : (other ? `\nworthit ${version} audit log · the run of ${AUDIT[0].slice(0, 24)} goes on\n` : '') + AUDIT.slice(had.lines).join('\n') + '\n';
   try {
     // A link or a device in the log's place would change another file or keep nothing: neither is a log. No blocking on a pipe either.
     const { O_APPEND, O_CREAT, O_WRONLY, O_NOFOLLOW = 0, O_NONBLOCK = 0 } = fs.constants, fd = fs.openSync(file, O_APPEND | O_CREAT | O_WRONLY | O_NOFOLLOW | O_NONBLOCK, 0o600);
-    try { const at = fs.fstatSync(fd); if (!at.isFile() || at.nlink > 1) throw new Error('not a file of its own'); fs.appendFileSync(fd, text); } finally { fs.closeSync(fd); }
+    try {
+      const at = fs.fstatSync(fd); if (!at.isFile() || at.nlink > 1) throw new Error('not a file of its own');
+      // Shortened, or another file by now: this run's earlier lines are gone, so all of them go in again.
+      const whole = !had || at.size < had.size || (had.ino && at.ino !== had.ino);
+      const text = whole ? (at.size ? '\n' : '') + auditText(version)
+        : (at.size !== had.size ? `\nworthit ${version} audit log · the run of ${AUDIT[0].slice(0, 24)} goes on\n` : '') + AUDIT.slice(had.lines).join('\n') + '\n';
+      fs.appendFileSync(fd, text);
+      // The length this run left it with, not the length now: a line another run adds in between shows as a difference next time.
+      WRITTEN.set(file, { lines: AUDIT.length, size: at.size + Buffer.byteLength(text), ino: at.ino });
+    } finally { fs.closeSync(fd); }
   } catch (e) { if (!had) AUDIT.splice(n, 1); throw e; }
-  WRITTEN.set(file, { lines: AUDIT.length, size: sizeOf(file) });
 }
 function auditText(version) {
   return [`worthit ${version} audit log · ${new Date().toISOString()}`, "Recorded session-log and repository metadata (.git, commondir, config) reads and cache hits, collector commands, network activity, agent calls, sent data and output writes. It does not list executable lookup (which), hardware probes, the zstd decompressor used for .zst logs, the account ids read from Claude and Codex login files (.claude.json, auth.json; hashed), the model names read from Gemini/Antigravity settings (.gemini/antigravity-cli/settings.json, .gemini/antigravity/settings.json, .gemini/settings.json), claude-limits.jsonl in the meter state directories, ~/.ssh/config, all reads and writes inside worthit's own store folder (WORTHIT_HOME, default ~/.worthit: its database and its sidecar files, caches, saved scans, settings and temporary files), or temporary files and working directories worthit creates under the system temporary folder, including rendering scratch and AI-agent working directories. Some store writes are listed, not all. Kinds: read, cache, run, net, agent, sent, write, note.", '', ...AUDIT, ''].join('\n');

@@ -268,7 +268,7 @@ function feed({ system, user, agent, keep = () => ({ error: null }) }, onPatch, 
     : `claude -p --model ${agent.model} --effort medium --tools "" (no tools)   (${size}, shown below)`);
   for (const l of (user).split('\n')) audit('sent', l.length > 4000 ? l.slice(0, 4000) + ` … (${l.length} characters)` : l);
   const { error } = keep();
-  if (error) { fs.rmSync(cwd, { recursive: true, force: true }); audit('note', 'not sent: the audit log could not be written, so the agent was not started'); setTimeout(() => onDone({ n: 0, secs: '0.0', err: `${error}; no AI agent was asked (--no-files asks one without a log)`, refused: true, raw: '' })); return; }
+  if (error) { fs.rmSync(cwd, { recursive: true, force: true }); audit('note', 'not sent: the audit log could not be written, so the lines above did not leave this computer'); setTimeout(() => onDone({ n: 0, secs: '0.0', err: `${error}; so this was not sent to ${agent.cli} (--no-files sends without a log)`, refused: true, raw: '' })); return; }
   let out = '', errs = ''; const lines = fn => c => { out += c; let i; while ((i = out.indexOf('\n')) >= 0) { const l = out.slice(0, i); out = out.slice(i + 1); try { fn(JSON.parse(l)); } catch { /* not json */ } } };
   let p, pending = Promise.resolve();
   if (agent.id === 'codex') {       // codex has no system-prompt flag and sends each message whole: prepend the rules, then draw line by line
@@ -326,8 +326,8 @@ const keepDash = () => { if (!dashAudit) return { file: null, error: null }; try
 let wroteOne = false;
 function logAfterFailure() {
   if (dashAudit) return;
-  if (!wroteOne) try { fs.accessSync('.', fs.constants.W_OK); } catch { return; }
-  dashAudit = `./${STAMP}-worthit-audit.log`; keepDash();
+  dashAudit = `./${STAMP}-worthit-audit.log`;
+  if (keepDash().error && !wroteOne) try { fs.accessSync('.', fs.constants.W_OK); } catch { dashAudit = null; }
 }
 function writeFiles(spec) {
   if (NO_FILES) return [];
@@ -638,7 +638,7 @@ async function makeShare(D, ask, { agent = null, clipOk = false, files = true, s
   if (D.git && !D.git.coverage?.prs) warnings.push('merged PRs and features: at least (git source coverage is incomplete); costs use a partial count');
   if (usageCostWithheld(D)) warnings.push('usage is a floor: costs withheld for partial usage; not compared');
   const lc = ask.toLowerCase(); let key = keys.find(k => k === lc || SHARE_TOPICS[k].alias.includes(lc)), spec, text, by = 'built-in';
-  const fallback = why => { warnings.push(why + ': using the weekly allowance post instead'); key = 'allowance'; try { spec = cardSpec('allowance', D); } catch (e) { throw new Error(`${why}; ${e.message}`); } text = SHARE_TOPICS.allowance.text(D); };
+  const fallback = (why, refused) => { warnings.push(why + ': using the weekly allowance post instead'); key = 'allowance'; try { spec = cardSpec('allowance', D); } catch (e) { throw refused ? new Error(`${why}; ${e.message}`) : e; } text = SHARE_TOPICS.allowance.text(D); };
   if (key === 'delivery' && D.delivery?.usd_per_feature == null && !(D.delivery?.features >= 5 && usageCostWithheld(D))) fallback(D.delivery ? 'delivery has no cost per feature in this run' : 'delivery data is unavailable in this run');
   else if (key) { spec = cardSpec(key, D); text = SHARE_TOPICS[key].text(D); }
   else {      // anything else: the agent chooses the blocks and writes the post; its numbers are checked against the data
@@ -650,7 +650,7 @@ async function makeShare(D, ask, { agent = null, clipOk = false, files = true, s
       const done = await new Promise(r => feed({ system, user: `What the person wants to share: ${ask}\n\nTheir data (JSON):\n${forModel()}`, agent, keep }, () => {}, () => {}, r));
       let j = null; try { j = JSON.parse((/\{[\s\S]*\}/.exec(done.raw || '') || [])[0]); } catch { /* not JSON */ }
       const facts = j && Array.isArray(j.facts) ? j.facts.filter(f => f && f.label && f.value != null).slice(0, 4) : [];
-      if (done.refused) fallback(done.err);
+      if (done.refused) fallback(done.err, true);
       else if (done.err || !j || typeof j.text !== 'string' || j.headline == null || facts.length < 2) fallback(`${agent.cli} gave no usable post${done.err ? ' (' + String(done.err).slice(0, 60) + ')' : ''}`);
       else { const known = knownNumbers(D), bad = numbersIn([j.text, j.headline, j.caption, ...facts.map(f => f.value)].join(' ')).filter(x => !known.has(x));
         if (bad.length) fallback(`the agent's post used numbers that are not in your data (${bad.slice(0, 3).join(', ')})`); else { key = 'custom'; spec = customSpec(D, ask, { ...j, facts }); text = j.text.trim().slice(0, 280); by = agent.label; } } }

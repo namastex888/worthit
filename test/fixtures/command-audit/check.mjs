@@ -16,6 +16,7 @@ const calls = path.join(tmp, 'calls'), called = () => fs.existsSync(calls) ? fs.
 const program = (name, body) => fs.writeFileSync(path.join(bin, name), `#!${process.execPath}\nconst fs = require('node:fs'); fs.appendFileSync(${JSON.stringify(calls)}, ${JSON.stringify(name)} + '\\n');\n${body}`, { mode: 0o755 });
 // The Claude CLI's stream format. For a share it finds the log already naming the call; for the rest it draws one headline.
 program('claude', `const sent = fs.readFileSync(0, 'utf8'), log = process.env.FIXTURE_LOG;
+if (process.env.FIXTURE_SWAP) { const f = process.env.FIXTURE_SWAP; fs.writeFileSync(f + '.new', 'another file\\n'.repeat(20000)); fs.renameSync(f + '.new', f); }
 if (process.env.FIXTURE_CUT) fs.truncateSync(process.env.FIXTURE_CUT, 0);
 if (log) fs.writeFileSync(${JSON.stringify(path.join(tmp, 'log-while-asking'))}, fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : ''), fs.appendFileSync(log, 'a run in another terminal\\n');
 const text = sent.startsWith('What the person wants to share') ? '{"text":"not usable"}'
@@ -62,7 +63,7 @@ try {
   // 3. No place for the log: nothing is sent, and the answer says why. --no-files asks for no log.
   const blocked = folder('blocked'); fs.mkdirSync(path.join(blocked, `${DAY}-worthit-share-audit.log`));
   const refused = run(blocked, ['share', TOPIC, '--ai', 'claude']);
-  assert.match(JSON.parse(refused.stdout).warnings.join('\n'), /could not write audit log .*no AI agent was asked/);
+  assert.match(JSON.parse(refused.stdout).warnings.join('\n'), /could not write audit log .*this was not sent to claude/);
   assert.match(refused.stderr, /could not write audit log/);
   assert.deepEqual(called(), ['claude'], 'no agent was asked');
   const bare = folder('bare');
@@ -106,7 +107,7 @@ try {
   fs.writeFileSync(path.join(store, 'last.json'), JSON.stringify(last));      // the dashboards above saved a run of their own
   let before = called().length;
   for (const [to, link] of [[target, 'symlinkSync'], ['/dev/null', 'symlinkSync'], [target, 'linkSync']]) { const log = path.join(linked, `${DAY}-worthit-share-audit.log`); fs.rmSync(log, { force: true }); fs[link](to, log);
-    assert.match(JSON.parse(run(linked, ['share', TOPIC, '--ai', 'claude']).stdout).warnings.join('\n'), /could not write audit log .*no AI agent was asked/, to); }
+    assert.match(JSON.parse(run(linked, ['share', TOPIC, '--ai', 'claude']).stdout).warnings.join('\n'), /could not write audit log .*this was not sent to claude/, to); }
   assert.equal(fs.readFileSync(target, 'utf8'), '{"mine":1}'); assert.equal(called().length, before, 'no agent was asked');
 
   // The dashboard's log alone, or another of its files, cannot be written: no question without a log, and with one it is logged.
@@ -119,15 +120,21 @@ try {
   // A folder that takes no new file, but whose saved .md can still be written: one file went out, so the missing log counts.
   if (process.getuid?.()) { const half = folder('half'); fs.writeFileSync(path.join(half, `${DAY}-worthit.md`), ''); fs.chmodSync(half, 0o555); before = called().length;
     try { assert.match(run(half, ASKED, { status: 1 }).stdout.replace(/\s+/g, ' '), /could not write audit log/); } finally { fs.chmodSync(half, 0o755); } assert.equal(called().length, before + 1, 'the report only'); }
+  // The other way round: no new file, but today's log is there and can be added to, so the question is in it.
+  if (process.getuid?.()) { const old = folder('old-log'); fs.writeFileSync(path.join(old, `${DAY}-worthit-audit.log`), 'this morning\n'); fs.chmodSync(old, 0o555);
+    try { run(old, ASKED); } finally { fs.chmodSync(old, 0o755); } assert.match(read(old, ''), /^this morning\n[^]*  sent\s+Question: which plan gave more$/m); }
   // Emptied while the agent worked: the log holds the whole run again.
   fs.writeFileSync(path.join(store, 'last.json'), JSON.stringify(last)); const cut = folder('cut');
   run(cut, ['share', TOPIC, '--ai', 'claude'], { FIXTURE_CUT: path.join(cut, `${DAY}-worthit-share-audit.log`) });
   for (const line of [CALL, SENT, /  agent claude finished: /]) assert.match(read(cut, 'share-'), line);
+  // Replaced by another, longer file: the same.
+  const swapped = folder('swapped'); run(swapped, ['share', TOPIC, '--ai', 'claude'], { FIXTURE_SWAP: path.join(swapped, `${DAY}-worthit-share-audit.log`) });
+  for (const line of [CALL, SENT, /  agent claude finished: /, /^another file/]) assert.match(read(swapped, 'share-'), line);
 
   // No plan to fall back to: the command fails as before, and still names its log or says that there is none.
   fs.writeFileSync(path.join(store, 'last.json'), JSON.stringify({ ...last, plans: [] }));
   for (const [name, says] of [['no-plan', /audit log: .*share-audit\.log/], ['no-plan-no-log', /could not write audit log/]]) { const dir = folder(name); if (name === 'no-plan-no-log') fs.mkdirSync(path.join(dir, `${DAY}-worthit-share-audit.log`));
-    const r = run(dir, ['share', TOPIC, '--ai', 'claude'], { status: 1 }); assert.match(r.stderr, says); assert.match(r.stderr, name === 'no-plan' ? /claude gave no usable post; no allowance data/ : /no AI agent was asked .*; no allowance data/); assert.equal(r.stdout, ''); }
+    const r = run(dir, ['share', TOPIC, '--ai', 'claude'], { status: 1 }); assert.match(r.stderr, says); assert.match(r.stderr, name === 'no-plan' ? /^worthit share: no allowance data/m : /this was not sent to claude .*; no allowance data/); assert.equal(r.stdout, ''); }
   assert.match(read(path.join(tmp, 'no-plan'), 'share-'), /  agent claude finished: /);
   fs.writeFileSync(path.join(store, 'last.json'), JSON.stringify(last));
 
