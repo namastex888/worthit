@@ -11,11 +11,12 @@ import { roundPercent } from './percent.mjs';
 
 // buildData's own word on this week: false when a machine, a folder or a log was not read, also when no list names it.
 // A run saved before projects existed has only the lists, and kept days and retirements count when they touch its week.
+// A machine that never answered is in no list there: only the Claude plan shows it, a floor whenever any machine was not read.
 export function usageIncomplete(D) {
   if (D.projects?.coverage) return D.projects.coverage.machines === false;
   const end = Date.parse(D.generated_at);
   return [D.machines_missing, D.machines_left_out, D.scan_errors, retirementBlocks(D.machines_retired || [], end)].some(x => x?.length) ||
-    (D.machines_retained || []).some(x => (x.units || []).some(u => retainedUnitOverlapsWeek(u, end)));
+    (D.plans || []).some(p => p.key === 'claude' && p.proof !== 'measured') || (D.machines_retained || []).some(x => (x.units || []).some(u => retainedUnitOverlapsWeek(u, end)));
 }
 
 export const allowanceText = data => {

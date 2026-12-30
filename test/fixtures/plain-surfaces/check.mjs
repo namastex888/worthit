@@ -79,6 +79,8 @@ try {
     // A run saved before projects existed names the gap in its lists only.
     for (const more of [{ machines_missing: [{ machine: 'build-box', saved_scan_at: null }] }, { machines_left_out: ['build-box'] }, { scan_errors: [{ machine: 'build-box', error_count: 1, errors: [] }] }]) assert.equal(said('open', { projects: undefined, ...more }), 1);
     assert.equal(said('models', { projects: undefined }), 0);
+    // No list names a machine that never answered: the Claude plan is a floor then. Other plans have no meter, so they say nothing here.
+    for (const [key, proof, times] of [['claude', 'floor', 1], ['claude', 'measured', 0], ['google', 'floor', 0]]) for (const topic of ['open', 'models']) assert.equal(said(topic, { projects: undefined, plans: [{ ...sample.plans[0], key, proof }] }), times, `${topic} ${key} ${proof}`);
     // The run ends on 14 November: kept days and a retirement count inside its week, not before it.
     for (const [day, times] of [['2026-11-12', 1], ['2026-11-02', 0]]) for (const more of [{ machines_retained: [{ machine: 'build-box', days_kept: 1, units: [{ day, provider: 'claude' }] }] },
       { machines_retired: [{ machine: 'build-box', days_kept: 1, retired_at: day + 'T12:00:00Z' }] }]) assert.equal(said('open', { projects: undefined, ...more }), times, day + JSON.stringify(more));
