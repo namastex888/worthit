@@ -49,7 +49,8 @@ try {
     assert.equal(/at least 10 features/.test(out.text), !coverage.prs);
     assert.equal(/partial feature count; not compared/.test(out.text), !coverage.prs);
     assert.equal(/50% vs last week/.test(out.text), !!coverage.prs);
-    assert.ok(out.warnings.some(w => /a floor/.test(w)), 'preserves plan proof warning');
+    assert.equal(out.warnings.some(w => w.startsWith('merged PRs and features: at least')), !coverage.prs, 'an incomplete count says so beside the post (#78)');
+    assert.ok(!out.warnings.some(w => /a floor/.test(w)), 'the delivery card shows no plan, so nothing is said about one (#113)');
     assert.equal(out.warnings.some(w => /git source coverage is incomplete/.test(w)), !coverage.prs);
     assert.ok(!/at least \$/.test(out.text), 'partial cost is never a floor');
   }

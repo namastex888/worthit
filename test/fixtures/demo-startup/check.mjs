@@ -155,7 +155,7 @@ async function main() {
     ['empty stdout/no saved-run sentinel', () => { assert.equal(share.stdout, ''); assert.doesNotMatch(share.stdout, /SYNTHETIC-SAVED|2001-02-03|987654321/); }],
   ])) return;
 
-  // Exact lookups remain inaccessible; exact share permits traced reads but never writes.
+  // Every exact --demo command, share included, leaves the store alone: no read, no write, no subprocess (#124).
   for (const [state, store] of Object.entries(stores)) for (const [label, args, command] of [
     ['get', ['get', 'plans', '--demo']], ['get-middle', ['get', '--demo', 'plans']],
     ['get-leading', ['--demo', 'get', 'plans']], ['days', ['days', '--demo'], 'days'],
@@ -164,17 +164,9 @@ async function main() {
     ['projects', ['projects', '--demo']],
     ['share', ['share', 'allowance', '--demo', '--no-files']],
   ]) {
-    const name = state + '-exact-' + label, exactShare = label === 'share';
-    const r = invoke(name, args, store, exactShare ? 'read-only' : 'deny');
-    if (exactShare) {
-      const reads = r.events.filter(e => e.kind === 'fs' && !e.write);
-      evidence(name + '-read-observations', { reads });
-      console.log('demo-startup: NOTE ' + name + ' read observations ' + JSON.stringify(reads));
-    }
-    if (!check(name, r, [...(exactShare ? [
-      ['nothing written', () => assert.deepEqual(r.events.filter(e => e.write), [])],
-      ['no subprocess', () => assert.deepEqual(r.events.filter(e => e.kind === 'subprocess'), [])],
-    ] : isolatedAssertions(r)),
+    const name = state + '-exact-' + label;
+    const r = invoke(name, args, store, 'deny');
+    if (!check(name, r, [...isolatedAssertions(r),
       ['exact demo result', () => {
         assert.equal(r.status, command ? 2 : 0);
         assert.equal(r.stderr, command ? dayDiagnostic(command) : '');

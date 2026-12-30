@@ -50,8 +50,10 @@ sourceCase(folder, ({ tmp, bin, env, root, trace }) => {
     assert.match(call.args.find(a => a.startsWith('--window-size=')), /^--window-size=\d+,\d+$/);
     assert.equal(call.args.find(a => a.startsWith('--screenshot=')), '--screenshot=' + path.join(path.dirname(call.profile), 'dashboard.png'));
     if (mode === 'exit2') {
-      assert.equal(fs.existsSync(path.join(output, '2026-11-14-worthit.png')), false, 'exit2 must not write destination PNG');
-      assert.doesNotMatch(fs.readFileSync(path.join(output, '2026-11-14-worthit-audit.log'), 'utf8'), /write\s+\.\/2026-11-14-worthit\.png/);
+      // #243: like a card, a picture that is valid is kept when Chrome fails while it closes.
+      const audit = fs.readFileSync(path.join(output, '2026-11-14-worthit-audit.log'), 'utf8');
+      assert.equal(fs.existsSync(path.join(output, '2026-11-14-worthit.png')), true, 'a valid PNG is kept');
+      assert.match(audit, /write\s+\.\/2026-11-14-worthit\.png/); assert.match(audit, /Chrome exited 2 after writing a valid PNG; image accepted/);
     }
     if (mode !== 'throw') assert.match(fs.readFileSync(path.join(output, '2026-11-14-worthit-audit.log'), 'utf8'),
       /headless Chrome screenshot of the dashboard \(local file, no network\)/);

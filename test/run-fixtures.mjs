@@ -29,6 +29,7 @@ const required = [
   'json-audit',
   'share-delivery-fallback',
   'share-topics-listed',
+  'plain-surfaces',
   'share-no-plan',
   'dashboard-lines',
   'machine-notes',

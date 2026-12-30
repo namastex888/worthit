@@ -49,3 +49,9 @@ for (const forge of ['github', 'gitlab']) {
   test(`${forge} links usage with spare budget and no merge SHA`, () =>
     checkLinkage(forge, { noMerge: true }, 'missing_sha'));
 }
+
+// #229: the merge read and the later commit-list read fail with the same reason; the record says it once.
+test('a reason that both reads give appears once', async () => {
+  const { records } = await scenario('github', { numbers: [42], fail: '/commits' });
+  assert.deepEqual(records[0].reasons, ['request_failed']);
+});

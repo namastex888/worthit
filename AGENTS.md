@@ -19,13 +19,16 @@ what was delivered with it and what it cost. It has three goals, in this order:
   `node scripts/version.mjs check` finds drift.
 - npm is the owner's step. The Publish workflow (`.github/workflows/publish.yml`, dispatched on the
   release tag) stages the newest release as `worthit` and `usagemeter` through npm trusted publishing,
-  with provenance; nothing is public until the owner approves each staged package with his 2FA.
-  `make publish` is his break-glass path from his own machine. `make status` shows whether npm is behind.
+  with provenance; nothing is public until the owner approves each staged package with 2FA.
+  `make publish` is the break-glass path from the owner's own machine. As of 29 Dec 2026
+  the workflow has never run: 0.101.0 was published by hand, without provenance. `make status` shows
+  whether npm is behind.
 - `make check` is the gate CI and the release run. Run it before every push.
 - A design decision that sets a public contract (a data field, a command, a file the store keeps) gets
   an RFC first: `docs/rfcs/README.md`. A scoped bug or a small feature ships as a plain issue and PR.
 - worthit has no server and uploads nothing to one. What leaves the machine is listed in the README
-  and in the audit log of every run. A change that adds a network request names it in both.
+  (each request in `docs/reference.md`) and in the audit log of every scan.
+  A change that adds a network request names it in both.
 - A number is either **measured** (the plan's own meter, every machine answered) or a **floor**
   ("at least"). A floor is never compared week to week. A change that blurs the two is a bug.
 - The data a run prints must say which machines it read: `machines_missing` and `machines_left_out`.

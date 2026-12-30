@@ -50,8 +50,8 @@ const auditedCommands = (mode, calls) => {
   });
   for (const entry of entries) if (/^(gh|glab|tea) api /.test(entry.text)) assert.equal(entry.kind, 'net', `${mode}: ${entry.text} is network activity`);
   for (const { command, args, authEnv } of calls.filter(x => ['gh', 'usagemeter', 'tea', 'glab'].includes(x.command))) {
-    if (command === 'glab' && args.join(' ') === 'auth status') assert.deepEqual(authEnv,
-      { GLAB_CHECK_UPDATE: 'false', GLAB_SHOW_WHATS_NEW: 'false' }, `${mode}: discovery disables update requests and notices`);
+    if (command === 'glab') assert.deepEqual(authEnv,
+      { GLAB_CHECK_UPDATE: 'false', GLAB_SHOW_WHATS_NEW: 'false' }, `${mode}: glab ${args[0]} disables update requests and notices`);
     // gh's audit displays the endpoint, search and pagination; output-format flags are omitted.
     const shown = command === 'gh' && args[0] === 'api' && args.includes('search/issues') ? ['api', 'search/issues', args.find(x => x.startsWith('q=')), '--paginate'] : args;
     const text = [command, ...shown].join(' '), index = entries.findIndex(entry => entry.text === text);
@@ -254,6 +254,8 @@ try {
     } else assert.ok(delivery.includes('100%'));
     const spec = cardSpec('delivery', data), html = cardHtml(spec), text = deliveryText(data);
     assert.ok(!/at least \$/.test(tiles + delivery + html + text), `${mode}: costs are never floors`);
+    // #78: no "at least" beside a cost, wherever it stands: the card's headline and row values, and the cost of the post
+    assert.doesNotMatch([spec.hero, ...spec.rows.map(x => x.value)].join('\n') + text.split('..')[0], /at least/, `${mode}: a cost carries no "at least"`);
     assert.equal(spec.hero, '$20');
     assert.ok(spec.sub.includes(covered ? '50% vs last week' : 'at least 10 features'), `${mode}: delivery card proof`);
     assert.ok(text.includes(covered ? '50% vs last week' : 'at least 10 features'), `${mode}: share text proof`);

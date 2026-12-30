@@ -114,7 +114,7 @@ export async function collectDeliveryEvidence(physical, { run, audit, start, end
         if (r.commits.some(c => !SHA.test(c.sha || '')) || new Set(r.commits.map(c => c.sha)).size !== r.commits.length || !r.commits.some(c => c.sha === r.head_sha)) throw new Error('incomplete_commits');
         if (gh && (!Number.isInteger(item.commits) || item.commits !== list.length)) throw new Error('incomplete_commits');
         r.completeness.commits = true;
-      } catch (e) { r.reasons.push(e.message === 'api_cap' ? 'github_commits_cap' : e.message); }
+      } catch (e) { const why = e.message === 'api_cap' ? 'github_commits_cap' : e.message; if (!r.reasons.includes(why)) r.reasons.push(why); }
     };
     try {
       item = await request(r, itemPath);

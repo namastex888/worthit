@@ -29,7 +29,7 @@ const section = (start, end) => {
 };
 // Demo intentionally skips files. Exercise the unchanged production spec walker and
 // Markdown writer with only filesystem/audit effects and unrelated UI readiness stubbed.
-const writers = section('function specLines(spec)', 'function builtin()')
+const writers = section('function specLines(spec, plain = false)', 'function builtin()')
   + section('function ansiHtml(lines)', 'const LOGO =')
   + section('function writeFiles(spec)', '// ---------------------------------------------------------------- UI');
 const spec = { root: 'row', elements: { row: { type: 'Row', children: ['you', 'ranking'] },

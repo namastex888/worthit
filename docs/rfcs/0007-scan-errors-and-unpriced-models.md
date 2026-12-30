@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted |
+| Status | Delivered, 2026-12-03 (#158) |
 | Created | 2026-12-01 |
 | Issue | #171 |
 | Depends on | RFC 0002 machine proof and RFC 0003 weekly checkpoints. RFC 0006 root guards still apply. |

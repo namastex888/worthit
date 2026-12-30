@@ -38,8 +38,8 @@ cuts a release, so a version number says nothing about what a person gets.
 | [0003](0003-weekly-checkpoint.md) | The weekly allowance checkpoint | Delivered, 2026-11-15 (#56: `worthit weekly`, the `weekly` table, exit codes, fixture cases) |
 | [0004](0004-project-stats.md) | Per-project and per-model delivery | In delivery, 2026-11-16 (delivery 1 shipped: #117; delivery 2 shipped: #127; history not scheduled) |
 | [0005](0005-day-week-month.md) | Day, week and month: views and the game | Accepted |
-| [0006](0006-extra-source-roots.md) | Extra source roots | Accepted |
-| [0007](0007-scan-errors-and-unpriced-models.md) | Scan errors and unpriced models | Accepted |
+| [0006](0006-extra-source-roots.md) | Extra source roots | In delivery, 2026-11-18 (delivery 1a: #147 the fixture, #153 registering roots; reading them is open, #145) |
+| [0007](0007-scan-errors-and-unpriced-models.md) | Scan errors and unpriced models | Delivered, 2026-12-03 (#158) |
 | [0008](0008-workload-export.md) | Export an inference workload | Queued |
 | [0009](0009-repair-saved-day-data.md) | Repair saved day data after a fix, with provenance | In delivery (#208 and #266 built; #195, #184 and #214 open) |
 | [0010](0010-delivery-evidence-cache.md) | Keep delivery evidence for merged PRs between runs (amends 0004) | Delivered, 2026-12-10 (#265: `pr_evidence`, the cache rules and the audit line; #268: `projects.delivery.coverage.evidence`) |

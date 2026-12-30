@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 const [command, ...args] = process.argv.slice(2), env = process.env;
 const mode = fs.readFileSync(env.FIXTURE_MODE, 'utf8').trim();
-const authEnv = command === 'glab' && args.join(' ') === 'auth status'
+const authEnv = command === 'glab'
   ? { GLAB_CHECK_UPDATE: env.GLAB_CHECK_UPDATE, GLAB_SHOW_WHATS_NEW: env.GLAB_SHOW_WHATS_NEW } : null;
 fs.appendFileSync(env.FIXTURE_TRACE, JSON.stringify({ command, args, ...(authEnv ? { authEnv } : {}) }) + '\n');
 const fail = () => process.exit(1);
@@ -46,8 +46,8 @@ if (command === 'usagemeter') {
   } else if (args[0] === 'api' && /^repos\/[^/]+\/[^/]+\/pulls\/\d+$/.test(args[1] || '')) fail();
   else unexpected();
 } else if (command === 'glab') {
+  if (authEnv.GLAB_CHECK_UPDATE !== 'false' || authEnv.GLAB_SHOW_WHATS_NEW !== 'false') unexpected();   // #96: every glab call
   if (args.join(' ') === 'auth status') {
-    if (authEnv.GLAB_CHECK_UPDATE !== 'false' || authEnv.GLAB_SHOW_WHATS_NEW !== 'false') unexpected();
     if (mode === 'glab-discovery') fail();
     if (mode === 'glab-malformed') { console.log('unrecognized inventory'); process.exit(0); }
     const hostModes = ['glab-ip', 'glab-port', 'glab-digit-tld', 'glab-bare', 'glab-localhost', 'glab-error-host', 'glab-malformed-before', 'glab-malformed-after', 'glab-orphan-body', 'glab-unreadable-body', 'glab-empty-block', 'glab-partial-errors', 'glab-footer'];
