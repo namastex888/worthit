@@ -24,7 +24,7 @@ import { schema } from '@json-render/ink/schema';
 import { createRenderer } from '@json-render/ink';
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
-import { blocks, C, W, bar, fg, bold, d, m, w, pad, lpad, len, strip, grad, fmtTok, usd, machineNotes, usageCostWithheld, usageIncomplete, wasteUnread, wrap, UNREAD } from '../src/draw.mjs';
+import { blocks, C, W, bar, fg, bold, d, m, w, pad, lpad, len, strip, grad, fmtTok, usd, machineNotes, usageCostWithheld, wasteUnread, wrap, UNREAD } from '../src/draw.mjs';
 import { scan, analyse, git, buildData, readHistory, audit, writeAudit, has, tilde, ROOT, HOME, sshHosts, savedHosts, saveHosts } from '../src/collect.mjs';
 import { settings, saveSettings } from '../src/settings.mjs';
 import { activeHosts, readHosts, hostsCommand } from '../src/hosts.mjs';
@@ -37,7 +37,7 @@ import { dataForAgent, redactProjects } from '../src/project-privacy.mjs';
 import { deliveryText, cardSpec, customSpec, renderCardImage, barCells, barScale, validPng, decodes } from '../src/card.mjs';
 import { copyImageToClipboard } from '../src/clipboard.mjs';
 import { screenshotArgs } from '../src/screenshot.mjs';
-import { allowanceText, openWeekly, weeklyBaseline, prepareWeekly, saveWeekly } from '../src/weekly.mjs';
+import { allowanceText, openWeekly, weeklyBaseline, prepareWeekly, saveWeekly, usageIncomplete } from '../src/weekly.mjs';
 import { startPet, petLines, petSummary, PET_W } from '../src/pet.mjs';
 import { demoHosts, demoScan, demoGit, demoPricing, demoData, demoSpec, demoAnswer, demoPet } from '../src/demo.mjs';
 
