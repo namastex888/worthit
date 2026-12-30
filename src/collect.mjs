@@ -568,8 +568,8 @@ export async function git(cfg, on) {
   for (const host of glHosts) await forge('GitLab', 'glab', 'gitlab:' + host, (page, from) => ['api', '--hostname', host, `merge_requests?scope=created_by_me&state=merged&updated_after=${from}&per_page=100&page=${page}`],
     x => x.merged_at ? [(host + '/' + ((x.references && x.references.full) || x.web_url)).toLowerCase(), Date.parse(x.merged_at), kindOf(x.title)] : null, 100);
   // every forge row of the last 12 weeks (stored + this run); the last 14 days of them join the usagemeter rows
-  let provenFrom = histFrom;      // from here on every GitHub account's merged pull requests were asked for
-  let rows = fresh; if (db) { for (const { v } of db.prepare("SELECT v FROM meta WHERE k LIKE 'gh_kind_from_ms:%'").all()) provenFrom = Math.max(provenFrom, Number(v)); try { rows = db.prepare('SELECT key, merged_ms, kind FROM pr_kind WHERE merged_ms >= ?').all(histFrom).map(r => [r.key, r.merged_ms, r.kind || 'other']); } catch { provenFrom = Infinity; /* keep this run's rows: they prove no older day */ } try { db.close(); } catch { /* closed */ } }
+  let provenFrom = histFrom, provenTo = Infinity;      // between these two every account and forge the store knows was asked for its merged pull requests
+  let rows = fresh; if (db) { for (const { v } of db.prepare("SELECT v FROM meta WHERE k LIKE 'gh_kind_from_ms:%'").all()) provenFrom = Math.max(provenFrom, Number(v)); for (const { v } of db.prepare("SELECT v FROM meta WHERE k LIKE 'gh_kind_fetched_ms:%' OR k LIKE 'forge_fetched_ms:%'").all()) provenTo = Math.min(provenTo, Number(v)); try { rows = db.prepare('SELECT key, merged_ms, kind FROM pr_kind WHERE merged_ms >= ?').all(histFrom).map(r => [r.key, r.merged_ms, r.kind || 'other']); } catch { provenFrom = Infinity; /* keep this run's rows: they prove no older day */ } try { db.close(); } catch { /* closed */ } }
   // Delivery 1's Gitea keys omitted the host. An overlap cannot prove which host
   // the old row belonged to. Keep it stored, omit the potentially repeated count,
   // and expose a PR floor instead of inventing an alias (even with one new host).
@@ -617,7 +617,7 @@ export async function git(cfg, on) {
   const windowEnd = Date.now();
   let delivery_evidence_counts = null;
   const delivery_evidence = await collectDeliveryEvidence(project_prs, { storeFile: path.join(HOME, 'worthit.db'), run: runOut, audit, enabled: cfg.git !== false, start: windowEnd - 7 * DAY, end: windowEnd, onCounts: c => { delivery_evidence_counts = c; } });
-  return { coverage, project_prs, delivery_evidence, delivery_evidence_counts, windowEnd, prs: [...prs.values()], pr_days: { from: provenFrom, merged: [...all.prs.values()], twice: all.twice }, kinds: [...kinds.values()], commits: [...commits.values()], repos, src, meter: meter && { version: meter.version, downloaded: meter.downloaded } };
+  return { coverage, project_prs, delivery_evidence, delivery_evidence_counts, windowEnd, prs: [...prs.values()], pr_days: { from: provenFrom, to: provenTo, merged: [...all.prs.values()], twice: all.twice }, kinds: [...kinds.values()], commits: [...commits.values()], repos, src, meter: meter && { version: meter.version, downloaded: meter.downloaded } };
 }
 
 // ---------------------------------------------------------------- shape the data the dashboard draws
@@ -870,7 +870,7 @@ export function buildData(report, g, cfg, scanInfo) {
   // a day only history.json holds, or holds higher, is a saved day too
   for (const [day, h] of Object.entries(hist.days)) { const row = savedRows.day.find(r => r.day === day); if (row) row.prs = Math.max(row.prs || 0, h.prs || 0); else if (h.prs) savedRows.day.push({ day, prs: h.prs, commits: h.commits || 0, rules_version: null }); }
   const savedPrs = new Set(savedRows.day.filter(r => r.prs).map(r => r.day));
-  const prPlan = planPrRecount(savedRows, day => gitCovered(day, 'prs') ? { now: agg[day]?.prs || 0, then: Infinity } : g?.coverage?.prs && +new Date(day + 'T00:00:00') >= g.pr_days?.from ? { now: merged[day] || 0, then: (merged[day] || 0) + (twice[day] || 0) } : null);
+  const prPlan = planPrRecount(savedRows, day => gitCovered(day, 'prs') ? { now: agg[day]?.prs || 0, then: Infinity } : g?.coverage?.prs && +new Date(day + 'T00:00:00') >= g.pr_days?.from && +new Date(day + 'T24:00:00') <= g.pr_days.to ? { now: merged[day] || 0, then: (merged[day] || 0) + (twice[day] || 0) } : null);
   recountPlan.replaced.day = prPlan.replaced; recountPlan.older.day = prPlan.older; recountPlan.same = prPlan.same;
   // after `worthit days restore` an older count stays as it was put back
   const prsCovered = k => gitCovered(k, 'prs') && !prPlan.older.some(r => r.day === k);
@@ -949,7 +949,7 @@ export function buildData(report, g, cfg, scanInfo) {
     // Stored usage keeps per-field maxima outside a recount; Git has independent coverage. A new row gets this run's rules version, a saved one keeps its own.
     const upP = db.prepare(`INSERT INTO day_provider (day, provider, api_usd, output_tokens, requests, has_unpriced, rules_version) VALUES (?, ?, ?, ?, ?, ?, ${RULES_VERSION}) ON CONFLICT (day, provider) DO UPDATE SET has_unpriced = MAX(has_unpriced, excluded.has_unpriced), api_usd = MAX(api_usd, excluded.api_usd), output_tokens = MAX(output_tokens, excluded.output_tokens), requests = MAX(requests, excluded.requests)`);
     const putDay = db.prepare(`INSERT INTO day (day, prs, commits, rules_version) VALUES (?, ?, ?, ?) ON CONFLICT (day) DO UPDATE SET prs = CASE WHEN ? THEN excluded.prs ELSE MAX(prs, excluded.prs) END, commits = CASE WHEN ? THEN excluded.commits ELSE MAX(commits, excluded.commits) END,
-      rules_version = CASE WHEN ? OR COALESCE(prs, 0) = 0 THEN ${RULES_VERSION} ELSE rules_version END`), upD = (day, prs, commits, prsWhole, commitsWhole, rules) => putDay.run(day, prs, commits, rules, prsWhole, commitsWhole, prsWhole);
+      rules_version = CASE WHEN ? OR COALESCE(prs, 0) = 0 THEN excluded.rules_version ELSE rules_version END`), upD = (day, prs, commits, prsWhole, commitsWhole, rules) => putDay.run(day, prs, commits, rules, prsWhole, commitsWhole, prsWhole);
     // a count that is new, or was counted again, is by today's rules
     const prRules = k => prsCovered(k) || !savedPrs.has(k) || prPlan.replaced.has(k) || prPlan.same.includes(k) ? RULES_VERSION : null;
     const upV = db.prepare('INSERT OR REPLACE INTO plan_value (day, provider, plan, usd_per_full_week, times_plan_price, stretches, proof, source_roots, has_unpriced) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');

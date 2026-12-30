@@ -271,7 +271,8 @@ Where this section and sections 1-4 differ, this section describes the code.
 - **The test.** Like section 5's: the merged PRs known today, counted the old way (each meter row beside its own
   forge row), must reach the saved number. If they do not, the saved number holds something this run no longer sees,
   and it stays with its mark. The conditions of section 3 hold as well. A day inside git's 14 days follows the
-  complete scan, as before.
+  complete scan, as before. A day whose number only grew holds merged PRs added since the last run: it is saved by
+  today's rule and is no recount, so there is nothing to copy or to restore.
 - **Fields.** `day.rules_version`; `saved_days.merged_prs`; `older_pr_count_days` in `days` rows and `months[]`.
   Dollars of such a day are not affected, so `older_count_days` stays as it is.
 - **The copy and the way back** are those of section 5. After `worthit days restore` a run leaves these days alone,

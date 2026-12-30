@@ -61,7 +61,7 @@ const cases = {
       assert.deepEqual(older.map(({ days, from, to }) => [days, from, to]), [[2, '2026-08-01', '2026-10-12']]);
       assert.deepEqual(recounted.map(({ days, prs_before, prs_after }) => [days, prs_before, prs_after]), [[3, 7, 3]]);
       const said = D.warnings.join('\n'); assert.match(said, /Merged PRs, 3 days between 2026-10-10 and 2026-11-10: counted again, 7 are now 3: GitLab merge requests/); assert.match(said, /Merged PRs, 2 days .*: older count, can be too high/);
-      assert.equal(D.months.length === 0 || D.months.find(m => m.month === '2026-10').older_pr_count_days, D.months.length === 0 || 1);
+      assert.equal(D.months.find(m => m.month === '2026-10').older_pr_count_days, 1);
       const month = w.cli(['days', '--group', 'month']); assert.deepEqual(month.out.map(r => [r.period, r.merged_prs, r.older_pr_count_days ?? 0, r.older_count_days ?? 0]), [['2026-08', 2, 1, 0], ['2026-10', 12, 1, 0], ['2026-11', 1, 0, 0]]);
       assert.match(month.err, /older_pr_count_days can be too high/); assert.equal(w.cli(['days', '--by', 'tool']).out.some(r => r.older_pr_count_days), false);
       const again = w.scan(); assert.deepEqual(w.saved(), RIGHT, 'a second run changes nothing'); assert.deepEqual(again.saved_days.merged_prs.recounted, recounted);
@@ -101,6 +101,15 @@ const cases = {
     } finally { w.cleanup(); } },
   'a day before a GitHub account was first asked stays'() {
     const w = world({ meta: { 'gh_kind_from_ms:coder-old': Date.parse('2026-10-15T00:00Z') } }); try { w.scan(); assert.deepEqual(w.saved(), { ...RIGHT, '2026-10-10': 4 }); } finally { w.cleanup(); } },
+  'a day after an account or a forge was last asked stays'() {
+    for (const k of ['gh_kind_fetched_ms:coder-old', 'forge_fetched_ms:gitlab:gone.example.test']) { const w = world({ meta: { [k]: Date.parse('2026-10-15T00:00Z') } }); try { w.scan(); assert.deepEqual(w.saved(), { ...RIGHT, '2026-10-25': 1 }, k); assert.ok(w.marked().includes('2026-10-25'), k); } finally { w.cleanup(); } } },
+  'a day the database holds as 0 keeps the mark of the count in history.json'() {
+    const w = world(); try { w.sql("UPDATE day SET prs = 0 WHERE day = '2026-10-12'"); w.scan(); assert.deepEqual(w.saved(), RIGHT); assert.deepEqual(w.marked(), ['2026-08-01', '2026-10-12']); w.scan(); assert.deepEqual(w.marked(), ['2026-08-01', '2026-10-12'], 'and on the next run'); } finally { w.cleanup(); } },
+  'a day that only gained merged PRs is no recount'() {
+    const mrs = [[1, '2026-11-10T14:00Z', null], [2, '2026-11-10T15:00Z', null]], w = world({ days: { '2026-11-10': [1, ...mrs], '2026-10-20': [1, ...mrs.map(([n, t]) => [n + 2, t.replace('11-10', '10-20'), null])] } }); try {
+      const D = w.scan(); assert.deepEqual(w.saved(), { '2026-11-10': 2, '2026-10-20': 2 }); assert.deepEqual(D.saved_days.merged_prs, { older: [], recounted: [] }); assert.equal(D.saved_days.copy ?? null, null);
+      assert.equal(fs.existsSync(path.join(w.store, 'days-before-recount.json')), false); assert.match(w.cli(['days', 'restore'], 2).err, /nothing to go back to/); assert.deepEqual(w.marked(), []);
+    } finally { w.cleanup(); } },
   'the local day decides'() {
     const w = world({ tz: 'Pacific/Auckland', days: { '2026-10-11': [4, ...DAYS['2026-10-10'].slice(1)] } }); try { w.scan(); assert.deepEqual(w.saved(), { '2026-10-11': 2 }); } finally { w.cleanup(); } },
   'without GitLab nothing is doubtful'() {

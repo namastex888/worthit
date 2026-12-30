@@ -99,11 +99,13 @@ export function planRecount(saved, fresh, before, may) {
 }
 export const olderDays = (rows, field) => new Set(rows.filter(r => r.rules.some(x => x.affects.includes(field))).map(r => r.day));
 
+// Merged PRs added since the last run are no correction: such a day has nothing to go back to.
+const onlyGrew = x => x.after.prs > x.before.prs;
 const copyFile = home => path.join(home, COPY_NAME);
 const readCopy = home => { try { return JSON.parse(fs.readFileSync(copyFile(home), 'utf8')); } catch (e) { if (e.code === 'ENOENT') return null; throw new Error(`cannot read ${COPY_NAME}: ${e.message}`); } };
 // Written before a recount: all saved days as they were before the first one. A row recounted later is copied again, as it is now.
 export function copySavedDays(home, saved, history, plan) {
-  const changed = Object.keys(TABLES).flatMap(t => [...plan.replaced[t].entries()].filter(([key]) => !saved.done.rows[t].includes(key)).map(([, x]) => [t, x.before]));
+  const changed = Object.keys(TABLES).flatMap(t => [...plan.replaced[t].entries()].filter(([key, x]) => !(t === 'day' && onlyGrew(x)) && !saved.done.rows[t].includes(key)).map(([, x]) => [t, x.before]));
   if (!changed.length) return false;
   const first = !Object.values(saved.done.rows).some(r => r.length);
   const copy = (first ? null : readCopy(home)) || { about: 'Saved days as they were before worthit recounted them. `worthit days restore` puts them back.', day_provider: saved.day_provider, day_model: saved.day_model, day: saved.day, history: structuredClone(history.days) };
@@ -116,9 +118,8 @@ export function copySavedDays(home, saved, history, plan) {
 // The record after this run: which rows the copy speaks for, and one entry per day and tool with its first and its latest numbers.
 export function recordRecount(done, plan, now) {
   const at = new Date(now).toISOString(), add = (had, more) => Object.fromEntries(Object.keys(TABLES).map(t => [t, [...new Set([...had[t], ...more[t]])]]));
-  const rows = add(done.rows, eachTable(t => plan.replaced[t].keys())), kept = add(done.kept, { ...eachTable(() => []), ...plan.kept });
-  // like a usage day, one that only grew is no correction
-  const prs = [...plan.replaced.day.values()].filter(x => x.after.prs < x.before.prs).map(({ before, after }) => ({ at, day: before.day, prs_before: done.prs.find(r => r.day === before.day)?.prs_before ?? before.prs, prs_after: after.prs }));
+  const rows = add(done.rows, eachTable(t => [...plan.replaced[t]].filter(([, x]) => !(t === 'day' && onlyGrew(x))).map(([key]) => key))), kept = add(done.kept, { ...eachTable(() => []), ...plan.kept });
+  const prs = [...plan.replaced.day.values()].filter(x => !onlyGrew(x)).map(({ before, after }) => ({ at, day: before.day, prs_before: done.prs.find(r => r.day === before.day)?.prs_before ?? before.prs, prs_after: after.prs }));
   let days = done.days;
   for (const { before, after, why } of plan.replaced.day_provider.values()) {
     const fell = f => (before[f] || 0) > Math.round(after?.[f] || 0), usd = +(after?.api_usd || 0).toFixed(2);
