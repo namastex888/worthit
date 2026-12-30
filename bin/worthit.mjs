@@ -680,8 +680,9 @@ const sharePanel = (r, tty) => [...r.card, ...shareText(r), ...(tty ? [] : [' ' 
 // Opening X hands it the post, so the log has the line before the browser starts, and says when it did not start.
 function openInX(r, keep) {
   audit('run', 'opens X with the post text filled in (asked for by the person)'); let { error } = keep();
+  if (error) { audit('note', 'X was not opened: its line could not be written to the log'); return { opened: false, error }; }
   const p = TEST_INPUT ? { status: 0 } : spawnSync(process.platform === 'darwin' ? 'open' : 'xdg-open', [r.url], { stdio: 'ignore' }), opened = p.status === 0;
-  if (!opened) { audit('note', 'X did not open: ' + (p.error ? p.error.code || p.error.message : p.signal || 'exit ' + p.status)); error = keep().error || error; }
+  if (!opened) { audit('note', 'X did not open: ' + (p.error ? p.error.code || p.error.message : p.signal || 'exit ' + p.status)); error = keep().error; }
   return { opened, error };
 }
 const postStep = r => r.clip ? 'Paste the image (cmd+V), then press Post.' : r.image ? 'Attach the image, then press Post.' : 'Press Post.';

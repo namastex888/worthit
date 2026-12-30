@@ -147,6 +147,13 @@ try {
     assert.match(fs.readFileSync(opened, 'utf8'), /  run\s+opens X with the post text filled in/); assert.match(out, code ? /X did not open: use the link above/ : / opened\. /);
     assert.equal(/  note\s+X did not open: exit 1$/m.test(fs.readFileSync(log, 'utf8')), !!code); }
 
+  // No line in the log, no browser: the link is still there to open by hand.
+  const shut = folder('x-no-log'), started = path.join(tmp, 'browser-started'); fs.mkdirSync(path.join(shut, `${DAY}-worthit-share-audit.log`));
+  for (const name of ['open', 'xdg-open']) program(name, `fs.writeFileSync(${JSON.stringify(started)}, '');`);
+  const closed = terminal(shut, [], ['share', 'waste', '--open', '--ai', 'no']);
+  assert.match(closed, /could not write audit log/); assert.match(closed, /X did not open: use the link above/); assert.ok(!fs.existsSync(started), 'no browser without a log line');
+  terminal(shut, [], ['share', 'waste', '--open', '--ai', 'no', '--no-files']); assert.ok(fs.existsSync(started), 'asked for without files, X opens');
+
   // A question that was refused is not sent along with the next one.
   program('claude', `const sent = fs.readFileSync(0, 'utf8'); fs.appendFileSync(${JSON.stringify(path.join(tmp, 'everything-sent'))}, sent);
 console.log(JSON.stringify({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: [{ op: 'add', path: '/root', value: 'v' }, { op: 'add', path: '/elements/v', value: { type: 'Verdict', props: { text: 'the stand-in answers' }, children: [] } }].map(p => JSON.stringify(p) + '\\n').join('') } } }));`);
