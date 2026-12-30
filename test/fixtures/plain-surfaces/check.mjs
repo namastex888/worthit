@@ -69,11 +69,20 @@ try {
     for (const topic of ['open', 'models', 'delivery', 'value']) assert.equal(floors(topic), '', topic);      // the value card shows the best plan, which is measured in the sample
     for (const topic of ['allowance', 'ranking', 'waste']) assert.match(floors(topic), /^Google AI Ultra and ChatGPT Pro: a floor .*the card says so$/, topic);
   });
+  check('a card without a plan still says that usage is missing', () => {
+    const store = path.join(tmp, 'partial'); fs.mkdirSync(store);
+    const said = (topic, more) => { fs.writeFileSync(path.join(store, 'last.json'), JSON.stringify({ ...demoData(), git: null, generated_at: '2026-11-14T00:00:00Z', ...more }));
+      const r = spawnSync(process.execPath, [path.join(root, 'bin/worthit.mjs'), 'share', topic, '--no-files', '--ai', 'no'], { cwd: tmp, env: { ...env, WORTHIT_HOME: store }, input: '', encoding: 'utf8', timeout: 30000 });
+      assert.equal(r.status, 0, r.stderr); return JSON.parse(r.stdout).warnings.filter(w => w.includes('missing from this run')).length; };
+    const gone = { machines_missing: [{ machine: 'build-box', saved_scan_at: null }] };
+    for (const topic of ['open', 'models']) { assert.equal(said(topic, gone), 1, topic); assert.equal(said(topic, { scan_errors: [{ machine: 'build-box', error_count: 1, errors: [] }] }), 1, topic); assert.equal(said(topic, {}), 0, topic); }
+    assert.equal(said('allowance', gone), 0, 'its plan warning says it');
+  });
   check('#124 --demo never installs the skill or opens the machine list', () => {
     const marker = path.join(tmp, 'npx-ran'), store = path.join(tmp, 'untouched');
     fs.writeFileSync(path.join(iso.bin, 'npx'), `#!${process.execPath}\nrequire('node:fs').writeFileSync(${JSON.stringify(marker)}, '');\n`, { mode: 0o755 });
     fs.mkdirSync(store); fs.writeFileSync(path.join(store, 'settings.json'), '{"mine":1}'); fs.writeFileSync(path.join(store, 'hosts.json'), 'not json');
-    for (const args of [['install-skill', '--demo'], ['hosts', '--demo'], ['hosts', 'retire', 'build-box', '--demo']]) {
+    for (const args of [['install-skill', '--demo'], ['--demo', 'install-skill'], ['hosts', '--demo'], ['--demo', 'hosts'], ['hosts', 'retire', 'build-box', '--demo']]) {
       const r = spawnSync(process.execPath, [path.join(root, 'bin/worthit.mjs'), ...args], { cwd: tmp, env: { ...env, WORTHIT_HOME: store }, input: '', encoding: 'utf8', timeout: 30000 });
       assert.equal(r.status, 2, args.join(' ')); assert.match(r.stderr, /^worthit: --demo is not supported for (install-skill|hosts): .*\n$/, args.join(' '));
     }

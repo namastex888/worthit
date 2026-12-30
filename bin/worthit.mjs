@@ -24,7 +24,7 @@ import { schema } from '@json-render/ink/schema';
 import { createRenderer } from '@json-render/ink';
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
-import { blocks, C, W, bar, fg, bold, d, m, w, pad, lpad, len, strip, grad, fmtTok, usd, machineNotes, usageCostWithheld, wasteUnread, wrap, UNREAD } from '../src/draw.mjs';
+import { blocks, C, W, bar, fg, bold, d, m, w, pad, lpad, len, strip, grad, fmtTok, usd, machineNotes, usageCostWithheld, usageIncomplete, wasteUnread, wrap, UNREAD } from '../src/draw.mjs';
 import { scan, analyse, git, buildData, readHistory, audit, writeAudit, addAudit, has, tilde, ROOT, HOME, sshHosts, savedHosts, saveHosts } from '../src/collect.mjs';
 import { settings, saveSettings } from '../src/settings.mjs';
 import { activeHosts, readHosts, hostsCommand } from '../src/hosts.mjs';
@@ -34,7 +34,7 @@ import { projectsResult, projectsText } from '../src/projects.mjs';
 import { floorLabel } from '../src/evidence.mjs';
 import { savedDayNotes } from '../src/saved-days.mjs';
 import { dataForAgent, redactProjects } from '../src/project-privacy.mjs';
-import { deliveryText, cardSpec, customSpec, renderCardImage, barCells, barScale, validPng } from '../src/card.mjs';
+import { deliveryText, cardSpec, customSpec, renderCardImage, barCells, barScale, validPng, decodes } from '../src/card.mjs';
 import { copyImageToClipboard } from '../src/clipboard.mjs';
 import { screenshotArgs } from '../src/screenshot.mjs';
 import { allowanceText, openWeekly, weeklyBaseline, prepareWeekly, saveWeekly } from '../src/weekly.mjs';
@@ -69,7 +69,8 @@ if (!flag('--demo')) {
 if (flag('--version') || flag('-v')) { console.log(VERSION); await finish(); }
 if (argv[0] && !argv[0].startsWith('-') && !['get', 'days', 'sql', 'schema', 'install-skill', 'share', 'weekly', 'hosts', 'projects'].includes(argv[0])) { console.error(`worthit: unknown command "${argv[0]}". Try: worthit --help`); process.exit(2); }
 // The sample has no machines to manage and nothing to install: say so before the store or the network is touched (#124).
-if (flag('--demo') && ['hosts', 'install-skill'].includes(argv[0])) { console.error(`worthit: --demo is not supported for ${argv[0]}: it would work on this computer, not on the sample.`); process.exit(2); }
+const demoed = flag('--demo') && argv.find(a => a !== '--demo');
+if (['hosts', 'install-skill'].includes(demoed)) { console.error(`worthit: --demo is not supported for ${demoed}: it would work on this computer, not on the sample.`); process.exit(2); }
 if (argv[0] === 'hosts') {
   const roots = argv[1] === 'roots'; let changed = false;
   try { const result = roots ? rootsCommand(HOME, sshHosts(), argv.slice(2)) : hostsCommand(HOME, sshHosts(), argv.slice(1).filter(a => a !== '--no-files'), (file, what) => { changed = true; audit('write', `${tilde(file)}  (${what})`); });
@@ -351,7 +352,7 @@ function writeFiles(spec) {
         const outcome = `Chrome exited ${res.status}`;
         const stat = fs.existsSync(png) ? fs.lstatSync(png) : null;
         if (!stat) why = `${outcome}: no PNG was written`;
-        else if (!stat.isFile() || stat.mtimeMs < started || stat.size > 32 * 1024 * 1024 || !validPng(fs.readFileSync(png)))
+        else if (!stat.isFile() || stat.mtimeMs < started || stat.size > 32 * 1024 * 1024 || !validPng(fs.readFileSync(png)) || (res.status !== 0 && !decodes(fs.readFileSync(png))))
           why = `${outcome}: render did not produce a fresh valid PNG`;
         else { fs.copyFileSync(png, f2); written = true; if (res.status !== 0) audit('note', `${outcome} after writing a valid PNG; image accepted`); }
       }
@@ -650,6 +651,8 @@ async function makeShare(D, ask, { agent = null, clipOk = false, files = true, s
   const shown = key === 'value' ? D.plans.slice().sort((a, b) => b.times_plan_price - a.times_plan_price).slice(0, 1) : ['allowance', 'ranking', 'waste'].includes(key) ? D.plans : [];
   const floors = shown.filter(p => p.proof !== 'measured').map(p => p.plan); if (floors.length) warnings.splice(floorsAt, 0, `${floors.join(' and ')}: a floor ("at least this much"), not a full measurement; the card says so`);
   if (key === 'custom' && D.plans.some(p => p.proof !== 'measured')) warnings.splice(floorsAt, 0, 'some plan values in this run are floors ("at least this much"), not full measurements');
+  // A card without a plan still shows usage: say when some is missing and no line above has said it.
+  else if (!floors.length && !usageCostWithheld(D) && usageIncomplete(D)) warnings.splice(floorsAt, 0, 'a machine or a log is missing from this run: its usage is not, or not fully, in these numbers');
   const card = cardLines(spec);
   const url = 'https://x.com/intent/post?text=' + encodeURIComponent(text); let image = null, clip = false, imageError = null, imageNote = null;
   if (files) { say('drawing the card image');

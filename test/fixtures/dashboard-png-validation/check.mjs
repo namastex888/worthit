@@ -21,7 +21,7 @@ Object.assign(env, {
 
 try {
   // Failing/stale modes must leave pre-existing stale PNG untouched and never claim write in audit or stdout.
-  for (const mode of ['none', 'invalid', 'truncated', 'old', 'signal']) {
+  for (const mode of ['none', 'invalid', 'truncated', 'broken-exit2', 'old', 'signal']) {
     const outDir = path.join(tmp, 'out-' + mode);
     fs.mkdirSync(outDir);
     const stalePath = path.join(outDir, '2026-11-14-worthit.png');
@@ -60,7 +60,7 @@ try {
   assert.match(okRes.stdout, /2026-11-14-worthit\.png/);
   const okAudit = fs.readFileSync(path.join(okDir, '2026-11-14-worthit-audit.log'), 'utf8');
   assert.match(okAudit, /write\s+\.\/2026-11-14-worthit\.png/);
-  writtenBytes = fs.readFileSync(okPng);
+  writtenBytes = fs.readFileSync(okPng); assert.deepEqual(writtenBytes, fixturePng(), okMode);
   }
 
   // Validate exported validPng helper directly.

@@ -44,6 +44,7 @@ export function chromeMain() {
   if (!['none', 'no-write-zero'].includes(mode)) {
     let bytes = fixturePng(mode === 'wrong-size' ? 1 : 1600, mode === 'wrong-size' ? 1 : 900);
     if (mode === 'invalid') bytes = Buffer.from('not a PNG');
+    if (mode === 'broken-exit2') bytes[bytes.indexOf('IDAT') + 4] ^= 0xff;      // well formed, but the picture data does not unpack
     if (mode === 'truncated') bytes = bytes.subarray(0, bytes.length - 15);
     fs.writeFileSync(png, bytes);
     if (mode === 'old') fs.utimesSync(png, 1, 1);
@@ -56,5 +57,5 @@ export function chromeMain() {
     fs.writeFileSync(path.join(path.dirname(png), 'ready'), 'ready');
     setTimeout(() => process.exit(88), 12000);
   } else if (mode === 'signal') process.kill(process.pid, 'SIGTERM');
-  else process.exit(mode === 'exit2' || mode === 'none' ? 2 : 0);
+  else process.exit(['exit2', 'broken-exit2', 'none'].includes(mode) ? 2 : 0);
 }
