@@ -260,6 +260,7 @@ function feed({ system, user, agent, keep = () => ({ error: null }) }, onPatch, 
     onPatch(structuredClone(result), n); if (what) onStatus('drawing', what); } } catch { /* a bad line is skipped */ } };
   let raw = ''; const text = t => { raw += t; buf += t; let i; while ((i = buf.indexOf('\n')) >= 0) { line(buf.slice(0, i)); buf = buf.slice(i + 1); } };
   const end = err => { try { fs.rmSync(cwd, { recursive: true, force: true }); } catch { /* the agent left something it still holds */ } if (buf) line(buf); audit('agent', `${agent.cli} finished: ${err ? 'failed: ' + err : n + ' patches'} in ${((Date.now() - t0) / 1000).toFixed(1)}s`); onDone({ n, secs: ((Date.now() - t0) / 1000).toFixed(1), err, raw }); };
+  let cwd; try { cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'worthit-')); } catch (e) { const err = 'no temporary folder for ' + agent.cli + ': ' + e.message; audit('note', 'not sent: ' + err); setTimeout(() => onDone({ n: 0, secs: '0.0', err, refused: true, raw: '' })); return; }
   const size = `${system.length + user.length} characters sent`;
   audit('agent', agent.id === 'codex' ? `codex exec --json -m ${agent.model} -c model_reasoning_effort="medium" -s read-only   (${size} on stdin, shown below)`
     : agent.id === 'omp' ? `omp -p --mode json --no-session --no-tools --thinking medium (your default model)   (${size}, shown below)`
@@ -267,8 +268,7 @@ function feed({ system, user, agent, keep = () => ({ error: null }) }, onPatch, 
     : `claude -p --model ${agent.model} --effort medium --tools "" (no tools)   (${size}, shown below)`);
   for (const l of (user).split('\n')) audit('sent', l.length > 4000 ? l.slice(0, 4000) + ` … (${l.length} characters)` : l);
   const { error } = keep();
-  if (error) { audit('note', 'not sent: the audit log could not be written, so the agent was not started'); setTimeout(() => onDone({ n: 0, secs: '0.0', err: `${error}; no AI agent was asked (--no-files asks one without a log)`, refused: true, raw: '' })); return; }
-  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'worthit-'));
+  if (error) { fs.rmSync(cwd, { recursive: true, force: true }); audit('note', 'not sent: the audit log could not be written, so the agent was not started'); setTimeout(() => onDone({ n: 0, secs: '0.0', err: `${error}; no AI agent was asked (--no-files asks one without a log)`, refused: true, raw: '' })); return; }
   let out = '', errs = ''; const lines = fn => c => { out += c; let i; while ((i = out.indexOf('\n')) >= 0) { const l = out.slice(0, i); out = out.slice(i + 1); try { fn(JSON.parse(l)); } catch { /* not json */ } } };
   let p, pending = Promise.resolve();
   if (agent.id === 'codex') {       // codex has no system-prompt flag and sends each message whole: prepend the rules, then draw line by line
@@ -323,9 +323,10 @@ let dashAudit = null;
 const keepDash = () => { if (!dashAudit) return { file: null, error: null }; try { addAudit(dashAudit, VERSION); return { file: dashAudit, error: null }; } catch (e) { return { file: null, error: `could not write audit log ${dashAudit}: ${e.message}` }; } };
 // One file failed. A folder that takes no file at all has never had a log, and a question is answered there as before. In any
 // other folder the log is tried once more, and when it still fails no question is sent (keepDash says why).
+let wroteOne = false;
 function logAfterFailure() {
   if (dashAudit) return;
-  try { fs.accessSync('.', fs.constants.W_OK); } catch { return; }
+  if (!wroteOne) try { fs.accessSync('.', fs.constants.W_OK); } catch { return; }
   dashAudit = `./${STAMP}-worthit-audit.log`; keepDash();
 }
 function writeFiles(spec) {
@@ -344,7 +345,7 @@ function writeFiles(spec) {
     '## Subscription waste', '', '| Account | Limit | Used | Unused | Why |', '|---|---|---|---|---|', ...DATA.waste.map(x => `| ${x.account} | ${usd(x.limit_usd)} | ${x.used_pct}% | ${usd(x.unused_usd)} | ${x.why} |`), ...wasteUnread(DATA).map(x => `| ${x.name} | | not measured | | ${UNREAD} |`), '', ...(txt('Summary') ? ['## Summary', '', txt('Summary'), ''] : []),
     '## How it is measured', '', 'Requests with a supported rate are priced at the provider\'s API list rate (input, cached input, cache writes, output with thinking). A plan\'s number is the priced usage inside one stretch of its weekly meter, scaled to 100% of the week. "Floor" means the value is at least the priced usage shown. Machine, source or price coverage can be incomplete. Unused allowance counts as waste only when the week closed without hitting the cap.', '',
     '```', ...specLines(spec, true).map(strip), '```', ''].join('\n');
-  const f1 = `${STAMP}-worthit.md`; fs.writeFileSync(f1, md); audit('write', './' + f1); out.push(f1);
+  const f1 = `${STAMP}-worthit.md`; fs.writeFileSync(f1, md); wroteOne = true; audit('write', './' + f1); out.push(f1);
   const chrome = process.env.WORTHIT_TEST_CHROME || ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Chromium.app/Contents/MacOS/Chromium', '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'].find(c => fs.existsSync(c));
   if (chrome) { const all = [...head, ...dash], scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'worthit-dashboard-')), hp = path.join(scratch, 'dashboard.html'), png = path.join(scratch, 'dashboard.png'), f2 = `${STAMP}-worthit.png`;
     let written = false, why = '';
@@ -473,7 +474,7 @@ function Main({ cfg }) {
   const ask = q => { q = redactProjects(q, DATA); setXUrl(null); setCur({ ...blank(), q, ...(agent && !DEMO ? { who: agent.model } : {}) }); const t0 = Date.now(), turn = { q, a: null };
     const earlier = [...(dash && dash.spec ? ['[the week summary you wrote] ' + answerText(dash.spec)] : []), ...talk.current.slice(-12).map(x => `Person: ${x.q}\nYou: ${x.a}`)];
     const base = 'DATA:\n' + forModel() + (earlier.length ? '\n\nEARLIER IN THIS SESSION (oldest first):\n' + earlier.join('\n') : '') + '\n\nQuestion: ' + q;
-    const closeAsk = done => { keepDash(); if (ASK && done.err) process.exitCode = 1; setCur(x => { if (x && !turn.a) { turn.a = x.said || (done.err ? '(failed: ' + done.err + ')' : answerText(x.spec)); if (!done.refused) talk.current.push(turn); } setPast(p => [...p, { kind: 'panel', ...x, done: { ...done, secs: ((Date.now() - t0) / 1000).toFixed(1) }, id: 'a' + p.length }]); return null; }); if (!TTY || ASK) setTimeout(exit, 200); };
+    const closeAsk = done => { const { error: unlogged } = keepDash(); if (ASK && done.err) process.exitCode = 1; setCur(x => { if (x && !turn.a) { turn.a = x.said || (done.err ? '(failed: ' + done.err + ')' : answerText(x.spec)); if (!done.refused) talk.current.push(turn); } setPast(p => [...p, { kind: 'panel', ...x, done: { ...done, secs: ((Date.now() - t0) / 1000).toFixed(1) }, id: 'a' + p.length }, ...(unlogged && !done.refused ? [{ kind: 'panel', id: 'l' + p.length, q: 'audit log', who: 'worthit', lines: [' ' + fg(C.gold, '!') + m(' ' + unlogged)], done: { n: 1, secs: '0.0' } }] : [])]); return null; }); if (!TTY || ASK) setTimeout(exit, 200); };
     if (DEMO) { setCur(x => ({ ...x, spec: demoAnswer(), n: 2 })); setTimeout(() => closeAsk({ n: 2 }), 700); return; }
     // the agent may first ask for lookups in the local store (worthit get / days / sql / schema): they are run here, read-only, and logged
     const round = (user, lookups) => feed({ system: askSystem(), user, agent, keep: keepDash }, (spec, n) => setCur(x => ({ ...x, spec, n })), st(setCur), done => {
@@ -637,7 +638,7 @@ async function makeShare(D, ask, { agent = null, clipOk = false, files = true, s
   if (D.git && !D.git.coverage?.prs) warnings.push('merged PRs and features: at least (git source coverage is incomplete); costs use a partial count');
   if (usageCostWithheld(D)) warnings.push('usage is a floor: costs withheld for partial usage; not compared');
   const lc = ask.toLowerCase(); let key = keys.find(k => k === lc || SHARE_TOPICS[k].alias.includes(lc)), spec, text, by = 'built-in';
-  const fallback = why => { warnings.push(why + ': using the weekly allowance post instead'); key = 'allowance'; spec = cardSpec('allowance', D); text = SHARE_TOPICS.allowance.text(D); };
+  const fallback = why => { warnings.push(why + ': using the weekly allowance post instead'); key = 'allowance'; try { spec = cardSpec('allowance', D); } catch (e) { throw new Error(`${why}; ${e.message}`); } text = SHARE_TOPICS.allowance.text(D); };
   if (key === 'delivery' && D.delivery?.usd_per_feature == null && !(D.delivery?.features >= 5 && usageCostWithheld(D))) fallback(D.delivery ? 'delivery has no cost per feature in this run' : 'delivery data is unavailable in this run');
   else if (key) { spec = cardSpec(key, D); text = SHARE_TOPICS[key].text(D); }
   else {      // anything else: the agent chooses the blocks and writes the post; its numbers are checked against the data
@@ -666,7 +667,7 @@ async function makeShare(D, ask, { agent = null, clipOk = false, files = true, s
     const slug = key === 'custom' ? (ask.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 28) || 'custom') : key;
     const rendered = await renderCardImage(spec, `${STAMP}-worthit-share-${slug}.png`, { onRun: () => audit('run', `headless Chrome screenshot of the ${key} card (local file, no network)`) });
     image = rendered.image; imageError = rendered.error; imageNote = rendered.note;
-    if (image) audit('write', tilde(image));
+    if (image) audit('write', tilde(image)); else audit('note', `${key} card image not written: ${imageError || 'render failed'}`);
     if (imageError || imageNote) warnings.push(imageError || imageNote); }
   if (image && clipOk) clip = copyImageToClipboard(image, { hasCmd: has, onRun: cmd => audit('run', `${cmd}   (copies the card image to the clipboard)`) });
   return { key, by, text, card, url, image, clip, warnings, imageError, imageNote };

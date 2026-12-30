@@ -16,6 +16,7 @@ const calls = path.join(tmp, 'calls'), called = () => fs.existsSync(calls) ? fs.
 const program = (name, body) => fs.writeFileSync(path.join(bin, name), `#!${process.execPath}\nconst fs = require('node:fs'); fs.appendFileSync(${JSON.stringify(calls)}, ${JSON.stringify(name)} + '\\n');\n${body}`, { mode: 0o755 });
 // The Claude CLI's stream format. For a share it finds the log already naming the call; for the rest it draws one headline.
 program('claude', `const sent = fs.readFileSync(0, 'utf8'), log = process.env.FIXTURE_LOG;
+if (process.env.FIXTURE_CUT) fs.truncateSync(process.env.FIXTURE_CUT, 0);
 if (log) fs.writeFileSync(${JSON.stringify(path.join(tmp, 'log-while-asking'))}, fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : ''), fs.appendFileSync(log, 'a run in another terminal\\n');
 const text = sent.startsWith('What the person wants to share') ? '{"text":"not usable"}'
   : [{ op: 'add', path: '/root', value: 'v' }, { op: 'add', path: '/elements/v', value: { type: 'Verdict', props: { text: 'the stand-in answers' }, children: [] } }].map(p => JSON.stringify(p) + '\\n').join('');
@@ -104,7 +105,7 @@ try {
   const linked = folder('linked'), target = path.join(tmp, 'saved.json'); fs.writeFileSync(target, '{"mine":1}');
   fs.writeFileSync(path.join(store, 'last.json'), JSON.stringify(last));      // the dashboards above saved a run of their own
   let before = called().length;
-  for (const to of [target, '/dev/null']) { const log = path.join(linked, `${DAY}-worthit-share-audit.log`); fs.rmSync(log, { force: true }); fs.symlinkSync(to, log);
+  for (const [to, link] of [[target, 'symlinkSync'], ['/dev/null', 'symlinkSync'], [target, 'linkSync']]) { const log = path.join(linked, `${DAY}-worthit-share-audit.log`); fs.rmSync(log, { force: true }); fs[link](to, log);
     assert.match(JSON.parse(run(linked, ['share', TOPIC, '--ai', 'claude']).stdout).warnings.join('\n'), /could not write audit log .*no AI agent was asked/, to); }
   assert.equal(fs.readFileSync(target, 'utf8'), '{"mine":1}'); assert.equal(called().length, before, 'no agent was asked');
 
@@ -115,10 +116,18 @@ try {
   const noMd = folder('no-md'); fs.mkdirSync(path.join(noMd, `${DAY}-worthit.md`)); run(noMd, ASKED);
   assert.match(read(noMd, ''), /  sent\s+Question: which plan gave more$/m); assert.equal(called().length, before + 3);
 
+  // A folder that takes no new file, but whose saved .md can still be written: one file went out, so the missing log counts.
+  if (process.getuid?.()) { const half = folder('half'); fs.writeFileSync(path.join(half, `${DAY}-worthit.md`), ''); fs.chmodSync(half, 0o555); before = called().length;
+    try { assert.match(run(half, ASKED, { status: 1 }).stdout.replace(/\s+/g, ' '), /could not write audit log/); } finally { fs.chmodSync(half, 0o755); } assert.equal(called().length, before + 1, 'the report only'); }
+  // Emptied while the agent worked: the log holds the whole run again.
+  fs.writeFileSync(path.join(store, 'last.json'), JSON.stringify(last)); const cut = folder('cut');
+  run(cut, ['share', TOPIC, '--ai', 'claude'], { FIXTURE_CUT: path.join(cut, `${DAY}-worthit-share-audit.log`) });
+  for (const line of [CALL, SENT, /  agent claude finished: /]) assert.match(read(cut, 'share-'), line);
+
   // No plan to fall back to: the command fails as before, and still names its log or says that there is none.
   fs.writeFileSync(path.join(store, 'last.json'), JSON.stringify({ ...last, plans: [] }));
   for (const [name, says] of [['no-plan', /audit log: .*share-audit\.log/], ['no-plan-no-log', /could not write audit log/]]) { const dir = folder(name); if (name === 'no-plan-no-log') fs.mkdirSync(path.join(dir, `${DAY}-worthit-share-audit.log`));
-    const r = run(dir, ['share', TOPIC, '--ai', 'claude'], { status: 1 }); assert.match(r.stderr, says); assert.match(r.stderr, /no allowance data/); assert.equal(r.stdout, ''); }
+    const r = run(dir, ['share', TOPIC, '--ai', 'claude'], { status: 1 }); assert.match(r.stderr, says); assert.match(r.stderr, name === 'no-plan' ? /claude gave no usable post; no allowance data/ : /no AI agent was asked .*; no allowance data/); assert.equal(r.stdout, ''); }
   assert.match(read(path.join(tmp, 'no-plan'), 'share-'), /  agent claude finished: /);
   fs.writeFileSync(path.join(store, 'last.json'), JSON.stringify(last));
 

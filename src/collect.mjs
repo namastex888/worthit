@@ -44,13 +44,13 @@ export function addAudit(file, version) {
   const had = WRITTEN.get(file), before = sizeOf(file), n = AUDIT.length;
   if (had && had.lines === n) return;
   if (!had) audit('write', tilde(file));
-  const other = !had || before !== had.size;
-  const text = !had ? (before ? '\n' : '') + auditText(version)
+  const cut = had && before < had.size, other = !had || before !== had.size;      // cut: someone shortened or replaced it since: this run's lines go in again, all of them
+  const text = !had || cut ? (before ? '\n' : '') + auditText(version)
     : (other ? `\nworthit ${version} audit log · the run of ${AUDIT[0].slice(0, 24)} goes on\n` : '') + AUDIT.slice(had.lines).join('\n') + '\n';
   try {
     // A link or a device in the log's place would change another file or keep nothing: neither is a log. No blocking on a pipe either.
-    const { O_APPEND, O_CREAT, O_WRONLY, O_NOFOLLOW = 0, O_NONBLOCK = 0 } = fs.constants, fd = fs.openSync(file, O_APPEND | O_CREAT | O_WRONLY | O_NOFOLLOW | O_NONBLOCK, 0o666);
-    try { if (!fs.fstatSync(fd).isFile()) throw new Error('not a regular file'); fs.appendFileSync(fd, text); } finally { fs.closeSync(fd); }
+    const { O_APPEND, O_CREAT, O_WRONLY, O_NOFOLLOW = 0, O_NONBLOCK = 0 } = fs.constants, fd = fs.openSync(file, O_APPEND | O_CREAT | O_WRONLY | O_NOFOLLOW | O_NONBLOCK, 0o600);
+    try { const at = fs.fstatSync(fd); if (!at.isFile() || at.nlink > 1) throw new Error('not a file of its own'); fs.appendFileSync(fd, text); } finally { fs.closeSync(fd); }
   } catch (e) { if (!had) AUDIT.splice(n, 1); throw e; }
   WRITTEN.set(file, { lines: AUDIT.length, size: sizeOf(file) });
 }
