@@ -385,7 +385,15 @@ store, while demo reads and writes no store or output files. On exit 1 after
 activity, the JSON scan attempts to retain its audit and names the path on stderr,
 without printing success JSON. Query commands (`get`, `days`, `sql`, `schema`, `projects`)
 do not scan or write audit files; saved `last.json` and query output shapes stay
-unchanged. The store is `~/.worthit/` (or `WORTHIT_HOME`):
+unchanged. `share`, `hosts retire` / `unretire` and `install-skill` write
+`./<date>-worthit-share-audit.log`, `-hosts-audit.log` and `-install-skill-audit.log`: a second
+run the same day is added below the first, and the path is named on stderr. `share` lists the AI
+call with the data it sent (a line over 4,000 characters is cut and says its length), the card and the files; the call is in the
+log before the agent starts, and when it cannot be written no agent is asked and the `allowance`
+post is used. A question asked after the dashboard is added to the dashboard's log by the same rule.
+Only in a folder that takes no file at all, where the dashboard has no log either, is a question answered without one. A link
+or a device in a command log's place is not written to.
+`share --demo` asks no agent. `--no-files` writes none of them. The store is `~/.worthit/` (or `WORTHIT_HOME`):
 
 | Path | Kept data |
 |---|---|

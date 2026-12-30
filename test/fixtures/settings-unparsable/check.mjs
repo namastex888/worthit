@@ -11,6 +11,12 @@ const cli = path.join(root, 'bin/worthit.mjs');
 const { tmp, bin, env, cleanup } = isolatedEnvironment();
 const store = env.WORTHIT_HOME, file = path.join(store, 'settings.json');
 const worthit = (args, extra = {}) => spawnSync(process.execPath, [cli, ...args], { cwd: tmp, env: { ...env, ...extra }, encoding: 'utf8', timeout: 30000 });
+// install-skill names its own audit log first (#95); what follows is what this fixture is about.
+const installSkill = () => {
+  const r = worthit(['install-skill']), [audited, ...rest] = r.stderr.split('\n');
+  assert.match(audited, /^worthit install-skill: audit log: .*-worthit-install-skill-audit\.log$/);
+  return { ...r, stderr: rest.join('\n') };
+};
 // A hand edit with a trailing comma, holding a known key that a save must not drop.
 const broken = Buffer.from('{"projects": {"first_pass_exclude": ["example.com/sample/marker-repo"]},}\n');
 // The lines name the file without any directory: the store path holds the home folder or a custom private path.
@@ -33,7 +39,7 @@ try {
 
   // 1. An unparsable file: the save leaves its bytes alone and says so in one line.
   fs.writeFileSync(file, broken);
-  const kept = worthit(['install-skill']);
+  const kept = installSkill();
   assert.equal(kept.status, 0, kept.stderr);
   assert.deepEqual(fs.readFileSync(file), broken, 'the unparsable settings.json keeps its bytes');
   assert.equal(kept.stderr, savedLine);
@@ -61,14 +67,14 @@ try {
 
   // 4. A missing file is created by the save, as before.
   fs.rmSync(store, { recursive: true });
-  const created = worthit(['install-skill']);
+  const created = installSkill();
   assert.equal(created.status, 0, created.stderr);
   assert.equal(created.stderr, '');
   assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).skill, 'installed');
 
   // 5. A parsable file keeps its keys and gains the saved one.
   fs.writeFileSync(file, '{"projects": {"first_pass_exclude": []}}');
-  const merged = worthit(['install-skill']);
+  const merged = installSkill();
   assert.equal(merged.status, 0, merged.stderr);
   assert.equal(merged.stderr, '');
   const after = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -93,7 +99,7 @@ try {
       fs.copyFileSync(new URL('../share-delivery-fallback/saved.json', import.meta.url), path.join(store, 'last.json'));
       const shared = worthit(['share', 'allowance', '--ai', 'no', '--no-files']);
       const scanned = scan();
-      const saved = worthit(['install-skill']);
+      const saved = installSkill();
       assert.equal(saved.status, 0, saved.stderr);
       assert.deepEqual(fs.readFileSync(file), bytes);
       assert.equal(saved.stderr, savedLine);

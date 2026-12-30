@@ -461,7 +461,8 @@ With no allowance plans in the saved run, `allowance`, `value`, `ranking` and fa
 - `text` is the suggested post. `image` is the card (`./<date>-worthit-share-<topic>.png`). `url` opens X with the text filled in.
 - X's link cannot carry an image: tell the person to attach or paste the card.
 - Free text is written by the person's own agent; if any number in it is not in the data, worthit falls back to the built-in `allowance` post and says so in `warnings`.
-- `--ai no` keeps it to the built-in topics. `--demo` uses sample data.
+- `--ai no` keeps it to the built-in topics. `--demo` uses sample data and asks no agent.
+- It writes `./<date>-worthit-share-audit.log` and names the path on stderr: the AI call with the data it sent (lines over 4,000 characters are cut and say their length), the card and the files. When that log cannot be written, no agent is asked and `warnings` says so. `--no-files` writes neither card nor log. `hosts retire` / `unretire` and `install-skill` write a log of their own in the same way.
 - Inside the worthit screen the person can simply type it in the question bar ("share my open model stats"): the card and the post appear there and enter opens X.
 
 ## Helping the person

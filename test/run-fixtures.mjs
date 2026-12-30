@@ -27,6 +27,7 @@ const required = [
   'card-render',
   'share-bar-bounds',
   'json-audit',
+  'command-audit',
   'share-delivery-fallback',
   'share-topics-listed',
   'plain-surfaces',

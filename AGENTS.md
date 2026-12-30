@@ -27,7 +27,7 @@ what was delivered with it and what it cost. It has three goals, in this order:
 - A design decision that sets a public contract (a data field, a command, a file the store keeps) gets
   an RFC first: `docs/rfcs/README.md`. A scoped bug or a small feature ships as a plain issue and PR.
 - worthit has no server and uploads nothing to one. What leaves the machine is listed in the README
-  (each request in `docs/reference.md`) and in the audit log of every scan.
+  (each request in `docs/reference.md`) and in the audit log of every scan, share, machine change and skill install.
   A change that adds a network request names it in both.
 - A number is either **measured** (the plan's own meter, every machine answered) or a **floor**
   ("at least"). A floor is never compared week to week. A change that blurs the two is a bug.

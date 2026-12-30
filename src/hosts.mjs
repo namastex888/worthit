@@ -29,7 +29,7 @@ export const activeHosts = (home, aliases) => {
   return aliases.filter(a => !retired.has(a));
 };
 const validAlias = alias => typeof alias === 'string' && alias !== 'local' && alias !== '.' && alias !== '..' && !/[\/\\\0]/.test(alias) && alias.length > 0;
-export function hostsCommand(home, known, argv) {
+export function hostsCommand(home, known, argv, onWrite = () => {}) {
   cleanSavedTemps(home);
   const state = readHosts(home), [action, machine, ...options] = argv;
   const saved = path.join(home, 'run-keep'), frozen = path.join(saved, 'retired');
@@ -55,6 +55,8 @@ export function hostsCommand(home, known, argv) {
     state.retired = state.retired.filter(r => r.machine !== machine);
     state.selected = [...new Set([...state.selected, machine])];
     try { writeHosts(home, state); } catch (e) { if (moved) fs.renameSync(file, snapshot); throw e; }
+    if (moved) onWrite(file, `moved back from ${path.relative(home, snapshot)}`);
+    onWrite(path.join(home, 'hosts.json'), `${machine} selected again`);
     return { machine, status: 'selected' };
   }
   if (entry) throw new Error(`${machine} is already retired. Use worthit hosts unretire ${machine} first.`);
@@ -78,6 +80,7 @@ export function hostsCommand(home, known, argv) {
   fs.mkdirSync(frozen, { recursive: true }); fs.renameSync(file, snapshot);
   state.retired.push(retired); state.selected = state.selected.filter(a => a !== machine);
   try { writeHosts(home, state); } catch (e) { fs.renameSync(snapshot, file); throw e; }
+  onWrite(snapshot, `moved from ${path.relative(home, file)}`); onWrite(path.join(home, 'hosts.json'), `${machine} retired`);
   return { ...retired, status: 'retired' };
 }
 
