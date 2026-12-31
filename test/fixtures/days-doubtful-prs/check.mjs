@@ -49,7 +49,7 @@ const cases = {
   'doubtful days are marked in every view, and no number changes'(w) {
     const D = w.scan(), now = { ...SAVED, '2026-11-10': 1 }; assert.equal(D.git.coverage.prs, true); assert.deepEqual(w.saved(), now); assert.deepEqual(w.marked(), OLD);
     const why = 'GitLab merge requests that the usage meter also knew were counted twice'; assert.deepEqual(D.saved_days.merged_prs, { older: [{ why, days: 3, from: '2026-08-01', to: '2026-10-25' }] });
-    assert.ok(D.warnings.includes(`Merged PRs, 3 days between 2026-08-01 and 2026-10-25: older count, can be too high, not compared: ${why}.`), D.warnings.join('\n'));
+    assert.ok(D.warnings.includes(`Merged PRs, 3 days between 2026-08-01 and 2026-10-25: older count, can be too high: ${why}.`), D.warnings.join('\n'));
     assert.deepEqual(Object.fromEntries(D.months.map(m => [m.month, m.older_pr_count_days])), { '2026-08': 1, '2026-10': 2, '2026-11': 0 });
     const month = w.cli('days', '--group', 'month'); assert.deepEqual(month.out.map(r => [r.period, r.merged_prs, r.older_pr_count_days ?? 0, r.older_count_days ?? 0]), [['2026-08', 2, 1, 0], ['2026-10', 10, 2, 0], ['2026-11', 1, 0, 0]]);
     assert.match(month.err, /older_pr_count_days can be too high/); assert.equal(w.cli('days', '--group', 'week').out.filter(r => r.older_pr_count_days).length, 3);
@@ -73,6 +73,11 @@ const worlds = {
   'a change of time zone takes no merge off a day': [{ tz: 'Asia/Kolkata', days: { '2026-10-21': [2, [1, '2026-10-21T06:00Z', '2026-10-21T06:00Z'], [2, '2026-10-21T15:00Z', '2026-10-21T15:00Z']] } }, w => {
     w.env.TZ = 'America/Los_Angeles'; for (const run of [1, 2]) { w.scan(); assert.deepEqual(w.saved(), { '2026-10-21': 2 }, `run ${run}`); assert.deepEqual(w.marked(), ['2026-10-21']); } }],
   'a merge the new usage meter does not know stays': [{ days: { '2026-10-21': [2, [1, '2026-10-21T06:00Z', '2026-10-21T06:00Z']] } }, w => { for (const run of [1, 2]) { w.scan(); assert.deepEqual(w.saved(), { '2026-10-21': 2 }, `run ${run}`); assert.deepEqual(w.marked(), ['2026-10-21']); } }],
+  // The night the clock goes forward has 23 hours: the meter's day is the next calendar day all the same.
+  'the night of the clock change': [{ tz: 'America/New_York', days: { '2026-03-07': [1, [1, '2026-03-08T04:58Z', '2026-03-08T05:02Z']], '2026-03-08': [1], '2026-03-09': [1] } }, w => { w.scan(); assert.deepEqual(w.marked(), ['2026-03-08']); assert.deepEqual(w.saved(), { '2026-03-07': 1, '2026-03-08': 1, '2026-03-09': 1 }); }],
+  'a merge request stored by its web address': [{ days: { '2026-10-10': [2] } }, w => { w.sql(`INSERT INTO pr_kind VALUES ('${host}/https://${repo}/-/merge_requests/1', ${Date.parse('2026-10-10T14:00Z')}, 'fix')`); w.scan(); assert.deepEqual(w.marked(), ['2026-10-10']); }],
+  'an old Gitea row counts, but not beside its own newer key': [{ days: { '2026-10-10': [2, [1, '2026-10-10T14:00Z', null]], '2026-10-20': [3, [2, '2026-10-20T14:00Z', null]] } }, w => {
+    for (const [k, d] of [['gitea/team/other#2', '10'], ['gitea/team/other#3', '20'], ['git.example.test/team/other#3', '20']]) w.sql(`INSERT INTO pr_kind VALUES ('${k}', ${Date.parse(`2026-10-${d}T16:00Z`)}, 'fix')`); w.scan(); assert.deepEqual(w.marked(), ['2026-10-20']); }],
   'without GitLab nothing is doubtful': [{ days: { '2026-08-01': [9], '2026-10-16': [3] } }, w => { const D = w.scan(); assert.deepEqual(D.saved_days.merged_prs, { older: [] }); assert.deepEqual(w.marked(), []); assert.ok(!D.warnings.some(x => /Merged PRs/.test(x))); assert.deepEqual(w.saved(), { '2026-08-01': 9, '2026-10-16': 3 }); }],
 };
 for (const [name, [options, run]] of [...Object.entries(cases).map(([n, f]) => [n, [{}, f]]), ...Object.entries(worlds)]) { const w = world(options); try { run(w); } catch (e) { e.message = `${name}: ${e.message}`; throw e; } finally { w.cleanup(); } }

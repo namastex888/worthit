@@ -120,10 +120,13 @@ export const TWICE_WHY = 'GitLab merge requests that the usage meter also knew w
 export function ensureOlderPrs(db) { if (!columnsOf(db, 'day').has('older_prs')) db.exec('ALTER TABLE day ADD COLUMN older_prs INTEGER'); }
 export function markOlderPrs(db, dayKey) {
   const open = db.prepare('SELECT day, prs FROM day WHERE older_prs IS NULL').all(); if (!open.length) return;
-  const near = new Set(), known = {};
-  for (const { key, merged_ms: t } of hasTable(db, 'pr_kind') ? db.prepare('SELECT key, merged_ms FROM pr_kind').all() : []) {
-    if (/!\d+$/.test(key)) for (const k of [-1, 0, 1]) near.add(dayKey(t + k * 864e5));
-    if (!key.startsWith('gitea/')) known[dayKey(t)] = (known[dayKey(t)] || 0) + 1;      // a Gitea key without its host can be the same pull request once more
+  const near = new Set(), known = {}, rows = hasTable(db, 'pr_kind') ? db.prepare('SELECT key, merged_ms FROM pr_kind').all() : [];
+  // a Gitea key without its host is the same pull request once more when a key with a host has its path, number and time
+  const hosted = new Set(rows.filter(r => !r.key.startsWith('gitea/')).map(r => r.key.slice(r.key.indexOf('/') + 1) + '|' + r.merged_ms));
+  for (const { key, merged_ms: t } of rows) {
+    const day = dayKey(t), [y, m, d] = day.split('-').map(Number);
+    if (/(!|\/merge_requests\/)\d+$/.test(key)) for (const k of [-1, 0, 1]) near.add(dayKey(+new Date(y, m - 1, d + k, 12)));      // calendar days: one can have 23 hours
+    if (!key.startsWith('gitea/') || !hosted.has(key.slice(6) + '|' + t)) known[day] = (known[day] || 0) + 1;
   }
   const put = db.prepare('UPDATE day SET older_prs = ? WHERE day = ?');
   for (const { day, prs } of open) put.run(+(near.has(day) && prs > (known[day] || 0)), day);
@@ -148,7 +151,7 @@ export const recountNote = x => `${TOOL_NAME[x.tool] || x.tool}, ${count(x.days)
 // Marks are repeated on every run; a recount is news for two weeks.
 export const savedDayNotes = (D, now = Date.parse(D.generated_at)) => { const s = D.saved_days; if (!s) return [];
   return [...s.recounted.filter(x => now - Date.parse(x.at) < 14 * 864e5).map(recountNote), ...s.older.map(olderNote),
-    ...(s.merged_prs?.older || []).map(x => `Merged PRs, ${count(x.days)} ${dates(x)}: older count, can be too high, not compared: ${x.why}.`)]; };
+    ...(s.merged_prs?.older || []).map(x => `Merged PRs, ${count(x.days)} ${dates(x)}: older count, can be too high: ${x.why}.`)]; };
 
 export function ensureRulesColumn(db) { for (const t of Object.keys(TABLES)) if (!columnsOf(db, t).has('rules_version')) db.exec(`ALTER TABLE ${t} ADD COLUMN rules_version INTEGER`); }
 // Replace each recounted row whole. A row whose usage all belongs to another tool goes: the copy holds it.
