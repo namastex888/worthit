@@ -112,6 +112,28 @@ const spans = rows => { const by = new Map();
   for (const r of rows) for (const why of r.why) { const k = [r.provider, why, r.at, r.view].join('|'), x = by.get(k) || { tool: r.provider, why, days: new Set(), at: r.at, view: r.view }; x.days.add(r.day); for (const f of SUMS) x[f] = (x[f] || 0) + (r[f] || 0); by.set(k, x); }
   return [...by.values()].map(x => { const days = [...x.days].sort(); return { ...x, days: days.length, from: days[0], to: days.at(-1) }; }); };
 // What the report says about saved days. `recounted` stays listed until the days are restored.
+// #195: before #176 a GitLab merge request the usage meter also knew was counted twice. Such a count and two real merges look the
+// same afterwards, so no saved number is changed: the day is marked once, when a run first sees the row, and keeps its mark.
+// Doubtful is a day within a day of a stored merge request that holds more merged PRs than the forges' own rows for it explain.
+// dayKey(ms): the local day. A row this version adds, or a complete scan replaces, is right and has 0.
+export const TWICE_WHY = 'GitLab merge requests that the usage meter also knew were counted twice';
+export function ensureOlderPrs(db) { if (!columnsOf(db, 'day').has('older_prs')) db.exec('ALTER TABLE day ADD COLUMN older_prs INTEGER'); }
+export function markOlderPrs(db, dayKey) {
+  const open = db.prepare('SELECT day, prs FROM day WHERE older_prs IS NULL').all(); if (!open.length) return;
+  const near = new Set(), known = {}, rows = hasTable(db, 'pr_kind') ? db.prepare('SELECT key, merged_ms FROM pr_kind').all() : [];
+  // a Gitea key without its host is the same pull request once more when a key with a host has its path, number and time
+  const hosted = new Set(rows.filter(r => !r.key.startsWith('gitea/')).map(r => r.key.slice(r.key.indexOf('/') + 1) + '|' + r.merged_ms));
+  for (const { key, merged_ms: t } of rows) {
+    const day = dayKey(t), [y, m, d] = day.split('-').map(Number);
+    if (/(!|\/merge_requests\/)\d+$/.test(key)) for (const k of [-1, 0, 1]) near.add(dayKey(+new Date(y, m - 1, d + k, 12)));      // calendar days: one can have 23 hours
+    if (!key.startsWith('gitea/') || !hosted.has(key.slice(6) + '|' + t)) known[day] = (known[day] || 0) + 1;
+  }
+  const put = db.prepare('UPDATE day SET older_prs = ? WHERE day = ?');
+  for (const { day, prs } of open) put.run(+(near.has(day) && prs > (known[day] || 0)), day);
+}
+export const olderPrDays = db => columnsOf(db, 'day').has('older_prs') ? db.prepare('SELECT day FROM day WHERE older_prs = 1 ORDER BY day').all().map(r => r.day) : [];
+export const olderPrsReport = days => ({ older: days.length ? [{ why: TWICE_WHY, days: days.length, from: days[0], to: days.at(-1) }] : [] });
+
 export function savedDaysReport(plan, done, recount) {
   const row = view => r => ({ day: r.day, provider: r.provider, why: r.rules.map(x => x.why), view }), known = new Set(plan.older.day_provider.map(r => r.day + '|' + r.provider));
   // `worthit days --by model` counts UTC days. A day that is older only there is named too, with its view.
@@ -128,7 +150,8 @@ const change = x => { const usd = [money(x.usd_before), money(x.usd_after)], out
 export const recountNote = x => `${TOOL_NAME[x.tool] || x.tool}, ${count(x.days)} ${dates(x)}: recounted from the logs, ${change(x)}: ${x.why}. To go back: worthit days restore.`;
 // Marks are repeated on every run; a recount is news for two weeks.
 export const savedDayNotes = (D, now = Date.parse(D.generated_at)) => { const s = D.saved_days; if (!s) return [];
-  return [...s.recounted.filter(x => now - Date.parse(x.at) < 14 * 864e5).map(recountNote), ...s.older.map(olderNote)]; };
+  return [...s.recounted.filter(x => now - Date.parse(x.at) < 14 * 864e5).map(recountNote), ...s.older.map(olderNote),
+    ...(s.merged_prs?.older || []).map(x => `Merged PRs, ${count(x.days)} ${dates(x)}: older count, can be too high: ${x.why}.`)]; };
 
 export function ensureRulesColumn(db) { for (const t of Object.keys(TABLES)) if (!columnsOf(db, t).has('rules_version')) db.exec(`ALTER TABLE ${t} ADD COLUMN rules_version INTEGER`); }
 // Replace each recounted row whole. A row whose usage all belongs to another tool goes: the copy holds it.

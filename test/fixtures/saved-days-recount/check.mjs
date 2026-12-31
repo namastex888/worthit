@@ -199,7 +199,7 @@ const cases = {
   },
   'a store with nothing wrong is left alone'(w) {
     w.codex('2026-11-04'); w.claude('2026-11-05', 'claude-sonnet-5-5'); w.scan(); const D = w.scan();
-    assert.deepEqual(D.saved_days, { older: [], recounted: [], copy: null, recount: 'on' }); assert.equal(fs.existsSync(w.copy), false);
+    assert.deepEqual(D.saved_days, { older: [], recounted: [], merged_prs: { older: [] }, copy: null, recount: 'on' }); assert.equal(fs.existsSync(w.copy), false);
     assert.doesNotMatch(D.warnings.join('\n'), /older count|recounted/); assert.match(w.cli(['days', 'restore'], {}, 2), /nothing to go back to/);
   },
 };

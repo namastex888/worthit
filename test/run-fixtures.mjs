@@ -87,7 +87,7 @@ const required = [
   'redact-short-project-names',
   'm5-schema-and-weekly-followup',
   'google-effort-prices',
-  'gitlab-merge-request-key',
+  'gitlab-merge-request-key', 'days-doubtful-prs',
   'antigravity-project-folder',
   'runner-durations',
   'gh-search-rate-limit',

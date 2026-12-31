@@ -37,7 +37,7 @@ const seed = () => {
 const stored = (prs, commits, emptyPrs, emptyCommits) => {
   const history = JSON.parse(fs.readFileSync(path.join(env.WORTHIT_HOME, 'history.json'))).days;
   const db = new DatabaseSync(path.join(env.WORTHIT_HOME, 'worthit.db'), { readOnly: true });
-  const rows = db.prepare('SELECT * FROM day ORDER BY day').all(); db.close();
+  const rows = db.prepare('SELECT day, prs, commits FROM day ORDER BY day').all(); db.close();
   const expected = [{ day, prs, commits }, { day: emptyDay, prs: emptyPrs, commits: emptyCommits }];
   assert.deepEqual(rows.map(r => ({ ...r })), expected, 'SQLite daily counts');
   assert.deepEqual(Object.entries(history).map(([day, r]) => ({ day, prs: r.prs, commits: r.commits })).sort((a, b) => a.day.localeCompare(b.day)), expected, 'history daily counts');
