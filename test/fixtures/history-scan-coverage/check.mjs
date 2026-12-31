@@ -48,7 +48,7 @@ try {
   assert.deepEqual(selected.machines_left_out, ['box-b']);
   check('left_out_history', history());
   check('stored_providers', query('SELECT day, provider, api_usd, output_tokens, requests FROM day_provider ORDER BY day, provider'));
-  check('stored_days', query('SELECT * FROM day ORDER BY day'));
+  check('stored_days', query('SELECT day, prs, commits FROM day ORDER BY day'));
   // buildData controls isolate unconditional usage MAX from the earlier saved-scan merge.
   // Exercise UTC/local midnight, both DST day lengths, current-day protection, per-field MAX,
   // missing/cached hosts, and the separate git-coverage rule with literal expectations.

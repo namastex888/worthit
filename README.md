@@ -139,7 +139,8 @@ its numbers and its mark. A run reads 21 days back; `worthit --days 45` reaches
 further and can recount older days whose logs are still there. Git PR and commit counts keep their independent
 14-day, per-metric coverage rules. A complete PR scan recounts saved SQLite days
 covered from local midnight using the deduplicated PRs, including days that now
-have zero PRs. Saved machines with usage or unreadable saved scans stay left out
+have zero PRs. An older day that may count a GitLab merge request twice keeps its
+number and is marked **older count**. Saved machines with usage or unreadable saved scans stay left out
 after their SSH alias is removed, until retired or covered by a fresh answer from
 the same machine.
 

@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | In delivery: #208 and #266 built as section 5 says; #195, #184 and #214 open |
+| Status | In delivery: #208 and #266 built as section 5 says; #195 marked, not recounted, as section 6 says; #184 and #214 open |
 | Created | 2026-12-09 |
 | Issue | #184, #195, #208, #214 |
 | Depends on | #24 (the saved unit rule), #44 (a history day is replaced only after a whole-day scan by every machine), RFC 0002 (the proof rule), RFC 0007 (two proof values, the day pricing flags) |
@@ -259,3 +259,23 @@ same run can recount. Where this section and sections 1-4 differ, this section d
   recounted Claude Code or Codex row again (a day with alex usage; before the cache-write fix, any Codex day),
   and that row keeps its new stamp.
   Use the updated CLI on every machine that writes to the store.
+
+## 6. As built: #195 is marked, not recounted
+
+Where this section and sections 1-4 differ, this section describes the code.
+
+- **No saved merged PR count is lowered.** A recount was built and given up. The store keeps a number per day, not
+  the pull requests behind it, so two real merges look exactly like one counted twice once the time zone changes,
+  the usage meter's store is new, or the two sources date a merge on two days. Each of these took a real merge off a day.
+- **Which days are marked.** The fault counted a GitLab merge request twice when the meter also knew it. A saved day
+  is doubtful when it lies within a day of a stored merge request and holds more merged PRs than the forges' own
+  rows for that day explain. A store without GitLab gets no mark.
+- **Once.** The first run that sees a saved row decides and stores it in `day.older_prs`: 1 doubtful, 0 not. It does
+  not depend on what a later run can read. A day a complete scan replaces inside git's 14 days, and a day this
+  version adds, has 0.
+- **Limits.** The mark says "can be too high". A right day is marked when only the meter knew one of its pull
+  requests. A doubled day can go unmarked when the forges' rows for it grew after it was saved, or when the time zone
+  changed before the first run.
+- **Fields.** `day.older_prs`, `saved_days.merged_prs`, `older_pr_count_days` in `days` rows and `months[]`. Dollars
+  are not affected, so `older_count_days` stays as it is. Nothing is replaced: no copy, and `worthit days restore`
+  has nothing to put back here.

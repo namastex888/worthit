@@ -14,7 +14,7 @@ import { collectDeliveryEvidence } from './delivery-forges.mjs';
 import { roundPercent } from './percent.mjs';
 import { readHosts, writeHosts, activeHosts, retirementBlocks, retirementStatement } from './hosts.mjs';
 import { copyFileAtomic, writeFileAtomic, cleanSavedTemps } from './atomic.mjs';
-import { RULES_VERSION, readSavedDays, planRecount, olderDays, copySavedDays, recordRecount, savedDaysReport, savedDayNotes, ensureRulesColumn, applyRecount, historyFollowed } from './saved-days.mjs';
+import { RULES_VERSION, readSavedDays, planRecount, olderDays, copySavedDays, recordRecount, savedDaysReport, savedDayNotes, ensureRulesColumn, applyRecount, historyFollowed, ensureOlderPrs, markOlderPrs, olderPrDays, olderPrsReport } from './saved-days.mjs';
 import { unreadCoverage, saveRootCoverage, sourceRootPolicy, rootHash } from './source-roots.mjs';
 
 export const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
@@ -866,6 +866,7 @@ export function buildData(report, g, cfg, scanInfo) {
     recountedHistory[day] = { out: Math.round([...final.values()].reduce((s, r) => s + (r.output_tokens || 0), 0)), usd: Math.round([...final.values()].reduce((s, r) => s + (r.api_usd || 0), 0)) };
   }
   const olderUsd = olderDays(recountPlan.older.day_provider, 'usd');
+  const daysBefore = new Set(Object.keys(hist.days));
   for (const [k, o] of Object.entries(agg)) hist.days[k] = { out: Math.max(Math.round(o.out), oldValue(k, 'out')), usd: Math.max(Math.round(o.usd), oldValue(k, 'usd')), prs: Math.max(o.prs, gitCovered(k, 'prs') ? 0 : oldValue(k, 'prs')), commits: Math.max(o.commits, gitCovered(k, 'commits') ? 0 : oldValue(k, 'commits')) };
   fs.mkdirSync(HOME, { recursive: true }); writeFileAtomic(historyFile, JSON.stringify(hist)); for (const [day, h] of Object.entries(recountedHistory)) Object.assign(hist.days[day], h);      // on disk only once the database holds the recount
   audit('write', tilde(historyFile) + `  (${Object.keys(hist.days).length} daily rows)`);
@@ -925,21 +926,22 @@ export function buildData(report, g, cfg, scanInfo) {
         DELETE FROM day_model WHERE provider='antigravity';`);
       if (version < 1) db.exec("INSERT OR REPLACE INTO meta (k,v) VALUES ('store_schema_version','1')");
     }
-    ensureRulesColumn(db);
+    ensureRulesColumn(db); ensureOlderPrs(db);
     applyRecount(db, recountPlan, recounted, recountedHistory);
     // Stored usage keeps per-field maxima outside a recount; Git has independent coverage. A new row gets this run's rules version, a saved one keeps its own.
     const upP = db.prepare(`INSERT INTO day_provider (day, provider, api_usd, output_tokens, requests, has_unpriced, rules_version) VALUES (?, ?, ?, ?, ?, ?, ${RULES_VERSION}) ON CONFLICT (day, provider) DO UPDATE SET has_unpriced = MAX(has_unpriced, excluded.has_unpriced), api_usd = MAX(api_usd, excluded.api_usd), output_tokens = MAX(output_tokens, excluded.output_tokens), requests = MAX(requests, excluded.requests)`);
-    const upD = db.prepare('INSERT INTO day (day, prs, commits) VALUES (?, ?, ?) ON CONFLICT (day) DO UPDATE SET prs = CASE WHEN ? THEN excluded.prs ELSE MAX(prs, excluded.prs) END, commits = CASE WHEN ? THEN excluded.commits ELSE MAX(commits, excluded.commits) END');
+    const upD = db.prepare('INSERT INTO day (day, prs, commits, older_prs) VALUES (?, ?, ?, ?) ON CONFLICT (day) DO UPDATE SET older_prs = CASE WHEN ? THEN 0 ELSE older_prs END, prs = CASE WHEN ? THEN excluded.prs ELSE MAX(prs, excluded.prs) END, commits = CASE WHEN ? THEN excluded.commits ELSE MAX(commits, excluded.commits) END');
     const upV = db.prepare('INSERT OR REPLACE INTO plan_value (day, provider, plan, usd_per_full_week, times_plan_price, stretches, proof, source_roots, has_unpriced) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
     for (const [k, o] of Object.entries(dp)) { const [day, provider] = k.split('|'); upP.run(day, provider, +o.usd.toFixed(2), Math.round(o.out), o.req, o.flag); }
-    for (const [k, o] of Object.entries(hist.days)) upD.run(k, o.prs || 0, o.commits || 0, +gitCovered(k, 'prs'), +gitCovered(k, 'commits'));
+    for (const [k, o] of Object.entries(hist.days)) upD.run(k, o.prs || 0, o.commits || 0, gitCovered(k, 'prs') || !daysBefore.has(k) ? 0 : null, +gitCovered(k, 'prs'), +gitCovered(k, 'prs'), +gitCovered(k, 'commits'));
     if (g?.coverage?.prs) {
       // A legacy SQLite-only day can have a saved count even when this recount found no PRs for it.
       const savedDays = db.prepare('SELECT day, commits FROM day WHERE day BETWEEN ? AND ? AND prs <> 0').all(dayKey(w0), dayKey(now));
       for (const { day, commits } of savedDays) {
-        if (!Object.hasOwn(hist.days, day) && gitCovered(day, 'prs')) upD.run(day, 0, commits, 1, 0);
+        if (!Object.hasOwn(hist.days, day) && gitCovered(day, 'prs')) upD.run(day, 0, commits, 0, 1, 1, 0);
       }
     }
+    markOlderPrs(db, dayKey); const olderPrs = olderPrDays(db); D.saved_days.merged_prs = olderPrsReport(olderPrs);
     for (const p of plans) upV.run(dayKey(now), p.key, p.plan, p.usd_per_full_week, p.times_plan_price, p.stretches || 1, p.proof, JSON.stringify(sourceRoots), +p.has_unpriced);
     const upM = db.prepare(`INSERT INTO day_model (day,model,provider,output_tokens,api_usd,has_unpriced,rules_version) VALUES (?,?,?,?,?,?,${RULES_VERSION})
       ON CONFLICT(day,model,provider) DO UPDATE SET output_tokens=MAX(output_tokens,excluded.output_tokens),
@@ -952,7 +954,7 @@ export function buildData(report, g, cfg, scanInfo) {
     const prd = {}; for (const r of db.prepare('SELECT substr(day, 1, 7) AS month, SUM(prs) AS prs, SUM(commits) AS commits FROM day GROUP BY 1').all()) prd[r.month] = r;
     months = db.prepare('SELECT * FROM month ORDER BY month DESC, api_usd DESC').all().filter(r => PLAN[r.provider]).map(r => { const perMonth = report.prices.plan_usd_per_week[r.provider] * 52 / 12, l = lim[r.month + '|' + r.provider];
       return { month: r.month, key: r.provider, plan: PLAN[r.provider].plan, color: PLAN[r.provider].color, days_tracked: r.days, has_unpriced: r.has_unpriced, older_count_days: new Set(recountPlan.older.day_provider.filter(x => x.provider === r.provider && x.day.startsWith(r.month)).map(x => x.day)).size, api_usd_used: r.api_usd, output_tokens: r.output_tokens, plan_usd_per_month: Math.round(perMonth), used_times_plan_price: +(r.api_usd / perMonth).toFixed(1),
-        weekly_limit_usd: l ? l.v : null, weekly_limit_readings: l ? l.n : 0, merged_prs: (prd[r.month] || {}).prs || 0, commits: (prd[r.month] || {}).commits || 0 }; });
+        weekly_limit_usd: l ? l.v : null, weekly_limit_readings: l ? l.n : 0, merged_prs: (prd[r.month] || {}).prs || 0, older_pr_count_days: olderPrs.filter(k => k.startsWith(r.month)).length, commits: (prd[r.month] || {}).commits || 0 }; });
 
     // model mix: per day and model in the store, shown as rolling 7-day blocks ending today (UTC days)
     const NW = 8, tdy = Date.parse(new Date(now).toISOString().slice(0, 10) + 'T00:00:00Z'), blk = {}, seenDays = {};
